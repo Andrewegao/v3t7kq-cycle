@@ -70,11 +70,25 @@ for (const product of ['sea', 'air']) {
     },
   );
 }
+test('resumes an empty Direct Upload project whose response omits Git source and deployment fields', async () => {
+  const { env, state, api } = setup('sea', true);
+  delete state.p.source;
+  delete state.p.latest_deployment;
+  delete state.p.canonical_deployment;
+  state.p.deployment_configs = { production: { env_vars: null }, preview: { env_vars: null } };
+  const { project, host } = products.sea;
+  const result = await bootstrap(env, api);
+  assert.deepEqual(result, { project, projectId: id, domain: host, status: 'pending' });
+  assert.deepEqual(state.writes, [{ url: '/' + project + '/domains', body: { name: host } }]);
+  state.writes = [];
+  assert.deepEqual(await bootstrap(env, api), result);
+  assert.deepEqual(state.writes, []);
+});
 test('nonempty, wrongly attached, Git-integrated and privileged projects are left untouched', async () => {
   for (const change of [
     (s) => (s.p.production_branch = 'other'),
     (s) => (s.p.source = { type: 'github' }),
-    (s) => delete s.p.source,
+    (s) => (s.p.source = {}),
     (s) => (s.p.deployment_configs.preview = { env_vars: { PRIVATE: { type: 'secret_text' } } }),
     (s) => (s.p.latest_deployment = {}),
     (s) => (s.deployments = [{}]),
