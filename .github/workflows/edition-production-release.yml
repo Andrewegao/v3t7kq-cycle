@@ -1,0 +1,197 @@
+name: WeatherX Sea and Air production release
+run-name: "Release ${{ inputs.edition }} at ${{ inputs.atmos_sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Public edition
+        required: true
+        type: choice
+        options: [sea, air]
+      atmos_sha:
+        description: Exact 40-character current Atmos master SHA
+        required: true
+        type: string
+      project_id:
+        description: Reviewed dedicated Pages project UUID
+        required: true
+        type: string
+      previous:
+        description: Canonical production deployment UUID, or initial for an empty project
+        required: true
+        type: string
+      confirm:
+        description: RELEASE-SEA:<sha> or RELEASE-AIR:<sha>
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  EDITION: ${{ inputs.edition }}
+  ATMOS_SHA: ${{ inputs.atmos_sha }}
+  PROJECT_ID: ${{ inputs.project_id }}
+  PREVIOUS: ${{ inputs.previous }}
+  CONFIRM: ${{ inputs.confirm }}
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'Andrewegao/v3t7kq-cycle' }}
+    environment: atmos-source-read-ui
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ATMOS_ROOT: ${{ github.workspace }}/atmos
+      UI_BUILDS_ENABLED: ${{ vars.UI_BUILDS_ENABLED }}
+      UI_BUILD_PUBLIC_KEY: ${{ vars.UI_BUILD_PUBLIC_KEY }}
+    steps:
+      - name: Require exact source and edition confirmation
+        run: |
+          [[ "$ATMOS_SHA" =~ ^[a-f0-9]{40}$ && "$EDITION" =~ ^(sea|air)$ ]]
+          test "$CONFIRM" = "RELEASE-${EDITION^^}:$ATMOS_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: cycle
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ inputs.atmos_sha }}
+          fetch-depth: 0
+          ssh-key: ${{ secrets.ATMOS_READONLY_KEY }}
+          path: atmos
+          persist-credentials: false
+      - name: Verify current master before installing source dependencies
+        run: |
+          test "$(git -C atmos rev-parse HEAD)" = "$ATMOS_SHA"
+          test "$(git -C atmos rev-parse refs/remotes/origin/master)" = "$ATMOS_SHA"
+          test -z "$(git -C atmos status --porcelain --untracked-files=all)"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.11' }
+      - name: Install locked dependencies
+        run: |
+          python3.11 -m pip install pillow
+          npm ci --prefix atmos/app --no-audit --no-fund
+          npm ci --prefix atmos/platform/edge --ignore-scripts --no-audit --no-fund
+      - name: Build, verify and encrypt the production edition
+        run: node cycle/tools/edition-release.mjs build
+      - name: Retain encrypted build transport only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edition-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edition-build/build.bin
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  transfer:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'Andrewegao/v3t7kq-cycle' }}
+    environment: ui-staging
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: cycle
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: edition-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edition-build-download
+      - name: Validate and reseal the exact edition candidate
+        env:
+          UI_BUILD_PRIVATE_KEY: ${{ secrets.UI_BUILD_PRIVATE_KEY }}
+          UI_CANDIDATE_KEY: ${{ secrets.UI_CANDIDATE_KEY }}
+        run: node cycle/tools/edition-release.mjs transfer
+      - name: Retain sealed candidate only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edition-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edition-candidate/candidate.bin
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  release:
+    concurrency:
+      group: weatherx-${{ inputs.edition }}-production
+      cancel-in-progress: false
+    needs: transfer
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'Andrewegao/v3t7kq-cycle' }}
+    environment:
+      name: ui-production
+      url: https://${{ inputs.edition }}.weatherx.org
+    permissions:
+      contents: read
+      issues: write # Project-specific persistent release fuse
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ATMOS_ROOT: ${{ github.workspace }}/atmos
+      UI_RELEASES_ENABLED: ${{ vars.UI_RELEASES_ENABLED }}
+      UI_ISOLATION_APPROVED: ${{ vars.UI_ISOLATION_APPROVED }}
+      UI_DEPLOYMENT_HOLD_UNTIL: ${{ vars.UI_DEPLOYMENT_HOLD_UNTIL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: cycle
+          persist-credentials: false
+      - name: Checkout only the exact source's release guard
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ inputs.atmos_sha }}
+          fetch-depth: 0
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          path: atmos
+          persist-credentials: false
+          sparse-checkout: |
+            /.gitignore
+            /ops/release/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - name: Install the dedicated controller-locked native Pages uploader
+        run: npm ci --prefix cycle/tools/edition-pages --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: edition-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edition-candidate-download
+      - name: Unseal and restore the exact candidate bytes
+        env:
+          UI_CANDIDATE_KEY: ${{ secrets.UI_CANDIDATE_KEY }}
+        run: node cycle/tools/edition-release.mjs restore
+      - name: Publish and verify Sea Pages production
+        if: ${{ inputs.edition == 'sea' }}
+        env:
+          APPROVED_PROJECT_ID: ${{ vars.SEA_PRODUCTION_PAGES_PROJECT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
+          SEA_PRODUCTION_PAGES_TOKEN: ${{ secrets.SEA_PRODUCTION_PAGES_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_GUARD_FUSE_MODE: github
+        run: node cycle/tools/edition-publish.mjs sea
+      - name: Publish and verify Air Pages production
+        if: ${{ inputs.edition == 'air' }}
+        env:
+          APPROVED_PROJECT_ID: ${{ vars.AIR_PRODUCTION_PAGES_PROJECT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
+          AIR_PRODUCTION_PAGES_TOKEN: ${{ secrets.AIR_PRODUCTION_PAGES_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_GUARD_FUSE_MODE: github
+        run: node cycle/tools/edition-publish.mjs air
+      - name: Retain non-secret edition release receipts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edition-production-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/edition-release-receipts/
+          if-no-files-found: ignore
+          retention-days: 30

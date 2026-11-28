@@ -1,0 +1,6 @@
+{
+  "name": "weatherx-edition-pages-upload",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": { "wrangler": "4.100.0" }
+}
