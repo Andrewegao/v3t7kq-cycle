@@ -41,7 +41,7 @@ export function projectState(p, ctx, requireHost) {
   assert.equal(p.name, project);
   assert.equal(p.subdomain, domain);
   assert.equal(p.production_branch, 'main');
-  assert.equal(p.source, null, 'expected explicit Direct Upload source metadata');
+  assert.ok(p.source == null, 'expected a Direct Upload project without a Git source');
   assert.ok(
     Array.isArray(p.domains) &&
       p.domains.includes(domain) &&
