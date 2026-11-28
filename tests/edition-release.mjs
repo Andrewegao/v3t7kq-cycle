@@ -416,6 +416,7 @@ test('protected workflows separate credentials, pin actions, use empty upload cw
     assert.match(s, /group: weatherx-\$\{\{ inputs.edition \}\}-production/);
     assert.match(s, /cancel-in-progress: false/);
     if (file.includes('bootstrap')) {
+      assert.match(s, /^    environment:\n      name: ui-production$/m);
       assert.doesNotMatch(s, /ATMOS_.*KEY|UI_CANDIDATE_KEY|artifact|wrangler|issues: write/);
       continue;
     }

@@ -20,7 +20,8 @@ concurrency:
 jobs:
   bootstrap:
     if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'Andrewegao/v3t7kq-cycle' }}
-    environment: ui-production
+    environment:
+      name: ui-production
     permissions:
       contents: read
     runs-on: ubuntu-latest
