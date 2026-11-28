@@ -163,19 +163,19 @@ test('workflow/run and confirmation cannot be borrowed from another target', () 
     assert.throws(() => context({ ...env, [key]: value }, 'build'));
 });
 
-function fixture(previous = 'initial') {
-  const { ctx, receipt } = candidate('sea', previous);
+function fixture(previous = 'initial', product = 'sea') {
+  const { ctx, receipt } = candidate(product, previous);
   const prior = {
     id: oldId,
     source: oldSha,
     message: 'previous',
-    origin: 'https://aaaaaaaa.weatherx-sea.pages.dev',
+    origin: 'https://aaaaaaaa.' + ctx.project + '.pages.dev',
   };
   const next = {
     id: newId,
     source: sha,
-    message: 'WeatherX sea release 123/1 ' + ctx.controllerSha,
-    origin: 'https://bbbbbbbb.weatherx-sea.pages.dev',
+    message: 'WeatherX ' + product + ' release 123/1 ' + ctx.controllerSha,
+    origin: 'https://bbbbbbbb.' + ctx.project + '.pages.dev',
   };
   const s = {
     current: previous === 'initial' ? null : prior,
@@ -429,6 +429,177 @@ for (const [product, reports] of Object.entries(hostedReports))
     assert.equal(contacted, false);
     await assert.rejects(() => hosted(product, 'https://weatherx.org', sha, receipt, req));
   });
+const immutableOrigin = 'https://bbbbbbbb.weatherx-air.pages.dev';
+function immutableProof(inject) {
+  const { receipt, index } = candidate('air');
+  const counts = new Map();
+  const waits = [];
+  const request = async (url, options) => {
+    const u = new URL(url);
+    const path = u.pathname + u.search;
+    assert.equal(u.origin, immutableOrigin);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+    const replacement = inject(path, counts.get(path), options);
+    if (replacement) return replacement;
+    if (path === '/health/release.json') return Response.json(receipt);
+    if (path === '/') return new Response(index, { headers: { 'content-type': 'text/html' } });
+    if (path === '/api/road-access') {
+      assert.equal(options.method, 'POST');
+      assert.equal(options.body, undefined);
+      return Response.json({ error: 'bad-access-code' }, { status: 401, headers: { 'cache-control': 'no-store' } });
+    }
+    u.searchParams.sort();
+    const rows = hostedReports.air[u.pathname + u.search];
+    return rows ? Response.json(rows) : Response.json({ error: { code: 'not_found' } }, { status: 404 });
+  };
+  const run = (newlyPublished = true) =>
+    hosted('air', immutableOrigin, sha, receipt, request, {
+      newlyPublished,
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+  return { run, counts, waits };
+}
+
+test('two transient immutable reads retry only their own GET and never repeat admission or upload', async () => {
+  const first = '/health/release.json',
+    later = '/api/wx?kind=taf&ids=ZBAA';
+  const probe = immutableProof((path, attempt) => {
+    if (attempt === 1 && path === first)
+      throw new TypeError('private-provider-detail', { cause: { code: 'EAI_AGAIN' } });
+    if (attempt === 1 && path === later) return new Response('private-provider-message', { status: 503 });
+  });
+  const transaction = fixture('initial', 'air');
+  transaction.io.hosted = async (origin, source, receipt, options) => {
+    assert.equal(origin, immutableOrigin);
+    assert.equal(source, sha);
+    assert.equal(receipt.host, 'air.weatherx.org');
+    assert.equal(options.newlyPublished, true);
+    await probe.run();
+  };
+  await publish(transaction.ctx, transaction.receipt, transaction.io);
+  assert.equal(transaction.s.uploads, 1);
+  assert.equal(transaction.s.fuses, 0);
+  assert.deepEqual(probe.waits, [2000, 5000]);
+  assert.equal(probe.counts.get(first), 2);
+  assert.equal(probe.counts.get(later), 2);
+  assert.equal(probe.counts.get('/api/road-access'), 1);
+});
+
+test('release-wide retry bound and incident receipt preserve only safe diagnostic fields', async () => {
+  const probe = immutableProof((path, attempt) => {
+    if (path === '/health/release.json' && attempt === 1) return new Response(null, { status: 504 });
+    if (path === '/api/wx?kind=taf&ids=ZBAA') return new Response('sensitive-provider-detail', { status: 502 });
+  });
+  const transaction = fixture('initial', 'air');
+  transaction.io.hosted = () => probe.run();
+  await assert.rejects(publish(transaction.ctx, transaction.receipt, transaction.io), (err) => {
+    assert.match(err.message, /verify-immutable/);
+    assert.doesNotMatch(err.message, /sensitive-provider-detail/);
+    return true;
+  });
+  assert.equal(transaction.s.uploads, 1);
+  assert.equal(transaction.s.fuses, 1);
+  assert.equal(transaction.s.success, null);
+  assert.equal(transaction.s.incident.recovery, 'no-previous-deployment');
+  assert.deepEqual(transaction.s.incident.probe, { endpoint: 'taf', reason: 'http-status', status: 502, attempt: 2 });
+  assert.deepEqual(probe.waits, [2000, 5000]);
+  assert.equal(probe.counts.get('/api/road-access'), 1);
+});
+
+test('incorrect content, missing artifacts, access failures and unknown transport errors fail once', async () => {
+  for (const [path, fail, endpoint, reason, status] of [
+    ['/health/release.json', () => Response.json({}, { status: 404 }), 'receipt', 'http-status', 404],
+    [
+      '/health/release.json',
+      () => Response.json({ untrusted: 'sensitive-provider-detail' }),
+      'receipt',
+      'invalid-response',
+      200,
+    ],
+    [
+      '/',
+      () => new Response('sensitive-provider-detail', { headers: { 'content-type': 'text/html' } }),
+      'index',
+      'invalid-response',
+      200,
+    ],
+    ['/pricing', () => new Response('sensitive-provider-detail', { status: 403 }), 'pricing', 'http-status', 403],
+    [
+      '/api/road-access',
+      () => new Response('sensitive-provider-detail', { status: 503 }),
+      'access',
+      'http-status',
+      503,
+    ],
+    ['/api/wx?kind=metar&ids=ZBAA', () => Response.json([]), 'metar', 'invalid-response', 200],
+    [
+      '/api/wx?kind=taf&ids=ZBAA',
+      () => new Response('sensitive-provider-detail', { headers: { 'content-type': 'application/json' } }),
+      'taf',
+      'invalid-response',
+      200,
+    ],
+    [
+      '/health/release.json',
+      () => {
+        throw Error('sensitive-provider-detail');
+      },
+      'receipt',
+      'request-failed',
+      null,
+    ],
+  ]) {
+    const probe = immutableProof((p) => (p === path ? fail() : null));
+    await assert.rejects(probe.run(), (err) => {
+      assert.deepEqual(err.probe, { endpoint, reason, status, attempt: 1 });
+      assert.doesNotMatch(err.stack, /sensitive-provider-detail/);
+      return true;
+    });
+    assert.deepEqual(probe.waits, []);
+    assert.equal(probe.counts.get(path), 1);
+  }
+});
+test('healthy immutable checks use one request per endpoint and ordinary reads have no retry budget', async () => {
+  const healthy = immutableProof(() => null);
+  await healthy.run();
+  assert.equal(healthy.counts.size, 8);
+  assert.ok([...healthy.counts.values()].every((attempts) => attempts === 1));
+  assert.deepEqual(healthy.waits, []);
+  const ordinary = immutableProof(() => new Response(null, { status: 503 }));
+  await assert.rejects(ordinary.run(false), (err) => {
+    assert.deepEqual(err.probe, { endpoint: 'receipt', reason: 'http-status', status: 503, attempt: 1 });
+    return true;
+  });
+  assert.deepEqual(ordinary.waits, []);
+});
+
+test('body transport interruption retries the same bounded read, while a refused certificate never retries', async () => {
+  const failedBody = new ReadableStream({
+    start(controller) {
+      controller.error(new TypeError('private-detail', { cause: { code: 'UND_ERR_SOCKET' } }));
+    },
+  });
+  const transient = immutableProof((path, n) =>
+    path === '/' && n === 1 ? new Response(failedBody, { headers: { 'content-type': 'text/html' } }) : null,
+  );
+  await transient.run();
+  assert.deepEqual(transient.waits, [2000]);
+  assert.equal(transient.counts.get('/'), 2);
+  assert.equal(transient.counts.get('/health/release.json'), 1);
+  const refused = immutableProof(() => {
+    throw new TypeError('private-detail', { cause: { code: 'CERT_HAS_EXPIRED' } });
+  });
+  await assert.rejects(refused.run(), (err) => {
+    assert.deepEqual(err.probe, { endpoint: 'receipt', reason: 'request-failed', status: null, attempt: 1 });
+    return true;
+  });
+  assert.deepEqual(refused.waits, []);
+});
+
 test('protected workflows separate credentials, pin actions, use empty upload cwd and permit only manually reviewed dispatches', () => {
   for (const file of ['edition-pages-bootstrap', 'edition-production-release']) {
     const s = readFileSync(new URL('../.github/workflows/' + file + '.yml', import.meta.url), 'utf8');

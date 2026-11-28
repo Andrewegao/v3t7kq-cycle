@@ -30,3 +30,7 @@ The publisher validates the dedicated project, production configuration and exis
 ## Failure and recovery
 
 Download the protected run's nonsecret release or incident receipt. A failed or ambiguous upload opens the edition's persistent release fuse. The controller may roll back only its own current candidate to the verified predecessor. It rechecks the restored host and canonical ID. With an empty predecessor there is no rollback target. The owner must inspect the canonical deployment and hostname, reconcile any partial release, and follow the existing fuse recovery procedure before retrying.
+
+On the newly confirmed immutable deployment, the verifier permits at most two extra GETs across all smoke checks, after waits of two and five seconds. It repeats only the failed read after a recognized temporary network failure or HTTP 502, 503 or 504. A wrong receipt, mismatched HTML, invalid weather data or refused access check fails immediately. The access POST is issued once. The protected incident artifact identifies the failed immutable probe, its failure category, numeric HTTP status when received, and attempt count. It omits response bodies and transport exception text.
+
+For an initial release with an incident, later verification against the protected build is evidence for the release owner's reconciliation. The edition workflow has no read-only step that converts an existing incident into a successful release receipt.
