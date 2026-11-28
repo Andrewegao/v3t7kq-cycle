@@ -362,15 +362,37 @@ test('provider binding policy pins canonical identity and rejects unrelated or p
   ])
     assert.throws(() => projectState({ ...p, canonical_deployment: { ...deploy, ...change } }, ctx, true));
 });
-for (const product of ['sea', 'air'])
+const hostedReports = {
+  sea: {
+    '/data-atmos/buoys/stations.json': {
+      newest_record_at: '2026-11-28',
+      stations: [{ id: 'example', lon: 1, lat: 2, obs_time: '2026-11-28' }],
+    },
+  },
+  air: {
+    '/api/wx?ids=ZBAA&kind=metar': [{ icaoId: 'ZBAA', rawOb: 'ZBAA', reportTime: '2026-11-28' }],
+    '/api/wx?ids=ZBAA&kind=taf': [{ icaoId: 'ZBAA', rawTAF: 'ZBAA', issueTime: '2026-11-28' }],
+  },
+};
+test('every edition has an explicit hosted weather proof fixture', () => {
+  assert.deepEqual(Object.keys(hostedReports).sort(), Object.keys(products).sort());
+});
+test('hosted proof rejects an unregistered edition before making a request', async (t) => {
+  const request = t.mock.fn();
+  await assert.rejects(hosted('unregistered-fixture', 'https://' + products.air.host, sha, null, request));
+  assert.equal(request.mock.callCount(), 0);
+});
+for (const [product, reports] of Object.entries(hostedReports))
   test(product + ' hosted proof checks actual report shape, exact shell and empty gate rejection', async () => {
     const { receipt, index } = candidate(product),
       origin = 'https://' + products[product].host;
+    const observations = [];
     const req = async (url, options) => {
       assert.equal(options.credentials, 'omit');
       assert.equal(options.redirect, 'error');
-      assert.equal(new URL(url).origin, origin);
-      const p = new URL(url).pathname;
+      const endpoint = new URL(url);
+      assert.equal(endpoint.origin, origin);
+      const p = endpoint.pathname;
       if (p === '/health/release.json') return Response.json(receipt);
       if (p === '/') return new Response(index, { headers: { 'content-type': 'text/html' } });
       if (p === '/api/road-access') {
@@ -381,18 +403,16 @@ for (const product of ['sea', 'air'])
           { status: 401, headers: { 'cache-control': 'no-store' } },
         );
       }
-      if (p === '/data-atmos/buoys/stations.json')
-        return Response.json({
-          newest_record_at: '2026-11-28',
-          stations: [{ id: 'example', lon: 1, lat: 2, obs_time: '2026-11-28' }],
-        });
-      if (p === '/api/wx')
-        return Response.json([
-          { icaoId: 'ZBAA', rawOb: 'ZBAA', rawTAF: 'ZBAA', reportTime: '2026-11-28', issueTime: '2026-11-28' },
-        ]);
+      endpoint.searchParams.sort();
+      const report = p + endpoint.search;
+      if (Object.hasOwn(reports, report)) {
+        observations.push(report);
+        return Response.json(reports[report]);
+      }
       return Response.json({ error: { code: 'not_found' } }, { status: 404 });
     };
     assert.deepEqual(await hosted(product, origin, sha, receipt, req), receipt);
+    assert.deepEqual(observations.sort(), Object.keys(reports).sort());
     await assert.rejects(() =>
       hosted(product, origin, sha, receipt, async (u, o) =>
         new URL(u).pathname === '/'
