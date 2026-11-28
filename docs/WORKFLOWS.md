@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `1b65d8376e35727712f43bb490e804b7f3618c9120d5bd4df453195ea8946a92`.
+Source digest (registry and workflow bytes): `732ffddb90d2010514f729ebf723bb2bc229197f646b8a2e4f64bc4602dc3dc6`.
 
-75 workflows. Ordering and output are deterministic; no API request or clock is used.
+77 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -27,6 +27,8 @@ Source digest (registry and workflow bytes): `1b65d8376e35727712f43bb490e804b7f3
 | [consumer-refresh](#consumer-refresh) | releases / Production consumers | manual-supported | Refresh production consumers with guarded verification and rollback. | [guide](../CONSUMER_REFRESH.md) |
 | [data-edge-deploy](#data-edge-deploy) | releases / Production data edge | manual-supported | Deploy the selected production data-edge phase under its explicit guards. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [data-reader-refresh](#data-reader-refresh) | releases / Production data reader | manual-supported | Refresh the production data reader with compatible fallback recovery. | [guide](../docs/data-reader-refresh.md) |
+| [edition-pages-bootstrap](#edition-pages-bootstrap) | releases / Edition publication | manual-supported | Prepare the dedicated, empty Sea or Air Pages project and its assigned custom domain. | [guide](../docs/edition-production-release.md) |
+| [edition-production-release](#edition-production-release) | releases / Edition publication | manual-supported | Release and verify a sealed production Sea or Air shell on its dedicated Pages project. | [guide](../docs/edition-production-release.md) |
 | [five-feed-recovery](#five-feed-recovery) | maintenance / Observation component recovery | manual-supported | Manually refresh all five observation/fire components or none, through the shared observation lane with a literal confirmation. | [guide](../docs/five-feed-recovery-20261006.md) |
 | [fusion-evaluate](#fusion-evaluate) | maintenance / Fusion evaluation | manual-supported | Evaluate retained fusion inputs through the existing guarded evaluation path. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-infra](#fusion-infra) | control-plane / Fusion infrastructure | manual-supported | Deploy the exact isolated Fusion archive or complete infrastructure pair through explicit scope guards. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
@@ -502,6 +504,64 @@ Checkout declarations (not a claim of approval or checkout success):
 | [data-reader-refresh / Checkout exact reviewed source](../.github/workflows/data-reader-refresh.yml#L54) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmosphere_sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
+
+
+## edition-pages-bootstrap
+
+[.github/workflows/edition-pages-bootstrap.yml](../.github/workflows/edition-pages-bootstrap.yml#L1) · <code>Prepare an empty Sea or Air Pages project</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/edition-pages-bootstrap.yml#L5); input names <code>["edition","confirm"]</code>.
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: <code>{"group":"weatherx-${{ inputs.edition }}-production","cancel-in-progress":false}</code>.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [bootstrap](../.github/workflows/edition-pages-bootstrap.yml#L22) ← no needs | <code>ubuntu-latest</code> | <code>ui-production</code> | <code>5</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read"}</code> |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [bootstrap](../.github/workflows/edition-pages-bootstrap.yml#L22): <code>${{ github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.repository == 'Andrewegao/v3t7kq-cycle' }}</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [bootstrap / step 1](../.github/workflows/edition-pages-bootstrap.yml#L29) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+
+Variable references (declared names only; values and activation unknown): [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-pages-bootstrap.yml#L44), [UI_ISOLATION_APPROVED](../.github/workflows/edition-pages-bootstrap.yml#L43), [UI_RELEASES_ENABLED](../.github/workflows/edition-pages-bootstrap.yml#L42).
+
+
+## edition-production-release
+
+[.github/workflows/edition-production-release.yml](../.github/workflows/edition-production-release.yml#L1) · <code>WeatherX Sea and Air production release</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/edition-production-release.yml#L5); input names <code>["edition","atmos_sha","project_id","previous","confirm"]</code>.
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [build](../.github/workflows/edition-production-release.yml#L37) ← no needs | <code>ubuntu-latest</code> | <code>atmos-source-read-ui</code> | <code>60</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read"}</code> |
+| [transfer](../.github/workflows/edition-production-release.yml#L90) ← <code>build</code> | <code>ubuntu-latest</code> | <code>ui-staging</code> | <code>15</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read"}</code> |
+| [release](../.github/workflows/edition-production-release.yml#L123) ← <code>transfer</code> | <code>ubuntu-latest</code> | <code>{"name":"ui-production","url":"https://${{ inputs.edition }}.weatherx.org"}</code> | <code>40</code> | <code>{"group":"weatherx-${{ inputs.edition }}-production","cancel-in-progress":false}</code> | not declared | <code>{"contents":"read","issues":"write"}</code> |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [build](../.github/workflows/edition-production-release.yml#L37): <code>${{ github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.repository == 'Andrewegao/v3t7kq-cycle' }}</code>
+- [transfer](../.github/workflows/edition-production-release.yml#L91): <code>${{ github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.repository == 'Andrewegao/v3t7kq-cycle' }}</code>
+- [release](../.github/workflows/edition-production-release.yml#L127): <code>${{ github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.repository == 'Andrewegao/v3t7kq-cycle' }}</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [build / step 2](../.github/workflows/edition-production-release.yml#L52) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+| [build / step 3](../.github/workflows/edition-production-release.yml#L57) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_sha }}</code> |
+| [transfer / step 1](../.github/workflows/edition-production-release.yml#L98) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+| [release / step 1](../.github/workflows/edition-production-release.yml#L142) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+| [release / Checkout only the exact source's release guard](../.github/workflows/edition-production-release.yml#L147) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_sha }}</code> |
+
+Variable references (declared names only; values and activation unknown): [AIR_PRODUCTION_PAGES_PROJECT_ID](../.github/workflows/edition-production-release.yml#L175), [SEA_PRODUCTION_PAGES_PROJECT_ID](../.github/workflows/edition-production-release.yml#L174), [UI_BUILDS_ENABLED](../.github/workflows/edition-production-release.yml#L45), [UI_BUILD_PUBLIC_KEY](../.github/workflows/edition-production-release.yml#L46), [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-production-release.yml#L140), [UI_ISOLATION_APPROVED](../.github/workflows/edition-production-release.yml#L139), [UI_RELEASES_ENABLED](../.github/workflows/edition-production-release.yml#L138).
 
 
 ## five-feed-recovery

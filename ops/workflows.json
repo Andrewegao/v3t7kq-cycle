@@ -560,6 +560,24 @@
       "runbook": "docs/platform-worker-production-release.md"
     },
     {
+      "id": "edition-pages-bootstrap",
+      "path": ".github/workflows/edition-pages-bootstrap.yml",
+      "family": "releases",
+      "purpose": "Prepare the dedicated, empty Sea or Air Pages project and its assigned custom domain.",
+      "subsystem": "Edition publication",
+      "lifecycle": "manual-supported",
+      "runbook": "docs/edition-production-release.md"
+    },
+    {
+      "id": "edition-production-release",
+      "path": ".github/workflows/edition-production-release.yml",
+      "family": "releases",
+      "purpose": "Release and verify a sealed production Sea or Air shell on its dedicated Pages project.",
+      "subsystem": "Edition publication",
+      "lifecycle": "manual-supported",
+      "runbook": "docs/edition-production-release.md"
+    },
+    {
       "id": "road-production-release",
       "path": ".github/workflows/road-production-release.yml",
       "family": "releases",

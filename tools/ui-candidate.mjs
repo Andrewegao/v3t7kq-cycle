@@ -105,11 +105,11 @@ export function gate(env, now = Date.now()) {
   assert.ok(now >= Math.max(until, Date.parse(FREEZE_UNTIL)), 'deployment freeze is still active');
 }
 
-export function safePath(path) {
+export function safePath(path, allowSecurityContact = false) {
   assert.ok(typeof path === 'string' && path.length <= 240 && /^[A-Za-z0-9_./@+-]+$/.test(path), 'unsafe artifact path');
   const parts = path.split('/');
   assert.ok(!path.startsWith('/') && parts.every(p => p && p !== '.' && p !== '..'), 'path traversal');
-  assert.ok(!parts.some(part => part.startsWith('.')), 'hidden artifact path prohibited');
+  assert.ok(!parts.some(part => part.startsWith('.')) || (allowSecurityContact && path === '.well-known/security.txt'), 'hidden artifact path prohibited');
   assert.ok(!parts.some(part => FORBIDDEN_DIRECTORIES.has(part.toLowerCase())), 'source/data archive prohibited');
   const basename = parts.at(-1).replace(COMPRESSION_SUFFIXES, '');
   assert.ok(!FORBIDDEN_BASENAME.test(basename) && !FORBIDDEN_FILE.test(path) && !/\.env/i.test(path),
@@ -117,15 +117,19 @@ export function safePath(path) {
   return path;
 }
 
-export function readTree(root, profile = PROFILE) {
+export function readTree(root, profile = PROFILE, allowSecurityContact = false) {
   assert.ok(lstatSync(root).isDirectory() && !lstatSync(root).isSymbolicLink(), 'artifact root must be a real directory');
   const files = [], countFile = fileBudget(profile); let total = 0;
   function walk(dir, prefix = '') {
     for (const name of readdirSync(dir).sort()) {
-      const path = safePath(prefix + name), full = resolve(dir, name), stat = lstatSync(full);
+      const path = prefix + name, full = resolve(dir, name), stat = lstatSync(full);
       assert.ok(!stat.isSymbolicLink(), 'symlink prohibited');
-      if (stat.isDirectory()) walk(full, path + '/');
+      if (stat.isDirectory()) {
+        if (!(allowSecurityContact && path === '.well-known')) safePath(path);
+        walk(full, path + '/');
+      }
       else {
+        safePath(path, allowSecurityContact);
         assert.ok(stat.isFile(), 'special file prohibited');
         total += stat.size;
         assert.ok(total <= MAX_BYTES, `artifact exceeds byte limit (${MAX_BYTES}): ${path}`);
@@ -140,7 +144,7 @@ export function readTree(root, profile = PROFILE) {
   return files.sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
-export function validateFiles(files, profile = PROFILE) {
+export function validateFiles(files, profile = PROFILE, allowSecurityContact = false) {
   const compressed = staticCompressionProfile(profile), countFile = fileBudget(profile);
   const ordinaryLimit=MAX_FILES;
   assert.ok(Array.isArray(files) && files.length > 0
@@ -148,7 +152,7 @@ export function validateFiles(files, profile = PROFILE) {
   'invalid file inventory');
   const seen = new Set(); let total = 0;
   for (const file of files) {
-    safePath(file.path);
+    safePath(file.path, allowSecurityContact);
     countFile(file.path);
     assert.ok(!seen.has(file.path), 'duplicate path'); seen.add(file.path);
     assert.ok(Number.isSafeInteger(file.bytes) && file.bytes >= 0, 'invalid file size');

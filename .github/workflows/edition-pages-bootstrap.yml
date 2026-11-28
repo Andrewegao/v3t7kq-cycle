@@ -1,0 +1,45 @@
+name: Prepare an empty Sea or Air Pages project
+run-name: "Prepare ${{ inputs.edition }} Pages project and hostname"
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Dedicated edition to prepare
+        required: true
+        type: choice
+        options: [sea, air]
+      confirm:
+        description: PREPARE:weatherx-sea:sea.weatherx.org or PREPARE:weatherx-air:air.weatherx.org
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: weatherx-${{ inputs.edition }}-production
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'Andrewegao/v3t7kq-cycle' }}
+    environment: ui-production
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: cycle
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - name: Verify an empty dedicated Pages target and associate its assigned hostname
+        env:
+          EDITION: ${{ inputs.edition }}
+          CONFIRM: ${{ inputs.confirm }}
+          CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
+          CLOUDFLARE_API_TOKEN: ${{ secrets.UI_PRODUCTION_PAGES_TOKEN }}
+          UI_RELEASES_ENABLED: ${{ vars.UI_RELEASES_ENABLED }}
+          UI_ISOLATION_APPROVED: ${{ vars.UI_ISOLATION_APPROVED }}
+          UI_DEPLOYMENT_HOLD_UNTIL: ${{ vars.UI_DEPLOYMENT_HOLD_UNTIL }}
+        run: node cycle/tools/edition-bootstrap.mjs
