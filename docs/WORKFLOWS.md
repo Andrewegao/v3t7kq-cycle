@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `732ffddb90d2010514f729ebf723bb2bc229197f646b8a2e4f64bc4602dc3dc6`.
+Source digest (registry and workflow bytes): `a2cbb2cd68f2c1aa0f1c4efdd32c013ed23ca940e902057dcfc83fa45f433c3c`.
 
 77 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -516,7 +516,7 @@ Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: <c
 
 | Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
 | --- | --- | --- | --- | --- | --- | --- |
-| [bootstrap](../.github/workflows/edition-pages-bootstrap.yml#L22) ← no needs | <code>ubuntu-latest</code> | <code>ui-production</code> | <code>5</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read"}</code> |
+| [bootstrap](../.github/workflows/edition-pages-bootstrap.yml#L22) ← no needs | <code>ubuntu-latest</code> | <code>{"name":"ui-production"}</code> | <code>5</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read"}</code> |
 
 Declared job conditions (additional step/helper checks may apply):
 
@@ -526,9 +526,9 @@ Checkout declarations (not a claim of approval or checkout success):
 
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
-| [bootstrap / step 1](../.github/workflows/edition-pages-bootstrap.yml#L29) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+| [bootstrap / step 1](../.github/workflows/edition-pages-bootstrap.yml#L30) | caller repository (implicit) | <code>${{ github.sha }}</code> |
 
-Variable references (declared names only; values and activation unknown): [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-pages-bootstrap.yml#L44), [UI_ISOLATION_APPROVED](../.github/workflows/edition-pages-bootstrap.yml#L43), [UI_RELEASES_ENABLED](../.github/workflows/edition-pages-bootstrap.yml#L42).
+Variable references (declared names only; values and activation unknown): [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-pages-bootstrap.yml#L45), [UI_ISOLATION_APPROVED](../.github/workflows/edition-pages-bootstrap.yml#L44), [UI_RELEASES_ENABLED](../.github/workflows/edition-pages-bootstrap.yml#L43).
 
 
 ## edition-production-release
