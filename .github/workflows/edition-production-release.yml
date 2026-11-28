@@ -169,15 +169,24 @@ jobs:
         env:
           UI_CANDIDATE_KEY: ${{ secrets.UI_CANDIDATE_KEY }}
         run: node cycle/tools/edition-release.mjs restore
-      - name: Verify target, publish sealed bytes and qualify hosted production
+      - name: Publish and verify Sea Pages production
+        if: ${{ inputs.edition == 'sea' }}
         env:
-          APPROVED_SEA_PROJECT_ID: ${{ vars.SEA_PRODUCTION_PAGES_PROJECT_ID }}
-          APPROVED_AIR_PROJECT_ID: ${{ vars.AIR_PRODUCTION_PAGES_PROJECT_ID }}
+          APPROVED_PROJECT_ID: ${{ vars.SEA_PRODUCTION_PAGES_PROJECT_ID }}
           CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
-          CLOUDFLARE_API_TOKEN: ${{ secrets.UI_PRODUCTION_PAGES_TOKEN }}
+          SEA_PRODUCTION_PAGES_TOKEN: ${{ secrets.SEA_PRODUCTION_PAGES_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_GUARD_FUSE_MODE: github
-        run: node cycle/tools/edition-publish.mjs
+        run: node cycle/tools/edition-publish.mjs sea
+      - name: Publish and verify Air Pages production
+        if: ${{ inputs.edition == 'air' }}
+        env:
+          APPROVED_PROJECT_ID: ${{ vars.AIR_PRODUCTION_PAGES_PROJECT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
+          AIR_PRODUCTION_PAGES_TOKEN: ${{ secrets.AIR_PRODUCTION_PAGES_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_GUARD_FUSE_MODE: github
+        run: node cycle/tools/edition-publish.mjs air
       - name: Retain non-secret edition release receipts
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

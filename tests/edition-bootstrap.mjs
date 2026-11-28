@@ -112,9 +112,9 @@ test('owner confirmation, repo, workflow, event, branch and release enablement g
   }
 });
 test('only the authenticated documented not-found response permits creation', async () => {
-  const env = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, CLOUDFLARE_API_TOKEN: 'test-only' };
+  const env = { EDITION: 'sea', CLOUDFLARE_ACCOUNT_ID: ACCOUNT, SEA_PRODUCTION_PAGES_TOKEN: 'test-only' };
   const api = (status, payload) =>
-    pagesApi(env, async (url, init) => {
+    pagesApi(env, 'sea', async (url, init) => {
       assert.equal(
         url,
         'https://api.cloudflare.com/client/v4/accounts/' + ACCOUNT + '/pages/projects/weatherx-sea',
@@ -126,7 +126,7 @@ test('only the authenticated documented not-found response permits creation', as
   for (const status of [403, 404, 429, 500])
     await assert.rejects(() => api(status, { success: false, errors: [{ code: 999 }] }));
   await assert.rejects(() => api(404, { success: false, errors: [{ code: 8000007 }, { code: 999 }] }));
-  assert.throws(() => pagesApi({ ...env, CLOUDFLARE_ACCOUNT_ID: 'wrong' }));
+  assert.throws(() => pagesApi({ ...env, CLOUDFLARE_ACCOUNT_ID: 'wrong' }, 'sea'));
 });
 test('bootstrap cannot substitute another project UUID', () => {
   const { state } = setup();

@@ -27,6 +27,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Require the exact edition and owner confirmation
+        env:
+          EDITION: ${{ inputs.edition }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [[ "$EDITION" =~ ^(sea|air)$ ]]
+          test "$CONFIRM" = "PREPARE:weatherx-$EDITION:$EDITION.weatherx.org"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
@@ -34,13 +41,25 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
-      - name: Verify an empty dedicated Pages target and associate its assigned hostname
+      - name: Prepare Sea Pages production
+        if: ${{ inputs.edition == 'sea' }}
         env:
           EDITION: ${{ inputs.edition }}
           CONFIRM: ${{ inputs.confirm }}
           CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
-          CLOUDFLARE_API_TOKEN: ${{ secrets.UI_PRODUCTION_PAGES_TOKEN }}
+          SEA_PRODUCTION_PAGES_TOKEN: ${{ secrets.SEA_PRODUCTION_PAGES_TOKEN }}
           UI_RELEASES_ENABLED: ${{ vars.UI_RELEASES_ENABLED }}
           UI_ISOLATION_APPROVED: ${{ vars.UI_ISOLATION_APPROVED }}
           UI_DEPLOYMENT_HOLD_UNTIL: ${{ vars.UI_DEPLOYMENT_HOLD_UNTIL }}
-        run: node cycle/tools/edition-bootstrap.mjs
+        run: node cycle/tools/edition-bootstrap.mjs sea
+      - name: Prepare Air Pages production
+        if: ${{ inputs.edition == 'air' }}
+        env:
+          EDITION: ${{ inputs.edition }}
+          CONFIRM: ${{ inputs.confirm }}
+          CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
+          AIR_PRODUCTION_PAGES_TOKEN: ${{ secrets.AIR_PRODUCTION_PAGES_TOKEN }}
+          UI_RELEASES_ENABLED: ${{ vars.UI_RELEASES_ENABLED }}
+          UI_ISOLATION_APPROVED: ${{ vars.UI_ISOLATION_APPROVED }}
+          UI_DEPLOYMENT_HOLD_UNTIL: ${{ vars.UI_DEPLOYMENT_HOLD_UNTIL }}
+        run: node cycle/tools/edition-bootstrap.mjs air

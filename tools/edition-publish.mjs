@@ -9,7 +9,7 @@ import { products, projectState } from './edition-targets.mjs';
 import { capture, hosted } from './edition-hosted.mjs';
 import { gate, PROFILE, readTree } from './ui-candidate.mjs';
 
-import { ACCOUNT, pagesApi } from './edition-pages-api.mjs';
+import { ACCOUNT, editionPagesToken, pagesApi } from './edition-pages-api.mjs';
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const marker = (ctx) =>
   'WeatherX ' + ctx.product + ' release ' + ctx.runId + '/' + ctx.attempt + ' ' + ctx.controllerSha;
@@ -97,13 +97,13 @@ export async function publish(ctx, receipt, io) {
   }
 }
 
-export async function main(env = process.env) {
+export async function main(stepEdition, env = process.env) {
   const ctx = context(env, 'release');
   gate(env);
   assert.equal(env.CLOUDFLARE_ACCOUNT_ID, ACCOUNT);
-  assert.ok(env.CLOUDFLARE_API_TOKEN && env.GITHUB_TOKEN);
-  const approvedId = ctx.product === 'sea' ? env.APPROVED_SEA_PROJECT_ID : env.APPROVED_AIR_PROJECT_ID;
-  assert.equal(ctx.projectId, approvedId, 'this edition project UUID has not been approved');
+  const pagesToken = editionPagesToken(env, stepEdition);
+  assert.ok(env.GITHUB_TOKEN);
+  assert.equal(ctx.projectId, env.APPROVED_PROJECT_ID, 'this edition project UUID has not been approved');
   assert.equal(env.RELEASE_GUARD_FUSE_MODE, 'github');
   assert.ok(!env.UI_CANDIDATE_KEY && !env.UI_BUILD_PRIVATE_KEY);
   const atmos = resolve(env.ATMOS_ROOT);
@@ -122,10 +122,10 @@ export async function main(env = process.env) {
   const { createPagesClient } = await loadSource('pages-client.mjs');
   const client = createPagesClient({
     accountId: ACCOUNT,
-    token: env.CLOUDFLARE_API_TOKEN,
+    token: pagesToken,
     apiBase: 'https://api.cloudflare.com/client/v4',
   });
-  const api = pagesApi(env);
+  const api = pagesApi(env, stepEdition);
   const snapshot = async (requireHost) => {
     const state = projectState(await api('/' + ctx.project), ctx, requireHost);
     if (requireHost) {
@@ -178,7 +178,7 @@ export async function main(env = process.env) {
             PATH: env.PATH,
             CI: 'true',
             CLOUDFLARE_ACCOUNT_ID: ACCOUNT,
-            CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
+            CLOUDFLARE_API_TOKEN: pagesToken,
             WRANGLER_SEND_METRICS: 'false',
           },
         },
@@ -221,7 +221,7 @@ export async function main(env = process.env) {
   return publish(ctx, receipt, io);
 }
 if (resolve(process.argv[1] ?? '') === import.meta.filename)
-  main()
+  main(process.argv[2])
     .then(() => console.log('Edition release verified.'))
     .catch((err) => {
       console.error(

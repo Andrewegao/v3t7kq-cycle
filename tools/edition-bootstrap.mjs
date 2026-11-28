@@ -51,12 +51,12 @@ export async function bootstrap(env, api) {
   return { project, projectId: ctx.projectId, domain: host, status: domain.status };
 }
 if (resolve(process.argv[1] ?? '') === import.meta.filename) {
-  bootstrap(process.env, pagesApi(process.env))
-    .then((value) => console.log(JSON.stringify(value)))
-    .catch(() => {
-      console.error(
-        'Pages bootstrap refused or result unconfirmed. Inspect the exact project before retrying.',
-      );
-      process.exitCode = 1;
-    });
+  try {
+    const api = pagesApi(process.env, process.argv[2]);
+    const receipt = await bootstrap(process.env, api);
+    console.log(JSON.stringify(receipt));
+  } catch {
+    console.error('Pages bootstrap refused or result unconfirmed. Inspect the exact project before retrying.');
+    process.exitCode = 1;
+  }
 }

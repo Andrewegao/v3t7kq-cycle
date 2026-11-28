@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `a2cbb2cd68f2c1aa0f1c4efdd32c013ed23ca940e902057dcfc83fa45f433c3c`.
+Source digest (registry and workflow bytes): `fb45f5a8cb4c7deb97f20562f4613229f631736a6d0fb034e9a60aa2d8b180e8`.
 
 77 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -526,9 +526,9 @@ Checkout declarations (not a claim of approval or checkout success):
 
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
-| [bootstrap / step 1](../.github/workflows/edition-pages-bootstrap.yml#L30) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+| [bootstrap / step 2](../.github/workflows/edition-pages-bootstrap.yml#L37) | caller repository (implicit) | <code>${{ github.sha }}</code> |
 
-Variable references (declared names only; values and activation unknown): [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-pages-bootstrap.yml#L45), [UI_ISOLATION_APPROVED](../.github/workflows/edition-pages-bootstrap.yml#L44), [UI_RELEASES_ENABLED](../.github/workflows/edition-pages-bootstrap.yml#L43).
+Variable references (declared names only; values and activation unknown): [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-pages-bootstrap.yml#L53), [UI_ISOLATION_APPROVED](../.github/workflows/edition-pages-bootstrap.yml#L52), [UI_RELEASES_ENABLED](../.github/workflows/edition-pages-bootstrap.yml#L51).
 
 
 ## edition-production-release
@@ -561,7 +561,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | [release / step 1](../.github/workflows/edition-production-release.yml#L142) | caller repository (implicit) | <code>${{ github.sha }}</code> |
 | [release / Checkout only the exact source's release guard](../.github/workflows/edition-production-release.yml#L147) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_sha }}</code> |
 
-Variable references (declared names only; values and activation unknown): [AIR_PRODUCTION_PAGES_PROJECT_ID](../.github/workflows/edition-production-release.yml#L175), [SEA_PRODUCTION_PAGES_PROJECT_ID](../.github/workflows/edition-production-release.yml#L174), [UI_BUILDS_ENABLED](../.github/workflows/edition-production-release.yml#L45), [UI_BUILD_PUBLIC_KEY](../.github/workflows/edition-production-release.yml#L46), [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-production-release.yml#L140), [UI_ISOLATION_APPROVED](../.github/workflows/edition-production-release.yml#L139), [UI_RELEASES_ENABLED](../.github/workflows/edition-production-release.yml#L138).
+Variable references (declared names only; values and activation unknown): [AIR_PRODUCTION_PAGES_PROJECT_ID](../.github/workflows/edition-production-release.yml#L184), [SEA_PRODUCTION_PAGES_PROJECT_ID](../.github/workflows/edition-production-release.yml#L175), [UI_BUILDS_ENABLED](../.github/workflows/edition-production-release.yml#L45), [UI_BUILD_PUBLIC_KEY](../.github/workflows/edition-production-release.yml#L46), [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/edition-production-release.yml#L140), [UI_ISOLATION_APPROVED](../.github/workflows/edition-production-release.yml#L139), [UI_RELEASES_ENABLED](../.github/workflows/edition-production-release.yml#L138).
 
 
 ## five-feed-recovery

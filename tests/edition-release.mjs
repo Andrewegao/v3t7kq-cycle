@@ -1,6 +1,8 @@
+import { parseWorkflow } from '../tools/workflow-inventory.mjs';
+import { ACCOUNT, pagesApi } from '../tools/edition-pages-api.mjs';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -490,6 +492,15 @@ test('build, transfer and restore cross the protected job boundaries with an exa
     HOME: root,
     PATH: process.env.PATH,
   };
+  for (const command of ['build', 'transfer', 'restore']) {
+    for (const slot of ['SEA_PRODUCTION_PAGES_TOKEN', 'AIR_PRODUCTION_PAGES_TOKEN']) {
+      const job = command === 'restore' ? 'release' : command;
+      assert.throws(
+        () => main(command, { ...env, GITHUB_JOB: job, [slot]: 'synthetic' }),
+        /unexpected publishing credential/,
+      );
+    }
+  }
   main('build', { ...env, UI_BUILD_PUBLIC_KEY: keys.publicKey });
   renameSync(join(root, 'edition-build'), join(root, 'edition-build-download'));
   const key = randomBytes(32).toString('hex');
@@ -532,4 +543,158 @@ test('the edition uploader has a dedicated integrity lock and no provider routin
   const publisher = read('tools/edition-publish.mjs');
   assert.match(publisher, /edition-pages\/node_modules\/\.bin\/wrangler/);
   assert.doesNotMatch(publisher, /--force|CLOUDFLARE_API_BASE_URL|platform\/edge\/node_modules/);
+});
+
+const editionWrappers = {
+  'edition-pages-bootstrap.yml': ['bootstrap', 'edition-bootstrap'],
+  'edition-production-release.yml': ['release', 'edition-publish'],
+};
+const workflows = new URL('../.github/workflows/', import.meta.url);
+const protectedSlots = ['SEA_PRODUCTION_PAGES_TOKEN', 'AIR_PRODUCTION_PAGES_TOKEN'];
+
+function assertEditionSteps(name, source) {
+  const [jobId, tool] = editionWrappers[name];
+  const wf = parseWorkflow(source, name).data;
+  assert.deepEqual(Object.keys(wf.on), ['workflow_dispatch']);
+  assert.deepEqual(wf.on.workflow_dispatch.inputs.edition.options, ['sea', 'air']);
+  assert.equal(wf.jobs[jobId].environment.name, 'ui-production');
+  if (jobId === 'release') {
+    assert.equal(wf.jobs.build.environment, 'atmos-source-read-ui');
+    assert.equal(wf.jobs.transfer.environment, 'ui-staging');
+    const keyInput = (job) =>
+      wf.jobs[job].steps.find((step) => step.with?.repository === 'weatherx-hq/atmos').with['ssh-key'];
+    assert.equal(keyInput('build'), '${{ secrets.ATMOS_READONLY_KEY }}');
+    assert.equal(keyInput('release'), '${{ secrets.ATMOS_DEPLOY_KEY }}');
+    const transport = (job) =>
+      wf.jobs[job].steps.find(
+        (step) =>
+          step.run === 'node cycle/tools/edition-release.mjs ' + (job === 'release' ? 'restore' : 'transfer'),
+      );
+    assert.deepEqual(transport('transfer').env, {
+      UI_BUILD_PRIVATE_KEY: '${{ secrets.UI_BUILD_PRIVATE_KEY }}',
+      UI_CANDIDATE_KEY: '${{ secrets.UI_CANDIDATE_KEY }}',
+    });
+    assert.deepEqual(transport('release').env, { UI_CANDIDATE_KEY: '${{ secrets.UI_CANDIDATE_KEY }}' });
+  }
+  assert.doesNotMatch(
+    source,
+    /secrets\s*\[|secrets:\s*inherit|toJSON\s*\(\s*secrets|secrets\.UI_(?:STAGING|PRODUCTION)_PAGES_TOKEN/i,
+  );
+  for (const product of ['sea', 'air']) {
+    const slot = product.toUpperCase() + '_PRODUCTION_PAGES_TOKEN';
+    const steps = wf.jobs[jobId].steps.filter(
+      (step) => step.run === 'node cycle/tools/' + tool + '.mjs ' + product,
+    );
+    assert.equal(steps.length, 1);
+    const [step] = steps;
+    assert.equal(step.if, "${{ inputs.edition == '" + product + "' }}");
+    assert.equal(step.env[slot], '${{ secrets.' + slot + ' }}');
+    assert.deepEqual(
+      Object.keys(step.env)
+        .filter((key) => /TOKEN/i.test(key))
+        .sort(),
+      jobId === 'release' ? [slot, 'GITHUB_TOKEN'].sort() : [slot],
+    );
+    assert.equal(step.env.EDITION ?? wf.env?.EDITION, '${{ inputs.edition }}');
+    if (jobId === 'release')
+      assert.equal(
+        step.env.APPROVED_PROJECT_ID,
+        '${{ vars.' + product.toUpperCase() + '_PRODUCTION_PAGES_PROJECT_ID }}',
+      );
+    // Every reference belongs to this one env assignment. Also catches another job, step,
+    // action input, job output, artifact, or a second expression that renames the slot.
+    assert.equal((source.match(new RegExp('\\b' + slot + '\\b', 'gi')) ?? []).length, 2);
+  }
+  const secretRefs = source
+    .match(/secrets\.[A-Z0-9_]+/g)
+    .map((ref) => ref.slice(8))
+    .sort();
+  const expected =
+    jobId === 'bootstrap'
+      ? protectedSlots
+      : [
+          ...protectedSlots,
+          'ATMOS_READONLY_KEY',
+          'UI_BUILD_PRIVATE_KEY',
+          'UI_CANDIDATE_KEY',
+          'ATMOS_DEPLOY_KEY',
+          'UI_CANDIDATE_KEY',
+        ];
+  assert.deepEqual(secretRefs, [...expected].sort());
+}
+
+test('only the exact protected provider steps may reference either edition Pages credential', () => {
+  for (const name of readdirSync(workflows).filter((n) => /\.ya?ml$/.test(n))) {
+    const source = readFileSync(new URL(name, workflows), 'utf8');
+    if (!Object.hasOwn(editionWrappers, name)) {
+      assert.doesNotMatch(source, /\b(?:SEA|AIR)_PRODUCTION_PAGES_TOKEN\b/i, name);
+      continue;
+    }
+    assertEditionSteps(name, source);
+    for (const [product, other] of [
+      ['sea', 'air'],
+      ['air', 'sea'],
+    ]) {
+      const slot = product.toUpperCase() + '_PRODUCTION_PAGES_TOKEN',
+        otherSlot = other.toUpperCase() + '_PRODUCTION_PAGES_TOKEN';
+      const ref = '${{ secrets.' + slot + ' }}',
+        assignment = slot + ': ' + ref;
+      const condition = "inputs.edition == '" + product + "'";
+      for (const bad of [
+        source.replace(assignment, slot + ': ${{ secrets.' + otherSlot + ' }}'),
+        source.replace(ref, '${{ secrets.' + slot + ' || secrets.' + otherSlot + ' }}'),
+        source.replace(ref, '${{ secrets[inputs.edition] }}'),
+        source.replace(condition, "inputs.edition == '" + other + "'"),
+        source.replace('name: ui-production', 'name: ui-staging'),
+        source.replace('    steps:\n', '    env:\n      ' + assignment + '\n    steps:\n'),
+        source.replace(
+          '      - uses: actions/setup-node',
+          '      - name: unrelated\n        env:\n          ' +
+            assignment +
+            '\n        run: echo done\n      - uses: actions/setup-node',
+        ),
+      ])
+        assert.throws(() => assertEditionSteps(name, bad));
+    }
+  }
+});
+
+test('each provider entry requires its own edition slot before any HTTP request', async () => {
+  for (const [edition, other] of [
+    ['sea', 'air'],
+    ['air', 'sea'],
+  ]) {
+    const slot = edition.toUpperCase() + '_PRODUCTION_PAGES_TOKEN',
+      otherSlot = other.toUpperCase() + '_PRODUCTION_PAGES_TOKEN';
+    const base = { EDITION: edition, CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
+    let calls = 0;
+    const fake = async (url, init) => {
+      calls++;
+      assert.match(url, new RegExp('/pages/projects/weatherx-' + edition + '$'));
+      assert.equal(init.headers.Authorization, 'Bearer synthetic-' + edition);
+      return Response.json({ success: true, result: {} });
+    };
+    for (const extra of [
+      {},
+      { [slot]: '' },
+      { [otherSlot]: 'synthetic' },
+      { [slot]: 'synthetic', [otherSlot]: 'synthetic' },
+      { CLOUDFLARE_API_TOKEN: 'synthetic' },
+      { UI_PRODUCTION_PAGES_TOKEN: 'synthetic' },
+      { [slot]: 'synthetic', UI_PRODUCTION_PAGES_TOKEN: 'synthetic' },
+    ]) {
+      assert.throws(() => pagesApi({ ...base, ...extra }, edition, fake));
+    }
+    const correct = { ...base, [slot]: 'synthetic-' + edition };
+    for (const step of [other, undefined, edition.toUpperCase(), 'road'])
+      assert.throws(() => pagesApi(correct, step, fake));
+    assert.equal(calls, 0);
+    const api = pagesApi(correct, edition, fake);
+    await assert.rejects(() => api('/weatherx-' + other));
+    await assert.rejects(() => api('/weatherx-' + edition + '/../weatherx-' + other + '/domains'));
+    await assert.rejects(() => api('', { name: 'weatherx-' + other, production_branch: 'main' }));
+    assert.equal(calls, 0);
+    await api('/weatherx-' + edition);
+    assert.equal(calls, 1);
+  }
 });

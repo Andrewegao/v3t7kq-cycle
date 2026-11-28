@@ -145,8 +145,14 @@ export function main(command, env = process.env) {
   assert.ok(['build', 'transfer', 'restore'].includes(command));
   const ctx = context(env, command === 'restore' ? 'release' : command);
   const codec = transport(ctx);
-  for (const key of ['CLOUDFLARE_API_TOKEN', 'UI_PRODUCTION_PAGES_TOKEN', 'UI_STAGING_PAGES_TOKEN'])
-    assert.ok(!env[key], 'unexpected publishing credential');
+  for (const key of [
+    'CLOUDFLARE_API_TOKEN',
+    'UI_PRODUCTION_PAGES_TOKEN',
+    'UI_STAGING_PAGES_TOKEN',
+    'SEA_PRODUCTION_PAGES_TOKEN',
+    'AIR_PRODUCTION_PAGES_TOKEN',
+  ])
+    assert.ok(!Object.hasOwn(env, key), 'unexpected publishing credential');
   const dir = (name) => resolve(env.RUNNER_TEMP, 'edition-' + name);
   if (command === 'build') {
     assert.equal(env.UI_BUILDS_ENABLED, 'true');
