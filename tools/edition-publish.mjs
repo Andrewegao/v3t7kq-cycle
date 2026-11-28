@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { context, envelope, sourceIdentity, validateReceipt } from './edition-release.mjs';
 import { products, projectState } from './edition-targets.mjs';
-import { capture, hosted } from './edition-hosted.mjs';
+import { capture, hosted, HostedProbeFailure } from './edition-hosted.mjs';
 import { gate, PROFILE, readTree } from './ui-candidate.mjs';
 
 import { ACCOUNT, editionPagesToken, pagesApi } from './edition-pages-api.mjs';
@@ -53,7 +53,7 @@ export async function publish(ctx, receipt, io) {
     assert.equal(next.message, marker(ctx));
     assert.ok(!uploadFailed, 'Pages upload failed');
     phase = 'verify-immutable';
-    await io.hosted(next.origin, ctx.sourceSha, receipt);
+    await io.hosted(next.origin, ctx.sourceSha, receipt, { newlyPublished: true });
     phase = 'verify-custom-domain';
     await io.verifyCustom(ctx.sourceSha, receipt);
     assert.equal((await io.snapshot(true))?.id, next.id, 'candidate displaced after hosted verification');
@@ -69,7 +69,8 @@ export async function publish(ctx, receipt, io) {
     };
     await io.success(result);
     return result;
-  } catch {
+  } catch (error) {
+    const probe = phase === 'verify-immutable' && error instanceof HostedProbeFailure ? error.probe : null;
     let recovery = 'production-state-ambiguous';
     try {
       const current = await io.snapshot(false);
@@ -89,11 +90,12 @@ export async function publish(ctx, receipt, io) {
       project: ctx.project,
       phase,
       recovery,
+      ...(probe ? { probe } : {}),
       previousDeploymentId: old?.id ?? null,
       candidateDeploymentId: next?.id ?? null,
       sourceSha: ctx.sourceSha,
     });
-    throw new Error('Edition release failed at ' + phase + '; ' + recovery);
+    throw new Error('Edition release failed at ' + phase + (probe ? ' (' + error.message + ')' : '') + '; ' + recovery);
   }
 }
 
@@ -136,7 +138,7 @@ export async function main(stepEdition, env = process.env) {
     }
     return state;
   };
-  const checkHost = (origin, sha, rec) => hosted(ctx.product, origin, sha, rec);
+  const checkHost = (origin, sha, rec, options) => hosted(ctx.product, origin, sha, rec, fetch, options);
   const io = {
     snapshot,
     clear: () => assertFuseClear(ctx.project),
@@ -209,11 +211,11 @@ export async function main(stepEdition, env = process.env) {
       }
     },
     rollback: (previous, current) => client.rollback(ctx.project, previous, current),
-    incident: async (value) => {
+    incident: async ({ probe, ...fuseIncident }) => {
       try {
-        write('incident.json', value);
+        write('incident.json', probe ? { ...fuseIncident, probe } : fuseIncident);
       } finally {
-        await openFuse(ctx.project, value);
+        await openFuse(ctx.project, fuseIncident);
       }
     },
     success: (value) => write('release.json', { ...value, artifactDigest: inventory.artifactDigest }),
