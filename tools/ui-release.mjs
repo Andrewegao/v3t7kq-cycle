@@ -133,7 +133,7 @@ export function completedTransactionReceipt(receipt,candidateDeploymentId,now=ne
   return {...receipt,status:'healthy',candidateDeploymentId,completedAt:now.toISOString()};
 }
 function candidate() { const c = JSON.parse(readFileSync(stateFile())); validateCandidate(c); return c; }
-function controller(profile = profileFor(process.env.MODEL_SELECTION_SHA256)) {
+export function controller(profile = profileFor(process.env.MODEL_SELECTION_SHA256)) {
   assert.equal(git(['rev-parse','HEAD']),process.env.GITHUB_SHA, 'release workflow checkout changed');
   git(['diff','--exit-code','HEAD']);
   assert.equal(git(['rev-parse','HEAD'], CONTROL), controlShaFor(profile), 'unqualified release controller');
@@ -475,7 +475,7 @@ export function standaloneWeatherFeedVerificationRequired(stage, phase) {
   // approved capabilities and therefore never adds a candidate-only feed probe.
   return phase === 'preflight' && stage === 'production';
 }
-function verifyWeatherFeeds(stage, profile) {
+export function verifyWeatherFeeds(stage, profile) {
   if (stage === 'production' && publicCombinedProfile(profile)) {
     // The current production Pages artifact predates USGS. Prove all its existing
     // feeds now; the pinned full verifier remains mandatory after candidate deploy.
@@ -782,17 +782,16 @@ async function exactStaging(c) {
   await publicModes(ORIGINS.staging,c.profile,'candidate');
   return wind100;
 }
-async function deploy(stage) {
-  await preflight(stage);
-  const c = candidate();
-  if (stage === 'production') { await auditRun(c); await exactStaging(c); }
+// Both callers authenticate the candidate and validate their deployment-specific baseline first.
+export async function uploadPreparedCandidate(stage, c, {snapshot, verificationCommand, requiredPrevious}) {
   const dist = stage === 'staging' ? resolve(process.env.RUNNER_TEMP,'ui-stage-dist') : resolve(process.env.RUNNER_TEMP,'ui-promote-dist');
   assert.equal(validateFiles(readTree(dist,c.profile),c.profile).digest,c.artifactDigest, 'deploy bytes differ from candidate');
   const env = environment(c);
   const strictTransaction=publicCombinedProfile(c.profile);
   let previousDeploymentId,transactionPath,guardSuccessPath,transaction;
   if(strictTransaction){
-    const before=await projectSnapshot(stage);previousDeploymentId=before.canonical_deployment.id;
+    const before=await snapshot(stage);previousDeploymentId=before.canonical_deployment.id;
+    if (requiredPrevious !== undefined) assert.equal(previousDeploymentId, requiredPrevious, 'approved predecessor changed');
     transactionPath=transactionReceiptPath(process.env.RUNNER_TEMP,stage);
     guardSuccessPath=guardSuccessReceiptPath(process.env.RUNNER_TEMP,stage);
     assert.equal(existsSync(guardSuccessPath),false,'guard success receipt path must be new');
@@ -805,19 +804,28 @@ async function deploy(stage) {
   run('bash',[resolve(CONTROL,'ops/release/guard-pages-deploy.sh'),'--project',PROJECTS[stage],
     '--branch','main','--dir',dist,'--receipt',resolve(dist,'health/release.json'),
     ...transactionArgs,'--',
-    'bash',resolve(ROOT,'tools/ui-verify.sh'),stage], {cwd:uploadCwd,env});
+    ...verificationCommand], {cwd:uploadCwd,env});
   assert.equal(validateFiles(readTree(dist,c.profile),c.profile).digest,c.artifactDigest, 'deployment modified artifact');
   let guardSuccess,p;
   if(strictTransaction){
     const release=validateCandidate(c),indexSha256=c.files.find(file=>file.path==='index.html').sha256;
     guardSuccess=readGuardSuccessReceipt(guardSuccessPath,{stage,previousDeploymentId,sourceSha:c.sourceSha,
       releaseId:release.releaseId,indexSha256});
-    p=await projectSnapshot(stage);
+    p=await snapshot(stage);
     assert.equal(p.canonical_deployment.id,guardSuccess.candidateDeploymentId,
       'Pages canonical deployment changed after guarded verification');
     save(transactionPath,completedTransactionReceipt(transaction,guardSuccess.candidateDeploymentId));
-  }else p=await projectSnapshot(stage);
-  const deploymentId=guardSuccess?.candidateDeploymentId??p.canonical_deployment.id;
+  }else p=await snapshot(stage);
+  return guardSuccess?.candidateDeploymentId??p.canonical_deployment.id;
+}
+async function deploy(stage) {
+  await preflight(stage);
+  const c = candidate();
+  if (stage === 'production') { await auditRun(c); await exactStaging(c); }
+  const deploymentId=await uploadPreparedCandidate(stage, c, {
+    snapshot: projectSnapshot,
+    verificationCommand: ['bash',resolve(ROOT,'tools/ui-verify.sh'),stage],
+  });
   if (stage === 'staging') {
     const wind100=await exactStaging(c);
     const selection=requireStagingApproval(c,process.env),modelProof=c.profile.stagingOnly?readFileSync(resolve(process.env.RUNNER_TEMP,'ui-model-browser.json')):null;
@@ -859,6 +867,10 @@ async function verify(stage) {
   if(phase!=='rollback')candidateWind100(c,process.env);
   controller(); await projectSnapshot(stage); await publicModes(ORIGINS[stage],c.profile,phase);
   if (stage === 'production' && phase !== 'rollback') await exactStaging(candidate());
+  await verifyPreparedSite(stage,c,phase);
+}
+
+export async function verifyPreparedSite(stage,c,phase) {
   const verifier=resolve(CONTROL,'ops/release/verify-platform-production.sh');
   if(stage==='staging'&&phase==='candidate') {
     // GNU timeout's default (non-foreground) mode owns a separate process group. A direct KILL

@@ -452,6 +452,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "ui-rebind-current",
+      "path": ".github/workflows/ui-rebind-current.yml",
+      "family": "releases",
+      "purpose": "Activate the rotated central access code by republishing the exact archived production UI through the guarded Pages transaction.",
+      "subsystem": "Application shell",
+      "lifecycle": "manual-supported",
+      "runbook": "docs/production-safe-controller-20260907.md"
+    },
+    {
       "id": "ui-release",
       "path": ".github/workflows/ui-release.yml",
       "family": "releases",
