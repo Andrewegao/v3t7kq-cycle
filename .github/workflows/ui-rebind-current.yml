@@ -1,0 +1,117 @@
+name: WeatherX UI production binding refresh
+run-name: Refresh bindings on the current weatherx.org deployment
+on:
+  workflow_dispatch:
+    inputs:
+      staging_run_id:
+        description: Original successful staging run ID
+        required: true
+        type: string
+      atmos_sha:
+        description: Source commit recorded by the current production deployment
+        required: true
+        type: string
+      candidate_digest:
+        description: SHA-256 of the exact archived candidate
+        required: true
+        type: string
+      previous:
+        description: Current production Pages deployment ID
+        required: true
+        type: string
+      confirm:
+        description: Enter REBIND-CENTRAL followed by a colon and that deployment ID
+        required: true
+        type: string
+
+permissions: {}
+jobs:
+  rebind:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'Andrewegao/v3t7kq-cycle' && github.ref == 'refs/heads/main' }}
+    concurrency:
+      group: weatherx-ui-production
+      cancel-in-progress: false
+    environment:
+      name: ui-production
+      url: https://weatherx.org
+    permissions:
+      contents: read
+      actions: read
+      deployments: read # Original production environment approval and success
+      issues: write # Persistent release fuse
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UI_RELEASES_ENABLED: ${{ vars.UI_RELEASES_ENABLED }}
+      UI_ISOLATION_APPROVED: ${{ vars.UI_ISOLATION_APPROVED }}
+      UI_DEPLOYMENT_HOLD_UNTIL: ${{ vars.UI_DEPLOYMENT_HOLD_UNTIL }}
+      STAGING_RUN_ID: ${{ inputs.staging_run_id }}
+      STAGING_RUN_ATTEMPT: '1'
+      ATMOS_SHA: ${{ inputs.atmos_sha }}
+      CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
+      REBIND_PREVIOUS: ${{ inputs.previous }}
+      REBIND_CONFIRM: ${{ inputs.confirm }}
+      MODEL_SELECTION_SHA256: production-account-ru-kk-wind100-onboarding-v2
+    steps:
+      - name: Checkout the dispatch commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: cycle
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout the reviewed production guard and probes
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: 43a451dfa423600c1bbe376ce3c0f26ce491a769
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          persist-credentials: false
+          path: control
+          sparse-checkout: |
+            app
+            ops
+            platform
+            data
+            tools
+            testing
+            scripts
+            docs/admin
+            docs/engineering
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: Verify the approved release identity and activation gates
+        run: node cycle/tools/ui-rebind-current.mjs gate
+      - name: Install the locked uploader and verification tools
+        run: |
+          npm ci --prefix control/platform/edge
+          npm ci --prefix control/app
+          (cd control/app && npx --no-install playwright install --with-deps chromium)
+      - name: Authenticate the original production transaction and restore its bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UI_CANDIDATE_KEY: ${{ secrets.UI_CANDIDATE_KEY }}
+        run: node cycle/tools/ui-rebind-current.mjs prepare
+      - name: Refresh the current deployment through the production guard
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.UI_PRODUCTION_PAGES_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: a89f9a1af485021fbc60a68b163c7c6e
+          UI_PAGES_CONFIG_SHA256: ${{ vars.UI_PAGES_CONFIG_SHA256 }}
+        run: node cycle/tools/ui-rebind-current.mjs publish
+      - name: Retain production verification and rollback evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-rebind-current-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ui-incidents/*.json
+            ${{ runner.temp }}/ui-deploy-transactions/production.json
+            ${{ runner.temp }}/ui-deploy-transactions/production-guard-success.json
+            ${{ runner.temp }}/ui-public-release-journeys/production.json
+            ${{ runner.temp }}/ui-rebind/identity.json
+            ${{ runner.temp }}/ui-rebind/success.json
+          if-no-files-found: ignore
+          retention-days: 90

@@ -26,7 +26,7 @@ const COMMIT = /^[a-f0-9]{40}$/;
 const H = '([a-f0-9]{40})';
 const esc = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const read = (root, path) => readFileSync(resolve(root, path), 'utf8');
-// Files that carry the pin literal; ops/atmos-production-source.json must list exactly these under the pin.
+// Ordinary combined release sites; additional independent registrations at the same SHA stay fixed.
 export const LISTED_FILES = ['.github/workflows/ui-release.yml', '.github/workflows/ui-staging.yml',
   'tools/ui-combined-source-guard.mjs', 'tools/ui-public-combined.mjs'];
 
@@ -209,6 +209,28 @@ function replaceComment(text, declaration, comment) {
 // Every file --set may write (docs/WORKFLOWS.md is written by the inventory generator).
 export const WRITTEN_FILES = [...new Set([...TEXT_SITES.map(site => site.path), DECLARATION, FIXTURE])].sort();
 
+// A release and its archived deployment may share a SHA. Only the ordinary combined
+// release sites move. Historical sites and pins for other profiles retain their identity.
+export function moveCombinedRegistrations(registry, from, to) {
+  if (from === to) return registry;
+  const fromPaths = registry[from];
+  if (!Array.isArray(fromPaths) || !LISTED_FILES.every(path => fromPaths.includes(path))) {
+    throw new Error('registered combined source does not cover its ordinary sites');
+  }
+  const result = {};
+  for (const [sha, paths] of Object.entries(registry)) {
+    if (sha === to) continue;
+    if (sha !== from) {
+      result[sha] = paths;
+      continue;
+    }
+    const retained = paths.filter(path => !LISTED_FILES.includes(path));
+    if (retained.length) result[from] = retained;
+    result[to] = [...new Set([...LISTED_FILES, ...(registry[to] ?? [])])].sort();
+  }
+  return result;
+}
+
 // New contents for every pin site, computed in memory; nothing touches disk here.
 export function rewrite(files, from, to, {provenance, history, summary}) {
   const out = {...files};
@@ -218,14 +240,8 @@ export function rewrite(files, from, to, {provenance, history, summary}) {
     `// ${summary}; fresh staging qualification remains required.`);
   out['tools/ui-public-combined.mjs'] = replaceComment(out['tools/ui-public-combined.mjs'], 'export const PUBLIC_COMBINED_ATMOS_SHA = ',
     `// ${summary}; new-source staging acceptance remains pending.`);
-  // Rename the key in place (order kept); merge if the new commit is already an Atmos pin elsewhere.
-  const declaration = JSON.parse(out[DECLARATION]), commits = {};
-  for (const [sha, list] of Object.entries(declaration.otherAtmosCommits.commits)) {
-    if (sha === to) continue;
-    commits[sha === from ? to : sha] = sha === from
-      ? [...new Set([...list, ...(declaration.otherAtmosCommits.commits[to] ?? [])])].sort() : list;
-  }
-  declaration.otherAtmosCommits.commits = commits;
+  const declaration = JSON.parse(out[DECLARATION]);
+  declaration.otherAtmosCommits.commits = moveCombinedRegistrations(declaration.otherAtmosCommits.commits, from, to);
   out[DECLARATION] = json(declaration);
   const fixture = JSON.parse(out[FIXTURE]);
   fixture.controllers.find(row => row.pin === from).pin = to;

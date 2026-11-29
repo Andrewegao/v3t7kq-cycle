@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `fb45f5a8cb4c7deb97f20562f4613229f631736a6d0fb034e9a60aa2d8b180e8`.
+Source digest (registry and workflow bytes): `f20efdcf8f8ab24c055ea9444e2a79360f85481148e01531c9f1386758a6440f`.
 
-77 workflows. Ordering and output are deterministic; no API request or clock is used.
+78 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -85,6 +85,7 @@ Source digest (registry and workflow bytes): `fb45f5a8cb4c7deb97f20562f4613229f6
 | [staging-wind100](#staging-wind100) | staging / Native wind | manual-supported | Qualify isolated native 100 metre wind for staging. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [train3-baseline-preparation](#train3-baseline-preparation) | staging / Train 3 baseline preparation | diagnostic | Assess original Train 3 metadata/inventory or retain recipient-encrypted payload batches after separate bounded manual approvals. | [guide](../docs/train3-baseline-preparation.md) |
 | [ui-layer-diagnostics](#ui-layer-diagnostics) | releases / UI release diagnostics | diagnostic | Collect bounded read-only layer-switch evidence against the exact reviewed staging or failed preview artifact. | [guide](../docs/ui-layer-diagnostics.md) |
+| [ui-rebind-current](#ui-rebind-current) | releases / Application shell | manual-supported | Activate the rotated central access code by republishing the exact archived production UI through the guarded Pages transaction. | [guide](../docs/production-safe-controller-20260907.md) |
 | [ui-release](#ui-release) | releases / Application shell | manual-supported | Promote an eligible immutable application candidate through production guards. | [guide](../docs/production-safe-controller-20260907.md) |
 | [ui-staging-tc](#ui-staging-tc) | staging / Application shell | manual-supported | Build an isolated staging shell with reviewed tropical cyclone guidance. | [guide](../docs/STAGING_TC_GUIDANCE.md) |
 | [ui-staging](#ui-staging) | staging / Application shell | manual-supported | Build and qualify an immutable staging application candidate. | [guide](../docs/UI-STAGING-PROMOTION.md) |
@@ -1959,6 +1960,32 @@ Checkout declarations (not a claim of approval or checkout success):
 | [diagnose / Checkout exact reviewed diagnostic controller](../.github/workflows/ui-layer-diagnostics.yml#L38) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.target == 'recovery-preview' &amp;&amp; '547a8e1e54a7e46b211ea0770d895b6cc46c8afd' &#124;&#124; '5b622f594b107e105dae9ee6b494c20ff8d0699a' }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
+
+
+## ui-rebind-current
+
+[.github/workflows/ui-rebind-current.yml](../.github/workflows/ui-rebind-current.yml#L1) · <code>WeatherX UI production binding refresh</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/ui-rebind-current.yml#L5); input names <code>["staging_run_id","atmos_sha","candidate_digest","previous","confirm"]</code>.
+
+Workflow permissions: <code>{}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [rebind](../.github/workflows/ui-rebind-current.yml#L30) ← no needs | <code>ubuntu-latest</code> | <code>{"name":"ui-production","url":"https://weatherx.org"}</code> | <code>45</code> | <code>{"group":"weatherx-ui-production","cancel-in-progress":false}</code> | not declared | <code>{"contents":"read","actions":"read","deployments":"read","issues":"write"}</code> |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [rebind](../.github/workflows/ui-rebind-current.yml#L30): <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' }}</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [rebind / Checkout the dispatch commit](../.github/workflows/ui-rebind-current.yml#L56) | caller repository (implicit) | <code>${{ github.sha }}</code> |
+| [rebind / Checkout the reviewed production guard and probes](../.github/workflows/ui-rebind-current.yml#L63) | <code>weatherx-hq/atmos</code> | <code>43a451dfa423600c1bbe376ce3c0f26ce491a769</code> |
+
+Variable references (declared names only; values and activation unknown): [UI_DEPLOYMENT_HOLD_UNTIL](../.github/workflows/ui-rebind-current.yml#L47), [UI_ISOLATION_APPROVED](../.github/workflows/ui-rebind-current.yml#L46), [UI_PAGES_CONFIG_SHA256](../.github/workflows/ui-rebind-current.yml#L102), [UI_RELEASES_ENABLED](../.github/workflows/ui-rebind-current.yml#L45).
 
 
 ## ui-release

@@ -159,12 +159,13 @@ test('staging writer slots remain confined to the non-executable wind caller', (
     'uses: ./.github/workflows/staging-wind100-recurring.yml', 'uses: ./.github/workflows/collect-core-model.yml')));
 });
 
-test('only the protected promotion workflow references the production UI credential', () => {
+test('only protected production UI publishers reference the production UI credential', () => {
   for (const [name, source] of Object.entries(workflows)) {
     assert.doesNotMatch(source, /secrets\.CLOUDFLARE_API_TOKEN\b/, `${name}: retired repository-wide Pages credential`);
     // road-production-release.yml publishes the separate weatherx-road project from the same
     // protected ui-production environment; tests/road-release.mjs pins its job/credential split.
-    if (name !== 'ui-release.yml' && name !== 'road-production-release.yml')
+    // The separately approved binding refresh can publish only the already-live Lab artifact.
+    if (!['ui-release.yml','road-production-release.yml','ui-rebind-current.yml'].includes(name))
       assert.doesNotMatch(source, /secrets\.UI_PRODUCTION_PAGES_TOKEN\b/, name);
   }
   const road = workflows['road-production-release.yml'].split('\n  release:\n');

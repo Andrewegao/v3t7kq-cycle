@@ -4,13 +4,14 @@ import {chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rea
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, relative} from 'node:path';
-import {ROOT, TEXT_SITES, DECLARATION, FIXTURE, DOC, RELEASE_GUARD, WRITTEN_FILES, checkSites, closurePaths, compareDigests} from '../tools/ui-source-pin.mjs';
+import {ROOT, TEXT_SITES, LISTED_FILES, DECLARATION, FIXTURE, DOC, RELEASE_GUARD, WRITTEN_FILES, checkSites, closurePaths, compareDigests, moveCombinedRegistrations} from '../tools/ui-source-pin.mjs';
 import {PUBLIC_COMBINED_ACCOUNT_SOURCES, PUBLIC_COMBINED_ONBOARDING_SOURCES, PUBLIC_COMBINED_INTRO_SOURCE_SHA256} from '../tools/ui-public-combined.mjs';
 
 const SITE_FILES = [...new Set([...TEXT_SITES.map(site => site.path), DECLARATION, FIXTURE])].sort();
 const HAS_INVENTORY = existsSync(join(ROOT, 'tools/inventory/node_modules/yaml'));
 // The other profiles' controller pins share the same ref expressions and must never move.
 const OTHER_PINS = ['b9db38dd22eed1da56c6c4dd4140480da7e89153', '6fcec22638f6696be71daa2f2e974ebc4b24318e', '25c402db5149daa018e349a34a4beeba1f2dca45'];
+const REBIND_PIN_FILES = ['.github/workflows/ui-rebind-current.yml', 'tools/ui-rebind-archive.mjs', 'tools/ui-rebind-current.mjs'];
 
 test('every combined UI pin site agrees on main', () => {
   const {pin, sites, problems} = checkSites();
@@ -89,7 +90,22 @@ function syntheticAtmos() {
 // Point the copy's pin at synthetic commit A, the way the real pin points at a real Atmos commit.
 function pinCopyTo(root, sha) {
   const {pin} = checkSites();
-  for (const path of SITE_FILES) writeFileSync(join(root, path), readFileSync(join(root, path), 'utf8').replaceAll(pin, sha));
+  for (const path of SITE_FILES) {
+    const file = join(root, path);
+    let text = readFileSync(file, 'utf8');
+    if (path === DECLARATION) {
+      const registry = JSON.parse(text);
+      registry.otherAtmosCommits.commits = moveCombinedRegistrations(registry.otherAtmosCommits.commits, pin, sha);
+      text = JSON.stringify(registry, null, 2) + '\n';
+    } else if (path === 'docs/WORKFLOWS.md') {
+      for (const site of TEXT_SITES.filter(site => site.path === path)) {
+        text = text.replace(site.re, match => match.replace(pin, sha));
+      }
+    } else {
+      text = text.replaceAll(pin, sha);
+    }
+    writeFileSync(file, text);
+  }
   assert.deepEqual(checkSites(root).problems, []);
   assert.equal(checkSites(root).pin, sha);
   commitAll(root, 'pin to synthetic A');
@@ -100,6 +116,12 @@ const setPin = (root, atmos, sha, extra = [], env = process.env) => spawnSync(pr
     ...extra.filter(arg => arg !== '--npm-ci')], {cwd: root, encoding: 'utf8', env});
 
 const repo = syntheticAtmos();
+test('moving the ordinary pin preserves historical registrations at both the old and new SHA', () => {
+  const other = 'tools/independent.mjs';
+  const move = moveCombinedRegistrations({[repo.B]:[other], [repo.A]:[...LISTED_FILES,...REBIND_PIN_FILES]}, repo.A, repo.B);
+  assert.deepEqual(move[repo.A], REBIND_PIN_FILES);
+  assert.deepEqual(move[repo.B], [...LISTED_FILES,other].sort());
+});
 const pinnedCopy = () => { const root = copyRepo(); pinCopyTo(root, repo.A); return root; };
 const changedLines = (a, b) => { const x = a.split('\n'), y = b.split('\n'); assert.equal(x.length, y.length); return x.flatMap((line, i) => line === y[i] ? [] : [i]); };
 
@@ -119,6 +141,13 @@ test('--set rewrites only the pin swap at every site, records the old pin, and r
     assert.deepEqual(checkSites(root).problems, []);
     assert.equal(checkSites(root).pin, repo.B);
     const after = snapshot(root);
+    const archived = '43a451dfa423600c1bbe376ce3c0f26ce491a769';
+    const archivedPaths = JSON.parse(after[DECLARATION]).otherAtmosCommits.commits[archived];
+    assert.ok(LISTED_FILES.every(path => !archivedPaths.includes(path)));
+    for (const path of REBIND_PIN_FILES) {
+      assert.ok(archivedPaths.includes(path), path);
+      assert.equal(readFileSync(join(root, path), 'utf8'), readFileSync(join(ROOT, path), 'utf8'), path);
+    }
     assert.deepEqual(SITE_FILES.filter(path => after[path] !== before[path]), SITE_FILES);
     // Pure swaps: workflows, UI tests and the declaration change by the SHA alone.
     for (const path of ['.github/workflows/ui-release.yml', '.github/workflows/ui-staging.yml', 'tests/ui-controller-checkout.mjs',
