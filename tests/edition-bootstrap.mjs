@@ -95,6 +95,7 @@ test('nonempty, wrongly attached, Git-integrated and privileged projects are lef
     (s) => (s.domains = [{ name: 'other.example' }]),
     (s) => s.p.domains.push('extra.example'),
     (s) => (s.p.deployment_configs.production.env_vars = { PAYMENT: { type: 'secret_text' } }),
+    (s) => (s.p.deployment_configs.production.env_vars = { TRANSPORT_VISITOR_CODE: { type: 'secret_text' } }),
     (s) => (s.p.deployment_configs.production.services = { app: {} }),
     (s) => (s.p.name = 'weatherx-road'),
     (s) => (s.p.id = 'invalid'),

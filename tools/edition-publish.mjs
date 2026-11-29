@@ -129,7 +129,7 @@ export async function main(stepEdition, env = process.env) {
   });
   const api = pagesApi(env, stepEdition);
   const snapshot = async (requireHost) => {
-    const state = projectState(await api('/' + ctx.project), ctx, requireHost);
+    const state = projectState(await api('/' + ctx.project), ctx, requireHost, { allowVisitorCode: true });
     if (requireHost) {
       const host = products[ctx.product].host,
         domain = await api('/' + ctx.project + '/domains/' + host);

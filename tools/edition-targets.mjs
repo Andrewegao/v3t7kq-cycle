@@ -10,9 +10,9 @@ export const products = Object.freeze({
 
 const empty = (x) => x == null || (typeof x === 'object' && Object.keys(x).length === 0);
 
-// New projects have no app credentials or auxiliary storage. Reject unfamiliar active bindings;
-// never serialize provider configuration, binding values or raw API error bodies.
-function bindingFree(config) {
+// Cloudflare may omit a secret's value on readback. Only its name and encrypted type
+// establish permission; never include the provider descriptor in an assertion message.
+function checkBindings(config, allowVisitorCode = false) {
   assert.ok(config && typeof config === 'object' && !Array.isArray(config), 'expected Pages deployment config');
   const metadata = [
     'compatibility_date',
@@ -29,12 +29,26 @@ function bindingFree(config) {
   ];
   for (const [key, value] of Object.entries(config)) {
     if (metadata.includes(key)) continue;
+    if (key === 'env_vars' && value != null) {
+      assert.ok(typeof value === 'object' && !Array.isArray(value), 'invalid Pages environment variables');
+      for (const [name, entry] of Object.entries(value)) {
+        assert.ok(
+          allowVisitorCode &&
+            name === 'TRANSPORT_VISITOR_CODE' &&
+            entry?.type === 'secret_text' &&
+            Object.keys(entry).every((field) => field === 'type' || field === 'value') &&
+            (!Object.hasOwn(entry, 'value') || typeof entry.value === 'string'),
+          'unexpected Pages environment variable',
+        );
+      }
+      continue;
+    }
     assert.ok(empty(value), 'unexpected Pages binding or configuration');
   }
   assert.ok(!config.deployment_script, 'unexpected deployment script');
 }
 
-export function projectState(p, ctx, requireHost) {
+export function projectState(p, ctx, requireHost, { allowVisitorCode = false } = {}) {
   const { host, project } = products[ctx.product],
     domain = project + '.pages.dev';
   assert.equal(p?.id, ctx.projectId);
@@ -49,8 +63,8 @@ export function projectState(p, ctx, requireHost) {
       (!requireHost || p.domains.includes(host)),
     'unexpected Pages domains',
   );
-  bindingFree(p.deployment_configs?.production);
-  if (p.deployment_configs.preview != null) bindingFree(p.deployment_configs.preview);
+  checkBindings(p.deployment_configs?.production, allowVisitorCode);
+  if (p.deployment_configs.preview != null) checkBindings(p.deployment_configs.preview);
   const deployment = p.canonical_deployment;
   if (deployment == null) return null;
   assert.match(deployment.id ?? '', UUID);
