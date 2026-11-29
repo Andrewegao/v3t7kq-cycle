@@ -316,6 +316,38 @@ test('ambiguous upload, a displaced candidate, receipt write failure and failed 
     assert.equal(x.s.fuses, 1);
   }
 });
+for (const product of ['sea', 'air']) {
+  test(product + ' release admits only the optional encrypted production visitor binding', () => {
+    const { ctx } = candidate(product);
+    const project = products[product].project;
+    const host = products[product].host;
+    const metadata = {
+      id: ctx.projectId, name: project, subdomain: project + '.pages.dev',
+      domains: [project + '.pages.dev', host], production_branch: 'main',
+    };
+    const sealed = { TRANSPORT_VISITOR_CODE: { type: 'secret_text' } };
+    const state = (production, preview = {}, options = { allowVisitorCode: true }) =>
+      projectState({ ...metadata, deployment_configs: { production, preview } }, ctx, true, options);
+    for (const env_vars of [null, {}, sealed, { TRANSPORT_VISITOR_CODE: { type: 'secret_text', value: '' } }]) {
+      assert.equal(state({ env_vars }), null);
+    }
+    const marker = 'private-fixture-must-stay-out-of-errors';
+    for (const env_vars of [
+      { TRANSPORT_VISITOR_CODE: { type: 'plain_text', value: marker } },
+      { TRANSPORT_VISITOR_CODE: { type: 'secret_text', value: { nested: marker } } },
+      { TRANSPORT_VISITOR_CODE: { type: 'secret_text', extra: marker } },
+      { TRANSPORT_VISITOR_CODE: { type: 'secret_text', value: null } },
+      { TRANSPORT_VISITOR_CODE: null }, [], marker,
+      { ...sealed, AI_ACCESS_CODE_CENTRAL: { type: 'secret_text', value: marker } },
+    ]) {
+      assert.throws(() => state({ env_vars }), (error) => !String(error).includes(marker));
+    }
+    assert.throws(() => state({ env_vars: sealed }, { env_vars: sealed }));
+    assert.throws(() => state({ env_vars: sealed, services: { PRIVATE: {} } }));
+    assert.throws(() => state({ env_vars: sealed }, {}, {})); // Bootstrap still requires an empty project.
+  });
+}
+
 test('provider binding policy pins canonical identity and rejects unrelated or privileged targets', () => {
   const { ctx } = candidate();
   const deploy = {

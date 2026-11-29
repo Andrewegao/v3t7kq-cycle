@@ -19,6 +19,12 @@ If provisioning is needed, dispatch `edition-pages-bootstrap.yml` with the editi
 
 Verify that UUID independently against the intended Cloudflare account and project. Set the corresponding `ui-production` environment variable `SEA_PRODUCTION_PAGES_PROJECT_ID` or `AIR_PRODUCTION_PAGES_PROJECT_ID` through the owner's normal review process. The release requires this independently approved UUID.
 
+## Optional transport visitor admission
+
+After the protected controller and the visitor-capable Atmos source have landed, use the **Production** environment of each approved Pages project to set an encrypted `TRANSPORT_VISITOR_CODE` before publishing that source. The dedicated Sea and Air production projects keep their Preview environments binding-free. Their separate staging projects own their own preview credentials. Project bootstrap still requires an empty project.
+
+Use Pages Settings → Variables and Secrets → Add → Encrypt, or use `wrangler pages secret put TRANSPORT_VISITOR_CODE --project-name <project> --env production` with its private interactive prompt. Verify the project UUID and binding name/type and the absence of a preview binding. Keep the value out of release inputs, artifacts and logs. The next protected deployment picks up the change. [Cloudflare Pages secret bindings](https://developers.cloudflare.com/pages/functions/bindings/#secrets)
+
 ## Release one edition
 
 Dispatch `edition-production-release.yml` with the edition, exact current `weatherx-hq/atmos` master commit, approved project UUID, previous deployment and confirmation `RELEASE-SEA:<full-sha>` or `RELEASE-AIR:<full-sha>`. For the first deployment use `initial` only when the canonical deployment and production history are both empty. For subsequent releases supply the currently successful canonical production deployment UUID. Its source must be an ancestor of the requested commit.
