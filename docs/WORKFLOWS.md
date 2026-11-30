@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `44f511f88de71c0cd4e9950e49a9ae1b1e9cea7bbfb4014cd9818d2d73d209eb`.
+Source digest (registry and workflow bytes): `41644efc313e36b40587199614565cc01e98a92d5ba2dcfea28abf9f05359972`.
 
 79 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -1515,7 +1515,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | [publish / step 1](../.github/workflows/sea-planner-refresh.yml#L92) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [publish / Check out only the existing immutable production publisher](../.github/workflows/sea-planner-refresh.yml#L98) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
 
-Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L90), [PRODUCTION_SEA_PLANNER_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L19), [PRODUCTION_SEA_PLANNER_CONTROLLER_SHA256](../.github/workflows/sea-planner-refresh.yml#L20), [PRODUCTION_SEA_PLANNER_ENABLED](../.github/workflows/sea-planner-refresh.yml#L21).
+Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L90), [PRODUCTION_SEA_PLANNER_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L19), [PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256](../.github/workflows/sea-planner-refresh.yml#L116), [PRODUCTION_SEA_PLANNER_CONTROLLER_SHA256](../.github/workflows/sea-planner-refresh.yml#L20), [PRODUCTION_SEA_PLANNER_ENABLED](../.github/workflows/sea-planner-refresh.yml#L21).
 
 
 ## source-checkout-probe

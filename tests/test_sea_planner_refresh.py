@@ -21,7 +21,8 @@ class RefreshTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name) / 'sea-candidate'
+        self.root.mkdir()
         self.now = datetime.now(timezone.utc)
         self.run = sea.cycle(self.now)
         self.old = (datetime.strptime(self.run, '%Y%m%d%H') - timedelta(hours=12)).strftime('%Y%m%d%H')
@@ -32,7 +33,10 @@ class RefreshTest(unittest.TestCase):
         self.folder.mkdir(parents=True)
         (self.folder / 'forecast.json').write_bytes(b'new weather')
         self.env = {'GITHUB_RUN_ID': '100', 'GITHUB_RUN_ATTEMPT': '1', 'EXPECTED_RUN': self.run,
-                    'CATALOG_PROMOTION_KEY': 'fixture', 'PUBLISHER_ATMOS_SHA': 'a' * 40, 'PATH': os.environ['PATH']}
+                    'GITHUB_REPOSITORY': 'Andrewegao/v3t7kq-cycle', 'GITHUB_REF': 'refs/heads/main',
+                    'GITHUB_EVENT_NAME': 'workflow_dispatch', 'RUNNER_TEMP': self.temp.name, 'ATMOS_SHA': 'b' * 40,
+                    'SEA_CONTROLLER_DIGEST': sea.digest(), 'PRODUCTION_SEA_PLANNER_ENABLED': 'true',
+                    'APPROVED_PUBLISHER_SHA': 'a' * 40, 'CATALOG_PROMOTION_KEY': 'fixture', 'PUBLISHER_ATMOS_SHA': 'a' * 40, 'PATH': os.environ['PATH']}
 
     def make_pointer(self, run, body):
         t = datetime.strptime(run, '%Y%m%d%H')
@@ -67,18 +71,45 @@ class RefreshTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'another NOAA cycle'):
                 sea.publish(self.root)
 
-    def test_component_compares_old_revision_and_retains_exact_bytes(self):
+    def test_first_publication_refuses_bad_or_missing_digest_before_writes(self):
+        for value in (None, '', 'bad', 'F' * 64, 'f' * 64):
+            env = self.env.copy()
+            if value is not None:
+                env['PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256'] = value
+            with self.subTest(value=value), patch.dict(os.environ, env, clear=True), \
+                 patch.object(sea, 'snapshot', return_value=(None, 5)), \
+                 patch.object(sea, 'served', side_effect=AssertionError('unexpected read beyond gate')), \
+                 patch.object(sea.subprocess, 'run', side_effect=AssertionError('unexpected writer')):
+                with self.assertRaisesRegex(ValueError, 'reviewed staging forecast'):
+                    sea.main('publish')
+
+    def test_approved_first_publication_uses_empty_component_precondition(self):
+        self.check_publication(first=True, approved=sea.sha(b'new weather'))
+
+    def test_recurring_publication_preserves_previous_revision_independently_of_bootstrap(self):
+        self.check_publication(first=False, approved='0' * 64)
+
+    def test_recurring_publication_needs_no_bootstrap_variable(self):
+        self.check_publication(first=False, approved=None)
+
+    def check_publication(self, first, approved):
         previous = {'rootPrefix': 'components/sea-planner/prior/', 'manifestSha256': 'd' * 64,
                     'generationTime': json.loads(self.old_pointer)['initializedAt']}
+        prior = None if first else previous
+        previous_digest = None if first else previous['manifestSha256']
+        env = self.env.copy()
+        if approved is not None:
+            env['PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256'] = approved
         stamp = f'sea-planner-{self.run}-100-1'
         key = f'components/sea-planner/{stamp}/component.json'
-        expected_files = {'index.json': self.new_pointer, f'runs/{self.run}/forecast.json': b'new weather',
-                          f'runs/{self.old}/forecast.json': b'previous weather'}
+        expected_files = {'index.json': self.new_pointer, f'runs/{self.run}/forecast.json': b'new weather'}
+        if not first:
+            expected_files[f'runs/{self.old}/forecast.json'] = b'previous weather'
         rows = [{'path': k, 'size': len(expected_files[k]), 'sha256': sea.sha(expected_files[k])} for k in sorted(expected_files)]
         manifest = {'schemaVersion': 1, 'generationTime': json.loads(self.new_pointer)['initializedAt'],
                     'inventorySha256': sea.sha(json.dumps(rows, separators=(',', ':')).encode()), 'artifactId': stamp,
                     'rootPrefix': key.removesuffix('component.json'), 'mounts': [sea.MOUNT], 'componentId': sea.COMPONENT,
-                    'objectCount': 3, 'quality': {'status': 'passed'}}
+                    'objectCount': len(expected_files), 'quality': {'status': 'passed'}}
         manifest_raw = json.dumps(manifest).encode()
         manifest_digest = sea.sha(manifest_raw)
         calls = []
@@ -93,20 +124,22 @@ class RefreshTest(unittest.TestCase):
             if cmd[0] == 'bash':
                 calls.append('stage')
                 self.assertEqual(env['PROMOTE'], '0')
-                self.assertEqual(env['EXPECTED_COMPONENT_MANIFEST_SHA256'], previous['manifestSha256'])
+                self.assertEqual(env['EXPECTED_COMPONENT_MANIFEST_SHA256'], previous_digest or '')
                 self.assertEqual(env['EXPECTED_CATALOG_ROLLBACK_EPOCH'], '5')
-                self.assertEqual((self.root / f'runs/{self.old}/forecast.json').read_bytes(), b'previous weather')
+                if not first:
+                    self.assertEqual((self.root / f'runs/{self.old}/forecast.json').read_bytes(), b'previous weather')
                 Path(env['COMPONENT_RECEIPT_FILE']).write_text(json.dumps({'manifestKey': key, 'manifestSha256': manifest_digest,
-                                'expectedPreviousManifestSha256': previous['manifestSha256'], 'expectedRollbackEpoch': 5}))
+                                'expectedPreviousManifestSha256': previous_digest, 'expectedRollbackEpoch': 5}))
             else:
                 calls.append('promote')
-                self.assertEqual(cmd[-4:], [key, manifest_digest, previous['manifestSha256'], '5'])
+                self.assertEqual(cmd[-4:], [key, manifest_digest, previous_digest or '', '5'])
                 self.assertEqual(set(env), {'PATH', 'CATALOG_PROMOTION_KEY'})
 
-        with patch.dict(os.environ, self.env), patch.object(sea, 'snapshot', return_value=(previous, 5)), \
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(sea, 'served', return_value=None), patch.object(sea, 'snapshot', return_value=(prior, 5)), \
              patch.object(sea, 'r2', side_effect=read), patch.object(sea.subprocess, 'run', side_effect=execute), \
              patch.object(sea.subprocess, 'check_output', side_effect=[self.env['PUBLISHER_ATMOS_SHA'], b'']):
-            sea.publish(self.root)
+            sea.main('publish')
         self.assertEqual(calls, ['stage', 'promote'])
 
     def test_bootstrap_accepts_only_an_identified_weather_edge_miss(self):
@@ -127,7 +160,8 @@ class RefreshTest(unittest.TestCase):
             check('unknown')
 
     def test_an_unexpected_served_index_prevents_bootstrap(self):
-        with patch.dict(os.environ, self.env), patch.object(sea, 'snapshot', return_value=(None, 0)), \
+        with patch.dict(os.environ, dict(self.env, PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256=sea.sha(b'new weather'))), \
+             patch.object(sea, 'snapshot', return_value=(None, 0)), \
              patch.object(sea, 'served', return_value=self.old_pointer), patch.object(sea.subprocess, 'run', side_effect=AssertionError):
             with self.assertRaisesRegex(ValueError, 'replace'):
                 sea.publish(self.root)
