@@ -121,13 +121,17 @@ export function validateRoadReceipt(receipt, { sourceSha, runId, indexSha256 }) 
   return receipt;
 }
 
+// Road ships the public security contact alongside the other transport editions.
+function readRoadTree(dist) { return readTree(dist, PROFILE, true); }
+function validateRoadFiles(files) { return validateFiles(files, PROFILE, true); }
+
 export function validateEnvelope(envelope) {
   assert.equal(envelope?.schemaVersion, 1);
   assert.equal(envelope.kind, 'weatherx-road-release');
   assert.equal(envelope.project, PROJECT);
   for (const key of ['sourceSha', 'workflowSha', 'liveSourceSha']) assert.match(envelope[key] ?? '', SHA, `${key} invalid`);
   for (const key of ['runId', 'attempt']) assert.match(envelope[key] ?? '', ID, `${key} invalid`);
-  const { digest } = validateFiles(envelope.files, PROFILE);
+  const { digest } = validateRoadFiles(envelope.files);
   assert.equal(digest, envelope.artifactDigest, 'Road inventory digest differs');
   const routes = JSON.parse(file(envelope.files, '_routes.json'));
   assert.equal(routes?.version, 1); assert.deepEqual(routes.include, ['/*'], 'Road routes must be the reviewed Road routes');
@@ -209,10 +213,10 @@ async function build(env) {
   writeFileSync(resolve(dist, '_routes.json'), readFileSync(resolve(app, 'pages-routes.road.json')), { mode: 0o600 });
   run(process.execPath, [resolve(atmos, 'ops/release/build-release-receipt.mjs'), dist, resolve(dist, 'health/release.json')],
     { env: buildEnvironment(env, ROAD_RECEIPT_ENV), stdio: ['ignore', 'ignore', 'inherit'] });
-  const files = readTree(dist, PROFILE);
+  const files = readRoadTree(dist);
   const envelope = validateEnvelope({ schemaVersion: 1, kind: 'weatherx-road-release', project: PROJECT,
     sourceSha: ctx.sha, liveSourceSha: live, runId: ctx.runId, attempt: ctx.attempt, workflowSha: ctx.workflowSha,
-    artifactDigest: validateFiles(files, PROFILE).digest, files });
+    artifactDigest: validateRoadFiles(files).digest, files });
   const out = resolve(env.RUNNER_TEMP, 'road-build'); mkdirSync(out, { mode: 0o700 });
   writeFileSync(resolve(out, 'build.wxrb'), packBuild(envelope, env.UI_BUILD_PUBLIC_KEY), { flag: 'wx', mode: 0o600 });
   return { status: 'built', sourceSha: ctx.sha, liveSourceSha: live, artifactDigest: envelope.artifactDigest,
@@ -254,7 +258,7 @@ async function restore(env) {
     mkdirSync(dirname(full), { recursive: true, mode: 0o700 });
     writeFileSync(full, Buffer.from(row.base64, 'base64'), { flag: 'wx', mode: 0o600 });
   }
-  assert.equal(validateFiles(readTree(dist, PROFILE), PROFILE).digest, envelope.artifactDigest, 'restored bytes differ');
+  assert.equal(validateRoadFiles(readRoadTree(dist)).digest, envelope.artifactDigest, 'restored bytes differ');
   const receipt = JSON.parse(readFileSync(resolve(dist, 'health/release.json')));
   writeFileSync(resolve(env.RUNNER_TEMP, 'road-release-expected.json'), `${JSON.stringify({ sourceSha: ctx.sha,
     releaseId: receipt.releaseId, indexSha256: receipt.indexSha256, artifactDigest: envelope.artifactDigest,
@@ -277,7 +281,7 @@ function confirm(env) {
   const expected = JSON.parse(readFileSync(resolve(env.RUNNER_TEMP, 'road-release-expected.json')));
   assert.equal(expected.sourceSha, ctx.sha);
   const success = validateGuardSuccess(JSON.parse(readFileSync(resolve(env.RUNNER_TEMP, 'road-release-receipts/guard-success.json'))), expected);
-  assert.equal(validateFiles(readTree(resolve(env.RUNNER_TEMP, 'road-dist'), PROFILE), PROFILE).digest, expected.artifactDigest,
+  assert.equal(validateRoadFiles(readRoadTree(resolve(env.RUNNER_TEMP, 'road-dist'))).digest, expected.artifactDigest,
     'deployment modified the candidate');
   const receipt = { schemaVersion: 1, kind: 'weatherx-road-production-release', project: PROJECT, ...expected,
     controllerSha: ctx.workflowSha, runId: ctx.runId, attempt: ctx.attempt,
