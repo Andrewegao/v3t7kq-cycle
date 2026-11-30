@@ -1,0 +1,123 @@
+name: WeatherX Sea planner forecast
+run-name: "Sea planner NOAA corridor refresh"
+on:
+  schedule:
+    # The second slot only recovers an absent or late first run. It never recollects a served cycle.
+    - cron: '45 4,16 * * *'
+    - cron: '25 5,17 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Qualify a bounded candidate or publish the qualified production component
+        type: choice
+        required: true
+        default: qualify
+        options: [qualify, publish]
+permissions:
+  contents: read
+concurrency:
+  group: weatherx-sea-planner-production
+  cancel-in-progress: false
+env:
+  ATMOS_SHA: ${{ vars.PRODUCTION_SEA_PLANNER_ATMOS_SHA }}
+  SEA_CONTROLLER_DIGEST: ${{ vars.PRODUCTION_SEA_PLANNER_CONTROLLER_SHA256 }}
+  PRODUCTION_SEA_PLANNER_ENABLED: ${{ vars.PRODUCTION_SEA_PLANNER_ENABLED }}
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && (vars.PRODUCTION_SEA_PLANNER_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'qualify'))
+    runs-on: ubuntu-24.04
+    environment: atmos-source-read-ui
+    timeout-minutes: 36
+    outputs:
+      needed: ${{ steps.plan.outputs.needed }}
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { path: cycle, persist-credentials: false }
+      - name: Check reviewed source and actual served cycle before fetching NOAA
+        id: plan
+        run: python3 cycle/tools/sea-planner-refresh.py plan
+      - name: Check out the reviewed corridor producer without persisting credentials
+        if: steps.plan.outputs.needed == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ env.ATMOS_SHA }}
+          ssh-key: ${{ secrets.ATMOS_READONLY_KEY }}
+          path: atmos
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            data
+            ops/sea_planner_release.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: steps.plan.outputs.needed == 'true'
+        with: { python-version: '3.12' }
+      - name: Install only locked GRIB dependencies on the collection runner
+        if: steps.plan.outputs.needed == 'true'
+        run: |
+          test "$(git -C atmos rev-parse HEAD)" = "$ATMOS_SHA"
+          git -C atmos merge-base --is-ancestor "$ATMOS_SHA" refs/remotes/origin/master
+          test -z "$(git -C atmos status --porcelain --untracked-files=all)"
+          awk '/^[a-zA-Z]/{keep=($0 ~ /^(attrs|cffi|eccodes|eccodeslib|eckitlib|findlibs|numpy|pycparser)==/)} keep{print}' atmos/data/requirements.lock > "$RUNNER_TEMP/sea.lock"
+          python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/sea.lock"
+      - name: Collect and qualify the bounded corridor without storage credentials
+        if: steps.plan.outputs.needed == 'true'
+        env:
+          RUN: ${{ steps.plan.outputs.run }}
+        run: |
+          mkdir "$RUNNER_TEMP/sea-tree"
+          python atmos/data/build_voyage_forecast.py --run "$RUN" --output "$RUNNER_TEMP/forecast.json"
+          python atmos/ops/sea_planner_release.py install --root "$RUNNER_TEMP/sea-tree" --run "$RUN" --forecast "$RUNNER_TEMP/forecast.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.plan.outputs.needed == 'true'
+        with:
+          name: sea-planner-${{ steps.plan.outputs.run }}
+          path: ${{ runner.temp }}/sea-tree/data-atmos/sea-planner/
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: collect
+    if: needs.collect.outputs.needed == 'true' && vars.PRODUCTION_SEA_PLANNER_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.mode == 'publish')
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    env:
+      EXPECTED_RUN: ${{ needs.collect.outputs.run }}
+      APPROVED_PUBLISHER_SHA: ${{ vars.CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { path: cycle, persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sea-planner-${{ needs.collect.outputs.run }}
+          path: ${{ runner.temp }}/sea-candidate
+      - name: Check out only the existing immutable production publisher
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: 30a211be7692868f36380b809cd9b2bb01011e6a
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          path: publisher
+          persist-credentials: false
+          sparse-checkout: ops/platform
+      - name: Install the reviewed rclone binary
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location --max-time 120 https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip --output "$archive"
+          printf '%s  %s\n' aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+      - name: Verify both run files and promote the Sea component with compare-and-swap
+        env:
+          RCLONE_CONFIG_WEATHERX_TYPE: s3
+          RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_PRODUCTION_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_PRODUCTION_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
+          RCLONE_CONFIG_WEATHERX_REGION: auto
+          CATALOG_PROMOTION_KEY: ${{ secrets.CATALOG_PROMOTION_KEY_PRODUCTION }}
+        run: python3 cycle/tools/sea-planner-refresh.py publish
+      - name: Re-read exact index and forecast bytes from the public data edge
+        run: python3 cycle/tools/sea-planner-refresh.py verify
