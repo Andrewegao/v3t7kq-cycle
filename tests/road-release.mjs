@@ -25,7 +25,7 @@ function envelope({ receipt = {}, extra = [], routes = { version: 1, include: ['
       buildProfile: { product: 'road', platformAccount: '0', platformDataAuth: 'public' }, ...receipt })),
     row('assets/app.js', 'console.log(1)'), ...extra].sort((a, b) => a.path < b.path ? -1 : 1);
   return { schemaVersion: 1, kind: 'weatherx-road-release', project: PROJECT, sourceSha: SHA, liveSourceSha: LIVE,
-    runId: '77', attempt: '1', workflowSha: WORKFLOW_SHA, artifactDigest: validateFiles(files, PROFILE).digest, files };
+    runId: '77', attempt: '1', workflowSha: WORKFLOW_SHA, artifactDigest: validateFiles(files, PROFILE, true).digest, files };
 }
 const keys = generateKeyPairSync('rsa', { modulusLength: 3072,
   publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
@@ -64,7 +64,11 @@ test('envelope accepts only an exact public account-off Road shell', () => {
 });
 
 test('build transport and candidate seal round-trip and never cross with Lab envelopes', () => {
-  const value = envelope();
+  const value = envelope({ extra: [row('.well-known/security.txt', 'Contact: mailto:support@weatherx.org')] });
+  for (const path of ['.well-known/other.txt', '.well-known/sub/security.txt', '.hidden']) {
+    const invalid = { ...value, files: value.files.map(file => file.path === '.well-known/security.txt' ? { ...file, path } : file) };
+    assert.throws(() => validateEnvelope(invalid), /hidden artifact path prohibited/);
+  }
   const blob = packBuild(value, keys.publicKey);
   assert.deepEqual(unpackBuild(blob, keys.privateKey), value);
   const flipped = Buffer.from(blob); flipped[flipped.length - 1] ^= 1;
