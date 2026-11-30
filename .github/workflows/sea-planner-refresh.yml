@@ -113,6 +113,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
       - name: Verify both run files and promote the Sea component with compare-and-swap
         env:
+          PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256: ${{ vars.PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256 }}
           RCLONE_CONFIG_WEATHERX_TYPE: s3
           RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_PRODUCTION_ACCESS_KEY_ID }}

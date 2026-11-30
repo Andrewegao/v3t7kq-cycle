@@ -168,6 +168,11 @@ def publish(candidate):
         previous_file.write_bytes(previous_data)
         admitted[previous] = previous_data
     else:
+        # pointer() has independently verified candidate_bytes against the index SHA.
+        # First promotion must select the exact bytes exercised on staging and in hosted qualification.
+        approved = os.environ.get('PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256', '')
+        require(re.fullmatch('[a-f0-9]{64}', approved) and approved == item['sha256'],
+                'first Sea publication requires the reviewed staging forecast SHA-256')
         require(served('index.json', 4096, absent=True) is None, 'first publication would replace an existing whole-release Sea dataset')
     build = os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT']
     require(re.fullmatch(r'[1-9][0-9]{0,19}-[1-9][0-9]{0,3}', build), 'invalid build id')
