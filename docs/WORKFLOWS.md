@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `f20efdcf8f8ab24c055ea9444e2a79360f85481148e01531c9f1386758a6440f`.
+Source digest (registry and workflow bytes): `44f511f88de71c0cd4e9950e49a9ae1b1e9cea7bbfb4014cd9818d2d73d209eb`.
 
-78 workflows. Ordering and output are deterministic; no API request or clock is used.
+79 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -65,6 +65,7 @@ Source digest (registry and workflow bytes): `f20efdcf8f8ab24c055ea9444e2a79360f
 | [satellite-archive](#satellite-archive) | archives / Satellite and radar | recurring | Collect hourly archive tails or explicit bounded historical batches. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [scheduler-ci](#scheduler-ci) | control-plane / Controller evidence | recurring | Check scheduler, publication, source, and recovery contracts. | [guide](../scheduler/README.md) |
 | [scheduler-deploy](#scheduler-deploy) | control-plane / Scheduler | manual-supported | Plan, then compare-and-swap release the scheduler Worker code and cron triggers, verify the live readback, and restore the predecessor on failure. Manual only. | [guide](../scheduler/README.md) |
+| [sea-planner-refresh](#sea-planner-refresh) | maintenance / Sea voyage planning | recurring | Renew the qualified NOAA Sea corridor forecast and promote its verified catalog component. | [guide](../docs/sea-planner-refresh.md) |
 | [source-checkout-probe](#source-checkout-probe) | control-plane / Source provenance | diagnostic | Probe exact source checkout isolation without granting deployment authority. | [guide](../docs/source-checkout-isolation.md) |
 | [staging-consumer-refresh](#staging-consumer-refresh) | staging / Staging consumers | manual-supported | Refresh staging consumers with existing verification and restore controls. | [guide](../docs/staging-consumer-restore-20260905.md) |
 | [staging-current-selection](#staging-current-selection) | staging / Staging selection | recurring | Record the current eligible selection for the staging controller. | [guide](../docs/CLOUD-STAGING.md) |
@@ -1485,6 +1486,36 @@ Checkout declarations (not a claim of approval or checkout success):
 | [release / step 2](../.github/workflows/scheduler-deploy.yml#L43) | caller repository (implicit) | <code>${{ github.sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
+
+
+## sea-planner-refresh
+
+[.github/workflows/sea-planner-refresh.yml](../.github/workflows/sea-planner-refresh.yml#L1) · <code>WeatherX Sea planner forecast</code>
+
+Declared triggers: [schedule](../.github/workflows/sea-planner-refresh.yml#L6) <code>["45 4,16 * * *","25 5,17 * * *"]</code>; [workflow_dispatch](../.github/workflows/sea-planner-refresh.yml#L9); input names <code>["mode"]</code>.
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [collect](../.github/workflows/sea-planner-refresh.yml#L24) ← no needs | <code>ubuntu-24.04</code> | <code>atmos-source-read-ui</code> | <code>36</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"read"}</code> |
+| [publish](../.github/workflows/sea-planner-refresh.yml#L82) ← <code>collect</code> | <code>ubuntu-24.04</code> | <code>production</code> | <code>15</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [collect](../.github/workflows/sea-planner-refresh.yml#L24): <code>github.ref == 'refs/heads/main' &amp;&amp; (vars.PRODUCTION_SEA_PLANNER_ENABLED == 'true' &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.mode == 'qualify'))</code>
+- [publish](../.github/workflows/sea-planner-refresh.yml#L83): <code>needs.collect.outputs.needed == 'true' &amp;&amp; vars.PRODUCTION_SEA_PLANNER_ENABLED == 'true' &amp;&amp; (github.event_name == 'schedule' &#124;&#124; inputs.mode == 'publish')</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [collect / step 1](../.github/workflows/sea-planner-refresh.yml#L33) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [collect / Check out the reviewed corridor producer without persisting credentials](../.github/workflows/sea-planner-refresh.yml#L41) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_SHA }}</code> |
+| [publish / step 1](../.github/workflows/sea-planner-refresh.yml#L92) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [publish / Check out only the existing immutable production publisher](../.github/workflows/sea-planner-refresh.yml#L98) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+
+Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L90), [PRODUCTION_SEA_PLANNER_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L19), [PRODUCTION_SEA_PLANNER_CONTROLLER_SHA256](../.github/workflows/sea-planner-refresh.yml#L20), [PRODUCTION_SEA_PLANNER_ENABLED](../.github/workflows/sea-planner-refresh.yml#L21).
 
 
 ## source-checkout-probe
