@@ -62,13 +62,18 @@ class Direct(urllib.request.HTTPRedirectHandler):
 
 def served(path, cap, absent=False):
     try:
-        with urllib.request.build_opener(Direct()).open(f'{ORIGIN}/{MOUNT}{path}', timeout=20) as response:
+        request = urllib.request.Request(f'{ORIGIN}/{MOUNT}{path}', headers={
+            'User-Agent': 'WeatherX Sea forecast release (support@weatherx.org)', 'Accept': 'application/json'})
+        with urllib.request.build_opener(Direct()).open(request, timeout=20) as response:
             require(response.status == 200 and response.headers.get_content_type() == 'application/json', 'unexpected public Sea response')
             raw = response.read(cap + 1)
             require(0 < len(raw) <= cap, 'invalid public Sea response size')
             return raw
     except urllib.error.HTTPError as e:
         if absent and e.code == 404:
+            require(e.headers.get_content_type() == 'application/json', 'unexpected public Sea 404 content')
+            detail = json.loads(e.read(4097))
+            require(detail.get('error', {}).get('code') == 'not_found', 'unrecognized Sea data edge response')
             return None
         raise
 

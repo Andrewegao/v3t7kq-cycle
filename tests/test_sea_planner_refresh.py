@@ -1,6 +1,9 @@
 import hashlib
 import importlib.util
 import json
+import io
+import urllib.error
+from email.message import Message
 import os
 import tempfile
 import unittest
@@ -95,6 +98,23 @@ class RefreshTest(unittest.TestCase):
              patch.object(sea.subprocess, 'check_output', side_effect=[sea.PUBLISHER, b'']):
             sea.publish(self.root)
         self.assertEqual(calls, ['stage', 'promote'])
+
+    def test_bootstrap_accepts_only_an_identified_weather_edge_miss(self):
+        headers = Message()
+        headers['Content-Type'] = 'application/json'
+        def check(code):
+            error = urllib.error.HTTPError(sea.ORIGIN, 404, 'Missing', headers, io.BytesIO(
+                json.dumps({'error': {'code': code}}).encode()))
+            with patch.object(sea.urllib.request, 'build_opener') as opener:
+                opener.return_value.open.side_effect = error
+                try:
+                    return sea.served('index.json', 4096, absent=True)
+                finally:
+                    request = opener.return_value.open.call_args.args[0]
+                    self.assertIn('WeatherX Sea', request.get_header('User-agent'))
+        self.assertIsNone(check('not_found'))
+        with self.assertRaisesRegex(ValueError, 'unrecognized'):
+            check('unknown')
 
     def test_an_unexpected_served_index_prevents_bootstrap(self):
         with patch.dict(os.environ, self.env), patch.object(sea, 'snapshot', return_value=(None, 0)), \
