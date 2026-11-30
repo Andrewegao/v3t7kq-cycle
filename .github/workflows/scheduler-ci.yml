@@ -130,6 +130,8 @@ jobs:
           node --test tests/model-inputs*.mjs
       - name: Production place renewal controller, catalog component and workflow contracts
         run: node --test tests/production-place-renewal.mjs
+      - name: Sea planner forecast admission and catalog cutover contracts
+        run: python3 tests/test_sea_planner_refresh.py
       - name: Production Wind100 isolated publisher and selector contracts
         run: node --test tests/production-wind100.mjs tests/wind100-cli-load.mjs
       - name: Production component retention planner, guard and workflow contracts

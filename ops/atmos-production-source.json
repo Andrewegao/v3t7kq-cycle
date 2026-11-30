@@ -60,6 +60,10 @@
       "occurrences": 2
     },
     {
+      "path": ".github/workflows/sea-planner-refresh.yml",
+      "occurrences": 2
+    },
+    {
       "path": ".github/workflows/catalog-bake.yml",
       "occurrences": 3
     }

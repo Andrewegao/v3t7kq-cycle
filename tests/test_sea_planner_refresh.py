@@ -32,7 +32,7 @@ class RefreshTest(unittest.TestCase):
         self.folder.mkdir(parents=True)
         (self.folder / 'forecast.json').write_bytes(b'new weather')
         self.env = {'GITHUB_RUN_ID': '100', 'GITHUB_RUN_ATTEMPT': '1', 'EXPECTED_RUN': self.run,
-                    'CATALOG_PROMOTION_KEY': 'fixture', 'PATH': os.environ['PATH']}
+                    'CATALOG_PROMOTION_KEY': 'fixture', 'PUBLISHER_ATMOS_SHA': 'a' * 40, 'PATH': os.environ['PATH']}
 
     def make_pointer(self, run, body):
         t = datetime.strptime(run, '%Y%m%d%H')
@@ -47,6 +47,16 @@ class RefreshTest(unittest.TestCase):
         stamp = datetime.fromisoformat(p['initializedAt'].replace('Z', '+00:00'))
         self.assertFalse(sea.fresh(p, stamp + timedelta(hours=18)))
         self.assertTrue(sea.fresh(p, stamp + timedelta(hours=17, minutes=59)))
+
+    def test_overlapping_gate_keeps_source_read_only_and_recovery_bounded(self):
+        now = datetime(2026, 11, 30, 5, 25, tzinfo=timezone.utc)
+        row = dict(id=10, display_title='Sea planner NOAA corridor (publish)', head_branch='main', head_sha='b' * 40, status='in_progress',
+                   created_at='2026-11-30T05:12:00Z')
+        self.assertTrue(sea.earlier_collection([row], 11, 'b' * 40, now, 'publish'))
+        self.assertFalse(sea.earlier_collection([dict(row, status='completed')], 11, 'b' * 40, now, 'publish'))
+        self.assertFalse(sea.earlier_collection([row], 11, 'b' * 40, now, 'qualify'))
+        self.assertFalse(sea.earlier_collection([row], 10, 'b' * 40, now, 'publish'))
+        self.assertFalse(sea.earlier_collection([dict(row, created_at='2026-11-30T04:45:00Z')], 11, 'b' * 40, now, 'publish'))
 
     def test_digest_or_qualified_run_mismatch_cannot_publish(self):
         with patch.dict(os.environ, self.env), patch.object(sea, 'snapshot', side_effect=AssertionError('should not reach storage')):
@@ -95,7 +105,7 @@ class RefreshTest(unittest.TestCase):
 
         with patch.dict(os.environ, self.env), patch.object(sea, 'snapshot', return_value=(previous, 5)), \
              patch.object(sea, 'r2', side_effect=read), patch.object(sea.subprocess, 'run', side_effect=execute), \
-             patch.object(sea.subprocess, 'check_output', side_effect=[sea.PUBLISHER, b'']):
+             patch.object(sea.subprocess, 'check_output', side_effect=[self.env['PUBLISHER_ATMOS_SHA'], b'']):
             sea.publish(self.root)
         self.assertEqual(calls, ['stage', 'promote'])
 

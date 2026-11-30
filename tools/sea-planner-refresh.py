@@ -21,7 +21,6 @@ COMPONENT = 'sea-planner'
 BUCKET = 'weatherx:weatherx-components-production'
 CONTROL = 'weatherx:weatherx-data-production'
 MAX = 4 * 1024 * 1024
-PUBLISHER = '30a211be7692868f36380b809cd9b2bb01011e6a'
 UTC = timezone.utc
 
 
@@ -81,6 +80,32 @@ def served(path, cap, absent=False):
 def fresh(item, now):
     init = datetime.fromisoformat(item['initializedAt'].replace('Z', '+00:00'))
     return timedelta() <= now - init < timedelta(hours=18)
+
+
+def earlier_collection(rows, current_id, head_sha, now, mode):
+    # A qualifying-only dispatch cannot satisfy a publication request. An older collection
+    # gets one normal NOAA transfer interval before a recovery may independently proceed.
+    title = f'Sea planner NOAA corridor ({mode})'
+    for row in rows:
+        if (type(row.get('id')) is int and row['id'] < current_id and row.get('display_title') == title
+                and row.get('head_branch') == 'main' and row.get('head_sha') == head_sha and row.get('status') in ('queued', 'in_progress')):
+            started = datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
+            if timedelta() <= now - started < timedelta(minutes=20) and cycle(started) == cycle(now):
+                return True
+    return False
+
+
+def duplicate_collection(now, env):
+    # Read Actions metadata only in the public preflight. NOAA and the producer never see this token.
+    mode = env['REQUESTED_MODE']
+    require(mode in ('qualify', 'publish'), 'unknown collection mode')
+    result = subprocess.run(['gh', 'api', '--method', 'GET',
+        'repos/Andrewegao/v3t7kq-cycle/actions/workflows/sea-planner-refresh.yml/runs',
+        '-f', 'branch=main', '-f', 'per_page=100',
+        '-f', 'created=>=' + (now - timedelta(minutes=20)).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        '--jq', '.workflow_runs | map({id,created_at,display_title,head_branch,head_sha,status})'],
+        check=True, capture_output=True, timeout=20, env={k: env[k] for k in ('HOME', 'PATH', 'GH_TOKEN')})
+    return earlier_collection(json.loads(result.stdout), int(env['GITHUB_RUN_ID']), env['GITHUB_SHA'], now, mode)
 
 
 def r2(bucket, key, cap):
@@ -148,7 +173,7 @@ def publish(candidate):
     require(re.fullmatch(r'[1-9][0-9]{0,19}-[1-9][0-9]{0,3}', build), 'invalid build id')
     artifact = f'sea-planner-{run}-{build}'
     publisher = Path('publisher').resolve()
-    require(subprocess.check_output(['git', '-C', publisher, 'rev-parse', 'HEAD'], text=True).strip() == PUBLISHER
+    require(subprocess.check_output(['git', '-C', publisher, 'rev-parse', 'HEAD'], text=True).strip() == os.environ['PUBLISHER_ATMOS_SHA']
             and not subprocess.check_output(['git', '-C', publisher, 'status', '--porcelain']), 'publisher checkout differs from approved pin')
     prior_digest = prior['manifestSha256'] if prior else ''
     with tempfile.TemporaryDirectory() as scratch:
@@ -197,12 +222,15 @@ def main(action):
             if active['runId'] == run:
                 pointer(data, served('runs/' + run + '/forecast.json', MAX))
         needed = active is None or active['runId'] < run
+        if needed and duplicate_collection(datetime.now(UTC), e):
+            print('An earlier collection of this NOAA cycle is already running.')
+            needed = False
         with open(e['GITHUB_OUTPUT'], 'a') as out:
             print(f'needed={str(needed).lower()}\nrun={run}', file=out)
         return
     candidate = (Path(e['RUNNER_TEMP']) / 'sea-candidate').resolve()
     if action == 'publish':
-        require(e['PRODUCTION_SEA_PLANNER_ENABLED'] == 'true' and e['APPROVED_PUBLISHER_SHA'] == PUBLISHER, 'production publication disabled')
+        require(e['PRODUCTION_SEA_PLANNER_ENABLED'] == 'true' and re.fullmatch('[a-f0-9]{40}', e['PUBLISHER_ATMOS_SHA']) and e['APPROVED_PUBLISHER_SHA'] == e['PUBLISHER_ATMOS_SHA'], 'production publication disabled')
         publish(candidate)
         return
     require(action == 'verify', 'unknown action')

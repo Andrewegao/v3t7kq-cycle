@@ -362,6 +362,15 @@
       "runbook": "docs/production-place-renewal.md"
     },
     {
+      "id": "sea-planner-refresh",
+      "path": ".github/workflows/sea-planner-refresh.yml",
+      "family": "maintenance",
+      "purpose": "Renew the qualified NOAA Sea corridor forecast and promote its verified catalog component.",
+      "subsystem": "Sea voyage planning",
+      "lifecycle": "recurring",
+      "runbook": "docs/sea-planner-refresh.md"
+    },
+    {
       "id": "staging-place-renewal",
       "path": ".github/workflows/staging-place-renewal.yml",
       "family": "staging",
