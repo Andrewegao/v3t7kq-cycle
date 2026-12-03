@@ -20,7 +20,10 @@
 #
 # No job names an environment (tests/lock-environment-invariant.mjs forbids a new lock holder behind a
 # reviewer-free environment), so ATMOS_DEPLOY_KEY and the two FUSION_LEARNED_R2_* keys must be repository
-# secrets. Each job checks that they are present (never their values) before any work.
+# secrets. Each job checks that they are present (never their values) before any work. The R2 token is
+# scoped to the private bucket only, so the store cannot list the account's other buckets; the owner
+# reads their stored bytes from the dashboard into the repository variable
+# FUSION_LEARNED_ACCOUNT_OTHER_BYTES, which every job passes to the store (unset: the jobs stop).
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -78,6 +81,8 @@ jobs:
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '17 4 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'report')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -88,6 +93,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -158,6 +164,8 @@ jobs:
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '7 6 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'train')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -168,6 +176,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -225,13 +234,15 @@ jobs:
   # Per ECMWF 00 UTC run (today's): ingest the three members, build the tables, issue the shadow.
   # Measured: tables 710 s and 3.8 GB on a loaded Mac, hosted estimate about 20 min. Ingest and issue
   # times are not measured yet. A run whose issue is already stored is skipped before any pull, so the
-  # second slot costs one listing. An issue with no station issued (point API not yet on the run) is
+  # second slot costs one listing, counted with the store's monthly counter. An issue with no station issued (point API not yet on the run) is
   # not stored, so the second slot can still issue it.
   run:
     name: per-run tables and shadow issue
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && (github.event.schedule == '17 10 * * *' || github.event.schedule == '17 14 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.task == 'run')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -242,6 +253,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
           echo "RUN_DATE=$(date -u +%F)" >> "$GITHUB_ENV"
           echo "RUN_ID=$(date -u +%Y%m%d)00" >> "$GITHUB_ENV"
       - name: Install rclone
@@ -254,25 +266,7 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP"
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
-      # One listing of one key, read-only, made here rather than through the store module (which has no
-      # existence check); it is not in the module's monthly counter (about 60 class A a month at most).
-      - name: Skip a run whose shadow issue is already in the private store
-        id: issued
-        env:
-          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
-        run: |
-          key="$FUSION_LEARNED_R2_REMOTE:$FUSION_LEARNED_R2_BUCKET/$FUSION_LEARNED_R2_PREFIX/shadow/issues/$RUN_ID.jsonl.gz"
-          set +e; found="$(rclone --s3-no-check-bucket lsf "$key" 2>/dev/null)"; rc=$?; set -e
-          case "$rc" in
-            0) if [ -n "$found" ]; then exists=true; else exists=false; fi ;;
-            3|4) exists=false ;;
-            *) echo "::error::the shadow issue list could not be read (rclone exit $rc); nothing done"; exit 1 ;;
-          esac
-          echo "exists=$exists" >> "$GITHUB_OUTPUT"
-          if [ "$exists" = true ]; then echo "::notice::Run $RUN_ID is already issued; nothing to do."; fi
       - name: Checkout atmos (private, read-only deploy key)
-        if: ${{ steps.issued.outputs.exists == 'false' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
@@ -281,7 +275,6 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Verify a clean atmos checkout that carries the learned bake
-        if: ${{ steps.issued.outputs.exists == 'false' }}
         run: |
           git diff --exit-code HEAD
           for f in data/build_fusion_learned.py data/fusion_learned_store.py ops/fusion/learned-shadow.ts ops/fusion/learned-shadow-pass-lines.v1.json; do
@@ -289,6 +282,47 @@ jobs:
           done
           echo "ATMOS_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "Atmos source: \`$(git rev-parse HEAD)\`, run $RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+      # The store CLI has push, pull and plan only, and pulling the whole shadow area to look for one key
+      # would cost hundreds of reads a day. So this step uses the module's own target check
+      # (target_from_env: the one private bucket, a private/ prefix) and its monthly counter (OpsCounter):
+      # the listing is checked against the cap first, then added to <prefix>/ops/<YYYY-MM>.json with the
+      # counter's own read and write. It stops (exit 3) exactly where push and pull would. Standard
+      # library only, so it runs on the runner's python3 before any dependency install.
+      - name: Skip a run whose shadow issue is already in the private store (counted by the store module)
+        id: issued
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          python3 -I - <<'PYCODE'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": 1, "classB": 0})
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          key = f"{target.url('shadow')}/issues/{os.environ['RUN_ID']}.jsonl.gz"
+          listing = subprocess.run([*store.RCLONE, "lsf", key], text=True, capture_output=True)
+          ops.spent["classA"] += 1
+          month = ops.save()
+          if listing.returncode == 0:
+              exists = bool(listing.stdout.strip())
+          elif listing.returncode in store.MISSING:
+              exists = False
+          else:
+              sys.exit(f"the shadow issue list could not be read (rclone exit {listing.returncode}); nothing done")
+          print(json.dumps({"issued": exists, "opsThisMonth": month}))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"exists={'true' if exists else 'false'}\n")
+          PYCODE
+          if grep -qx 'exists=true' "$GITHUB_OUTPUT"; then echo "::notice::Run $RUN_ID is already issued; nothing to do."; fi
       - if: ${{ steps.issued.outputs.exists == 'false' }}
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.12' }
@@ -414,6 +448,8 @@ jobs:
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '47 21 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'truth')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 100
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -424,6 +460,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -494,6 +531,8 @@ jobs:
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.task == 'backfill' }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -505,6 +544,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
           # Points are kept 200 days; a longer backfill would be pruned on the next push.
           [[ "$RUNS" =~ ^[0-9]+$ ]] && [ "$RUNS" -ge 1 ] && [ "$RUNS" -le 200 ] || { echo '::error::backfill_runs must be 1 to 200'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)

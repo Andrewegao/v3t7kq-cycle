@@ -67,7 +67,12 @@ for (const workflowName of workflowNames) {
       // reviewer-free environment (tests/lock-environment-invariant.mjs), so this workflow names
       // none and uses repository secrets (the W6 direction). In exchange it is pinned here: exactly
       // the deploy key and its own private-bucket R2 pair, every job gated on its switch and main,
-      // no token permission, no artifact, no cache.
+      // no token permission, no artifact, no cache. Residual risk, accepted by the owner: a workflow
+      // pushed on any branch by someone with write access can read these repository secrets. The R2
+      // pair is an Object Read & Write token scoped to weatherx-fusion-learned-private only, so such
+      // a push can read, change or delete the private shadow bucket (bake state, private tables,
+      // shadow issues and truth) and nothing else in R2; ATMOS_DEPLOY_KEY is already a repository
+      // secret for other workflows, so this file adds no new exposure of it.
       assert.deepEqual([...new Set([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match => match[1]))].sort(),
         ['ATMOS_DEPLOY_KEY', 'FUSION_LEARNED_R2_ACCESS_KEY_ID', 'FUSION_LEARNED_R2_SECRET_ACCESS_KEY']);
       assert.doesNotMatch(workflow, /secrets:\s*inherit|^\s+environment:/m);
@@ -77,7 +82,10 @@ for (const workflowName of workflowNames) {
       assert.doesNotMatch(workflow, /upload-artifact|actions\/cache|^\s+cache:/m);
       const jobs = workflow.split('\njobs:\n')[1].split(/^  [a-z-]+:\n/m).slice(1);
       assert.equal(jobs.length, 5);
-      for (const job of jobs) assert.match(job, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && /m);
+      for (const job of jobs) {
+        assert.match(job, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && /m);
+        assert.match(job, /^    env:\n      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: \$\{\{ vars\.FUSION_LEARNED_ACCOUNT_OTHER_BYTES \}\}\n/m);
+      }
       continue;
     }
     if (workflowName === 'resume-model-publication.yml') {
