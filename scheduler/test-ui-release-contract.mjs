@@ -62,6 +62,24 @@ for (const workflowName of workflowNames) {
       assert.match(await readWorkflow('staging-wind100-recurring.yml'), /\n    environment:\n      name: data-staging\n/);
       continue;
     }
+    if (workflowName === 'fusion-learned.yml') {
+      // Every learned job must hold the one store lock, and a new lock holder may not name a
+      // reviewer-free environment (tests/lock-environment-invariant.mjs), so this workflow names
+      // none and uses repository secrets (the W6 direction). In exchange it is pinned here: exactly
+      // the deploy key and its own private-bucket R2 pair, every job gated on its switch and main,
+      // no token permission, no artifact, no cache.
+      assert.deepEqual([...new Set([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match => match[1]))].sort(),
+        ['ATMOS_DEPLOY_KEY', 'FUSION_LEARNED_R2_ACCESS_KEY_ID', 'FUSION_LEARNED_R2_SECRET_ACCESS_KEY']);
+      assert.doesNotMatch(workflow, /secrets:\s*inherit|^\s+environment:/m);
+      assert.match(workflow, /^permissions: \{\}$/m);
+      assert.doesNotMatch(workflow, /^\s+permissions:/m);
+      assert.match(workflow, /^concurrency:\n  group: fusion-learned-private-store\n  cancel-in-progress: false$/m);
+      assert.doesNotMatch(workflow, /upload-artifact|actions\/cache|^\s+cache:/m);
+      const jobs = workflow.split('\njobs:\n')[1].split(/^  [a-z-]+:\n/m).slice(1);
+      assert.equal(jobs.length, 5);
+      for (const job of jobs) assert.match(job, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && /m);
+      continue;
+    }
     if (workflowName === 'resume-model-publication.yml') {
       // A reusable caller cannot declare environment itself. Its ONLY job
       // delegates to the verified production-environment publisher below.
