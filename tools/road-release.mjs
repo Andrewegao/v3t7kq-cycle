@@ -26,9 +26,10 @@ const FUNCTIONS_COMPATIBILITY_DATE = '2026-06-23';
 export const ROAD_RECEIPT_PROFILE = Object.freeze({ product: 'road', platformAccount: '0', platformDataAuth: 'public' });
 // Exactly the variables Atmos deploy-road-shell.sh sets for the build, plus the ground package
 // scope the Atmos preview/staging lanes use (the retained package is approved only for build lanes).
+// VITE_DESK=1 ships the desk in the shell; it opens only on a ?desk=1 page load.
 export const ROAD_BUILD_ENV = Object.freeze({ ATMOS_CODE_ONLY_BUILD: '1', ATMOS_ROAD_PUBLIC_RELEASE: '1',
   VITE_PRODUCT: 'road', VITE_APP: 'road', VITE_PLATFORM_ACCOUNT: '0', VITE_PLATFORM_DATA_AUTH: 'public',
-  WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
+  VITE_DESK: '1', WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
 // deploy-road-shell.sh exports these for the receipt and for the guard's receipt re-verification.
 export const ROAD_RECEIPT_ENV = Object.freeze({ VITE_PRODUCT: 'road', VITE_PLATFORM_ACCOUNT: '0',
   VITE_PLATFORM_DATA_AUTH: 'public' });

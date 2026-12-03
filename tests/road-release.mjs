@@ -40,11 +40,16 @@ test('confirmation binds the exact Atmos source', () => {
 test('Road build environment mirrors deploy-road-shell.sh and inherits no stray flags', () => {
   assert.deepEqual(ROAD_BUILD_ENV, { ATMOS_CODE_ONLY_BUILD: '1', ATMOS_ROAD_PUBLIC_RELEASE: '1', VITE_PRODUCT: 'road',
     VITE_APP: 'road', VITE_PLATFORM_ACCOUNT: '0', VITE_PLATFORM_DATA_AUTH: 'public',
-    WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
+    VITE_DESK: '1', WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
+  // The receipt does not record the desk flag, so the receipt profile stays without it.
   assert.deepEqual(ROAD_RECEIPT_ENV, { VITE_PRODUCT: 'road', VITE_PLATFORM_ACCOUNT: '0', VITE_PLATFORM_DATA_AUTH: 'public' });
   const env = buildEnvironment({ PATH: '/bin', HOME: '/h', GITHUB_RUN_ID: '77', VITE_PRO_PROTO: '1',
     ATMOS_PUBLIC_RELEASE: '1', UI_BUILD_PUBLIC_KEY: 'k', CLOUDFLARE_API_TOKEN: 't' }, ROAD_RECEIPT_ENV);
   assert.deepEqual(env, { PATH: '/bin', HOME: '/h', CI: 'true', GITHUB_RUN_ID: '77', ...ROAD_RECEIPT_ENV });
+  // Only the release's own ROAD_BUILD_ENV turns the desk on: an inherited VITE_DESK never reaches a build,
+  // and an inherited stray value cannot override the release's.
+  assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '1' }, ROAD_RECEIPT_ENV).VITE_DESK, undefined);
+  assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '0' }, ROAD_BUILD_ENV).VITE_DESK, '1');
 });
 
 test('envelope accepts only an exact public account-off Road shell', () => {
