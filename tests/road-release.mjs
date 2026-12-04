@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { PROFILE, seal as sealLab, validateFiles } from '../tools/ui-candidate.mjs';
 import {
-  bindRun, buildEnvironment, confirmation, packBuild, projectSummary, PROJECT, ROAD_BUILD_ENV, ROAD_RECEIPT_ENV,
+  assertDeskReleaseSource, bindRun, buildEnvironment, confirmation, DESK_RELEASE_MARKER, packBuild, projectSummary, PROJECT, ROAD_BUILD_ENV, ROAD_RECEIPT_ENV,
   seal, unpackBuild, unseal, validateEnvelope, validateGuardSuccess,
 } from '../tools/road-release.mjs';
 
@@ -40,11 +43,39 @@ test('confirmation binds the exact Atmos source', () => {
 test('Road build environment mirrors deploy-road-shell.sh and inherits no stray flags', () => {
   assert.deepEqual(ROAD_BUILD_ENV, { ATMOS_CODE_ONLY_BUILD: '1', ATMOS_ROAD_PUBLIC_RELEASE: '1', VITE_PRODUCT: 'road',
     VITE_APP: 'road', VITE_PLATFORM_ACCOUNT: '0', VITE_PLATFORM_DATA_AUTH: 'public',
-    WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
+    VITE_DESK: '1', WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
+  // The receipt does not record the desk flag, so the receipt profile stays without it.
   assert.deepEqual(ROAD_RECEIPT_ENV, { VITE_PRODUCT: 'road', VITE_PLATFORM_ACCOUNT: '0', VITE_PLATFORM_DATA_AUTH: 'public' });
   const env = buildEnvironment({ PATH: '/bin', HOME: '/h', GITHUB_RUN_ID: '77', VITE_PRO_PROTO: '1',
     ATMOS_PUBLIC_RELEASE: '1', UI_BUILD_PUBLIC_KEY: 'k', CLOUDFLARE_API_TOKEN: 't' }, ROAD_RECEIPT_ENV);
   assert.deepEqual(env, { PATH: '/bin', HOME: '/h', CI: 'true', GITHUB_RUN_ID: '77', ...ROAD_RECEIPT_ENV });
+  // Only the release's own ROAD_BUILD_ENV turns the desk on: an inherited VITE_DESK never reaches a build,
+  // and an inherited stray value cannot override the release's.
+  assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '1' }, ROAD_RECEIPT_ENV).VITE_DESK, undefined);
+  assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '0' }, ROAD_BUILD_ENV).VITE_DESK, '1');
+});
+
+test('the desk-on build refuses an Atmos source without desk S9 (its flag-on Road budget), read from the commit', () => {
+  const atmos = mkdtempSync(join(tmpdir(), 'road-release-desk-'));
+  const g = (...args) => execFileSync('git', args, { cwd: atmos, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    assert.equal(DESK_RELEASE_MARKER, '.size-limit.road-flag-on.json');
+    g('init', '-q'); g('config', 'user.email', 't@example.invalid'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
+    mkdirSync(join(atmos, 'app'));
+    writeFileSync(join(atmos, 'app', 'package.json'), '{}');
+    g('add', '-A'); g('commit', '-q', '-m', 'before S9');
+    const before = g('rev-parse', 'HEAD');
+    assert.throws(() => assertDeskReleaseSource(atmos, before), /predates desk S9/);
+    // an untracked copy in the working tree does not count
+    writeFileSync(join(atmos, 'app', DESK_RELEASE_MARKER), '[]');
+    assert.throws(() => assertDeskReleaseSource(atmos, before), /predates desk S9/);
+    g('add', '-A'); g('commit', '-q', '-m', 'S9');
+    assert.doesNotThrow(() => assertDeskReleaseSource(atmos, g('rev-parse', 'HEAD')));
+    assert.throws(() => assertDeskReleaseSource(atmos, before), /predates desk S9/);
+  } finally { rmSync(atmos, { recursive: true, force: true }); }
+  // build() checks it right after the source identity, before anything is built
+  const source = readFileSync(new URL('../tools/road-release.mjs', import.meta.url), 'utf8');
+  assert.match(source, /sourceIdentity\(atmos, ctx\.sha\);\n  assertDeskReleaseSource\(atmos, ctx\.sha\);/);
 });
 
 test('envelope accepts only an exact public account-off Road shell', () => {
