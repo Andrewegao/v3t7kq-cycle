@@ -146,6 +146,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "fusion-learned",
+      "path": ".github/workflows/fusion-learned.yml",
+      "family": "maintenance",
+      "purpose": "Fusion learned correction stage 1 (inert until FUSION_LEARNED_BAKE is 1): weekly training and report, per-run tables and shadow issue, daily shadow truth, resumable backfill; private R2 prefix only, one serial lock.",
+      "subsystem": "Fusion learned correction",
+      "lifecycle": "recurring",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
+    },
+    {
       "id": "fusion-promote",
       "path": ".github/workflows/fusion-promote.yml",
       "family": "maintenance",
