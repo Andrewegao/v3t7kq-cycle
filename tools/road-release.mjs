@@ -31,6 +31,14 @@ export const ROAD_RECEIPT_PROFILE = Object.freeze({ product: 'road', platformAcc
 export const ROAD_BUILD_ENV = Object.freeze({ ATMOS_CODE_ONLY_BUILD: '1', ATMOS_ROAD_PUBLIC_RELEASE: '1',
   VITE_PRODUCT: 'road', VITE_APP: 'road', VITE_PLATFORM_ACCOUNT: '0', VITE_PLATFORM_DATA_AUTH: 'public',
   VITE_DESK: '1', WX_GROUND_QUALIFICATION_SCOPE: 'staging-qualification-only' });
+// The Atmos file only desk S9 adds (the flag-on Road budget). ROAD_BUILD_ENV turns the desk on, so a source
+// without it (before S9, which lands after S1-S7) would ship a flag-on build that never passed the desk's
+// flag-on budgets, chunk-cycle check and demo checks: the build refuses it.
+export const DESK_RELEASE_MARKER = '.size-limit.road-flag-on.json';
+export function assertDeskReleaseSource(app) {
+  assert.ok(existsSync(resolve(app, DESK_RELEASE_MARKER)),
+    `Atmos source predates desk S9 (no app/${DESK_RELEASE_MARKER}); ROAD_BUILD_ENV builds with VITE_DESK=1 and needs it`);
+}
 // deploy-road-shell.sh exports these for the receipt and for the guard's receipt re-verification.
 export const ROAD_RECEIPT_ENV = Object.freeze({ VITE_PRODUCT: 'road', VITE_PLATFORM_ACCOUNT: '0',
   VITE_PLATFORM_DATA_AUTH: 'public' });
@@ -192,6 +200,7 @@ async function build(env) {
   for (const key of FORBIDDEN_BUILD_CREDENTIALS) assert.equal(env[key], undefined, `${key} is forbidden in the build`);
   const atmos = resolve(env.ATMOS_ROOT), app = resolve(atmos, 'app');
   sourceIdentity(atmos, ctx.sha);
+  assertDeskReleaseSource(app);
   // Never move production behind the source road.weatherx.org already serves.
   const live = await liveRoadSource();
   git(atmos, ['merge-base', '--is-ancestor', live, ctx.sha]);

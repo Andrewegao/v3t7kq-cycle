@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { PROFILE, seal as sealLab, validateFiles } from '../tools/ui-candidate.mjs';
 import {
-  bindRun, buildEnvironment, confirmation, packBuild, projectSummary, PROJECT, ROAD_BUILD_ENV, ROAD_RECEIPT_ENV,
+  assertDeskReleaseSource, bindRun, buildEnvironment, confirmation, DESK_RELEASE_MARKER, packBuild, projectSummary, PROJECT, ROAD_BUILD_ENV, ROAD_RECEIPT_ENV,
   seal, unpackBuild, unseal, validateEnvelope, validateGuardSuccess,
 } from '../tools/road-release.mjs';
 
@@ -50,6 +52,19 @@ test('Road build environment mirrors deploy-road-shell.sh and inherits no stray 
   // and an inherited stray value cannot override the release's.
   assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '1' }, ROAD_RECEIPT_ENV).VITE_DESK, undefined);
   assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '0' }, ROAD_BUILD_ENV).VITE_DESK, '1');
+});
+
+test('the desk-on build refuses an Atmos source without desk S9 (its flag-on Road budget)', () => {
+  const app = mkdtempSync(join(tmpdir(), 'road-release-desk-'));
+  try {
+    assert.equal(DESK_RELEASE_MARKER, '.size-limit.road-flag-on.json');
+    assert.throws(() => assertDeskReleaseSource(app), /predates desk S9/);
+    writeFileSync(join(app, DESK_RELEASE_MARKER), '[]');
+    assert.doesNotThrow(() => assertDeskReleaseSource(app));
+  } finally { rmSync(app, { recursive: true, force: true }); }
+  // build() checks it right after the source identity, before anything is built
+  const source = readFileSync(new URL('../tools/road-release.mjs', import.meta.url), 'utf8');
+  assert.match(source, /sourceIdentity\(atmos, ctx\.sha\);\n  assertDeskReleaseSource\(app\);/);
 });
 
 test('envelope accepts only an exact public account-off Road shell', () => {
