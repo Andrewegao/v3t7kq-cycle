@@ -23,7 +23,9 @@
 # secrets. Each job checks that they are present (never their values) before any work. The R2 token is
 # scoped to the private bucket only, so the store cannot list the account's other buckets; the owner
 # reads their stored bytes from the dashboard into the repository variable
-# FUSION_LEARNED_ACCOUNT_OTHER_BYTES, which every job passes to the store (unset: the jobs stop).
+# FUSION_LEARNED_ACCOUNT_OTHER_BYTES, which every job passes to the store (unset: the jobs stop). On an
+# account that already pays for R2 (owner 2026-12-04: 1.52 TB in the data bucket, under $1 a month approved)
+# the owner sets FUSION_LEARNED_ACCOUNT_PAID=1 instead; the store's bucket and operations caps bound the spend.
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -83,6 +85,7 @@ jobs:
     timeout-minutes: 150
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -93,7 +96,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
-          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -166,6 +169,7 @@ jobs:
     timeout-minutes: 330
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -176,7 +180,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
-          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -243,6 +247,7 @@ jobs:
     timeout-minutes: 240
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -253,7 +258,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
-          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
           echo "RUN_DATE=$(date -u +%F)" >> "$GITHUB_ENV"
           echo "RUN_ID=$(date -u +%Y%m%d)00" >> "$GITHUB_ENV"
       - name: Install rclone
@@ -450,6 +455,7 @@ jobs:
     timeout-minutes: 100
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -460,7 +466,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
-          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -533,6 +539,7 @@ jobs:
     timeout-minutes: 355
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
     steps:
       - name: Require the switch, main and the credentials (presence only, values never printed)
         env:
@@ -544,7 +551,7 @@ jobs:
           test "$GITHUB_REF" = refs/heads/main
           test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
           test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
-          [[ "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::repository variable FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard) is unset or not a whole number'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
           # Points are kept 200 days; a longer backfill would be pruned on the next push.
           [[ "$RUNS" =~ ^[0-9]+$ ]] && [ "$RUNS" -ge 1 ] && [ "$RUNS" -le 200 ] || { echo '::error::backfill_runs must be 1 to 200'; exit 1; }
       - name: Checkout atmos (private, read-only deploy key)
