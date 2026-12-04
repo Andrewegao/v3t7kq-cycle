@@ -17,8 +17,8 @@ encrypted transport, and reuses the Atmos release guard unchanged.
    - It requires `UI_BUILDS_ENABLED=true`, the exact SHA reachable from `origin/master`, and a
      source that descends from the one `road.weatherx.org/health/release.json` serves now. A Road
      release cannot move backwards.
-   - It refuses an Atmos source without `app/.size-limit.road-flag-on.json`, the file only Atmos desk S9
-     adds: the build turns the desk on, so the source must hold S9 (and S1-S7, which land before it).
+   - It refuses an Atmos SHA whose commit has no `app/.size-limit.road-flag-on.json` (read with
+     `git cat-file`, so an untracked copy does not count), the file only Atmos desk S9 adds: the build turns the desk on, so the source must hold S9 (and S1-S7, which land before it).
    - It builds exactly as `deploy-road-shell.sh` does:
      - copy `app/public` without `/data/` and `/data-atmos/`;
      - `ATMOS_CODE_ONLY_BUILD=1 ATMOS_ROAD_PUBLIC_RELEASE=1 VITE_PRODUCT=road VITE_APP=road VITE_PLATFORM_ACCOUNT=0 VITE_PLATFORM_DATA_AUTH=public VITE_DESK=1 npm run build`;

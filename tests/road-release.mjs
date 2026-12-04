@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -54,17 +55,27 @@ test('Road build environment mirrors deploy-road-shell.sh and inherits no stray 
   assert.equal(buildEnvironment({ PATH: '/bin', HOME: '/h', VITE_DESK: '0' }, ROAD_BUILD_ENV).VITE_DESK, '1');
 });
 
-test('the desk-on build refuses an Atmos source without desk S9 (its flag-on Road budget)', () => {
-  const app = mkdtempSync(join(tmpdir(), 'road-release-desk-'));
+test('the desk-on build refuses an Atmos source without desk S9 (its flag-on Road budget), read from the commit', () => {
+  const atmos = mkdtempSync(join(tmpdir(), 'road-release-desk-'));
+  const g = (...args) => execFileSync('git', args, { cwd: atmos, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   try {
     assert.equal(DESK_RELEASE_MARKER, '.size-limit.road-flag-on.json');
-    assert.throws(() => assertDeskReleaseSource(app), /predates desk S9/);
-    writeFileSync(join(app, DESK_RELEASE_MARKER), '[]');
-    assert.doesNotThrow(() => assertDeskReleaseSource(app));
-  } finally { rmSync(app, { recursive: true, force: true }); }
+    g('init', '-q'); g('config', 'user.email', 't@example.invalid'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
+    mkdirSync(join(atmos, 'app'));
+    writeFileSync(join(atmos, 'app', 'package.json'), '{}');
+    g('add', '-A'); g('commit', '-q', '-m', 'before S9');
+    const before = g('rev-parse', 'HEAD');
+    assert.throws(() => assertDeskReleaseSource(atmos, before), /predates desk S9/);
+    // an untracked copy in the working tree does not count
+    writeFileSync(join(atmos, 'app', DESK_RELEASE_MARKER), '[]');
+    assert.throws(() => assertDeskReleaseSource(atmos, before), /predates desk S9/);
+    g('add', '-A'); g('commit', '-q', '-m', 'S9');
+    assert.doesNotThrow(() => assertDeskReleaseSource(atmos, g('rev-parse', 'HEAD')));
+    assert.throws(() => assertDeskReleaseSource(atmos, before), /predates desk S9/);
+  } finally { rmSync(atmos, { recursive: true, force: true }); }
   // build() checks it right after the source identity, before anything is built
   const source = readFileSync(new URL('../tools/road-release.mjs', import.meta.url), 'utf8');
-  assert.match(source, /sourceIdentity\(atmos, ctx\.sha\);\n  assertDeskReleaseSource\(app\);/);
+  assert.match(source, /sourceIdentity\(atmos, ctx\.sha\);\n  assertDeskReleaseSource\(atmos, ctx\.sha\);/);
 });
 
 test('envelope accepts only an exact public account-off Road shell', () => {
