@@ -46,6 +46,8 @@ on:
     - cron: '7 6 * * 1'     # weekly training, Monday 06:00 UTC in the reference sketch, off the round minute
     - cron: '17 10 * * *'   # per ECMWF 00 UTC run: tables and shadow issue, after the 00 UTC point bakes
     - cron: '17 14 * * *'   # second slot for the same run (late or dropped schedules); skipped when already issued
+    - cron: '17 17 * * *'   # third and fourth slots: the public point API often reaches the 00 UTC run late,
+    - cron: '17 20 * * *'   # and it moves to the 12 UTC run around 23 UTC; each is skipped when already issued
     - cron: '47 21 * * *'   # daily shadow truth (METAR, 48 h window) and join
   workflow_dispatch:
     inputs:
@@ -268,9 +270,14 @@ jobs:
   # times are not measured yet. A run whose issue is already stored is skipped before any pull, so the
   # second slot costs one listing, counted with the store's monthly counter. An issue with no station issued (point API not yet on the run) is
   # not stored, so the second slot can still issue it.
+  # The issuer composes the card from the public point API, so it can issue only while that API serves
+  # this ECMWF run and a GFS series that is not stale (2026-12-05: at 10:54 UTC the API was still on the
+  # previous ECMWF run, at 11:34 its GFS series was stale; both times 0 of 300 stations were issued after
+  # the tables had been built and pushed). The job asks the API first, one request per member, and builds
+  # tables only when it can issue; the members are ingested and stored either way. Four slots a day.
   run:
     name: per-run tables and shadow issue
-    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && (github.event.schedule == '17 10 * * *' || github.event.schedule == '17 14 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.task == 'run')) }}
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && (github.event.schedule == '17 10 * * *' || github.event.schedule == '17 14 * * *' || github.event.schedule == '17 17 * * *' || github.event.schedule == '17 20 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.task == 'run')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -431,8 +438,28 @@ jobs:
       - name: Report a member that has not landed (the next slot retries)
         if: ${{ steps.ingest.outcome == 'success' && steps.ingest.outputs.complete != 'true' }}
         run: echo "::warning::Run $RUN_ID is missing a member upstream; no tables and no shadow issue this time."
-      - name: Build the private tables for this run
+      - name: Ask the public point API whether this run can be issued (run ids and quality only)
+        id: ready
         if: ${{ steps.ingest.outputs.complete == 'true' }}
+        timeout-minutes: 5
+        run: |
+          start="$(date -u +%Y-%m-%dT%H):00:00.000Z"; end="$(date -u -d '+6 hours' +%Y-%m-%dT%H):00:00.000Z"
+          seen() {
+            curl -sS --max-time 30 -A 'WeatherX-fusion-learned-shadow/1' --get "https://weatherx.org/api/v1/point-series/$1" \
+              --data-urlencode lat=40 --data-urlencode lon=-100 --data-urlencode variables=temperature \
+              --data-urlencode "start=$start" --data-urlencode "end=$end" | jq -r '[.runId // "none", .quality // "none"] | join(" ")' || echo "none none"
+          }
+          read -r ecmwf_run ecmwf_quality <<<"$(seen ecmwf)"
+          read -r gfs_run gfs_quality <<<"$(seen gfs)"
+          echo "point API: ecmwf $ecmwf_run $ecmwf_quality, gfs $gfs_run $gfs_quality"
+          if [ "$ecmwf_run" = "$RUN_ID" ] && [ "$ecmwf_quality" != stale ] && [ "$gfs_run" != none ] && [ "$gfs_quality" != stale ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Run $RUN_ID cannot be issued yet (point API: ecmwf $ecmwf_run $ecmwf_quality, gfs $gfs_run $gfs_quality); no tables this time, the next slot retries."
+          fi
+      - name: Build the private tables for this run
+        if: ${{ steps.ready.outputs.ready == 'true' }}
         timeout-minutes: 60
         run: |
           state="$RUNNER_TEMP/learned/state"
@@ -441,7 +468,7 @@ jobs:
           data/.venv/bin/python -I data/build_fusion_learned.py tables --state "$state" --run "$RUN_DATE" \
             --out "$RUNNER_TEMP/learned/tables/$RUN_ID" --source-git-sha "$ATMOS_SHA" "${args[@]}"
       - name: Store the tables
-        if: ${{ steps.ingest.outputs.complete == 'true' }}
+        if: ${{ steps.ready.outputs.ready == 'true' }}
         timeout-minutes: 15
         env:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
@@ -449,7 +476,7 @@ jobs:
         run: data/.venv/bin/python -I data/fusion_learned_store.py push --area tables --local "$RUNNER_TEMP/learned/tables"
       - name: Issue the shadow for the held-out stations (per-station lines stay on the runner)
         id: issue
-        if: ${{ steps.ingest.outputs.complete == 'true' }}
+        if: ${{ steps.ready.outputs.ready == 'true' }}
         timeout-minutes: 40
         run: |
           logs="$RUNNER_TEMP/learned/logs"; mkdir -p "$logs"
