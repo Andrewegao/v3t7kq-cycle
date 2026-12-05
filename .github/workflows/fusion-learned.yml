@@ -25,6 +25,10 @@
 # holds the workflow's one concurrency group like every other learned run. The public log shows the
 # verdicts and the judged lines that failed; scores are printed only when the dispatch asks for numbers.
 #
+# Weekly report: the public log shows the verdicts. A dispatch with report_print=numbers also prints the
+# report's totals (pairs, RMSE reductions, gale and band figures; no station, no record) and the one-week
+# live check registered with the replay. The scheduled report never prints them.
+#
 # No job names an environment (tests/lock-environment-invariant.mjs forbids a new lock holder behind a
 # reviewer-free environment), so ATMOS_DEPLOY_KEY and the two FUSION_LEARNED_R2_* keys must be repository
 # secrets. Each job checks that they are present (never their values) before any work. The R2 token is
@@ -70,6 +74,12 @@ on:
         options: [fusion-current, fusion-aifs]
       replay_print:
         description: 'replay, replay-score: what the public log shows (the full report always goes to the private store)'
+        type: choice
+        required: false
+        default: verdicts
+        options: [verdicts, numbers]
+      report_print:
+        description: 'report: what the public log shows (the full report always goes to the private store)'
         type: choice
         required: false
         default: verdicts
@@ -151,18 +161,23 @@ jobs:
         timeout-minutes: 60
         env:
           PRODUCTION_SERVES: ${{ github.event_name == 'workflow_dispatch' && inputs.production_serves || 'fusion-current' }}
+          REPORT_PRINT: ${{ github.event_name == 'workflow_dispatch' && inputs.report_print || 'verdicts' }}
         run: |
           shadow="$RUNNER_TEMP/learned/shadow"; logs="$RUNNER_TEMP/learned/logs"; day="$(date -u +%F)"
           mkdir -p "$shadow/issues" "$shadow/truth" "$shadow/reports/$day" "$logs" "$RUNNER_TEMP/learned/verdicts/verdicts"
           app/node_modules/.bin/tsx ops/fusion/learned-shadow.ts join --issues "$shadow/issues" --truth "$shadow/truth" \
             --out "$RUNNER_TEMP/learned/records.jsonl" > "$logs/join.jsonl"
           jq -cR 'fromjson? | select(.event == "join_finished")' "$logs/join.jsonl"
+          numbers=(); if [ "$REPORT_PRINT" = numbers ]; then numbers=(--numbers "$logs/numbers.txt"); fi
           python -I ops/fusion/learned_shadow_report.py "$RUNNER_TEMP/learned/records.jsonl" \
-            --production-serves "$PRODUCTION_SERVES" \
+            --production-serves "$PRODUCTION_SERVES" "${numbers[@]}" \
             --json "$shadow/reports/$day/report.json" --verdicts "$shadow/reports/$day/verdicts.json" | tee "$logs/verdicts.json"
           cp "$shadow/reports/$day/verdicts.json" "$RUNNER_TEMP/learned/verdicts/verdicts/latest.json"
           { echo "### Fusion learned shadow report ($day)"; echo; echo "Comparison arm: $PRODUCTION_SERVES"; echo;
             echo '```json'; cat "$logs/verdicts.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$REPORT_PRINT" = numbers ]; then
+            { echo; echo '```'; cat "$logs/numbers.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Store the report (shadow area) and the verdicts the tables read (state area)
         timeout-minutes: 20
         env:
@@ -448,7 +463,7 @@ jobs:
           if [ "$issued" -gt 0 ]; then
             echo "store=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::No station issued for $RUN_ID (point API not yet on this ECMWF run?); not stored, the next slot retries."
+            echo "::warning::No station issued for $RUN_ID (notIssued above totals the reasons; ecmwf-run-mismatch means the point API is not yet on this run); not stored, the next slot retries."
           fi
       - name: Store the shadow issue
         if: ${{ steps.issue.outputs.store == 'true' }}
