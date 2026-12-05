@@ -29,6 +29,15 @@
 # report's totals (pairs, RMSE reductions, gale and band figures; no station, no record) and the one-week
 # live check registered with the replay. The scheduled report never prints them.
 #
+# Served copy for staging (atmos docs/FUSION_LEARNED_CORRECTION.md, "Serving the tables to staging"): the one
+# path by which anything leaves the private store. Inert until the repository variable
+# FUSION_LEARNED_STAGING_SERVE is '1', which is the owner's yes to publish the tables to the public staging
+# site; unset, the serve job never starts. It takes the newest run's tables from the private store, makes the
+# copy with the elements the owner opened (atmos ops/fusion/learned-owner-open.v1.json; index and tiles only,
+# nothing about a station) and puts it under fusion-learned-staging/v1/ in the staging data bucket, where the
+# staging-only Worker weatherx-fusion-learned-staging reads it. It runs after every per-run job and on a
+# task=serve dispatch, and does nothing when the copy already carries the newest build.
+#
 # No job names an environment (tests/lock-environment-invariant.mjs forbids a new lock holder behind a
 # reviewer-free environment), so ATMOS_DEPLOY_KEY and the two FUSION_LEARNED_R2_* keys must be repository
 # secrets. Each job checks that they are present (never their values) before any work. The R2 token is
@@ -56,7 +65,7 @@ on:
         type: choice
         required: true
         default: run
-        options: [run, truth, report, train, backfill, replay, replay-score]
+        options: [run, truth, report, train, backfill, replay, replay-score, serve]
       atmos_ref:
         description: Atmos source. master; feat/fusion-learned-bake only until the stage 1 PR merges
         type: choice
@@ -499,6 +508,200 @@ jobs:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
         run: data/.venv/bin/python -I data/fusion_learned_store.py push --area shadow --local "$RUNNER_TEMP/learned/shadow"
+
+  # The served copy for staging. Runs after the per-run job (whatever it did: a run already issued is still
+  # checked, so a copy that was missed is made at the next slot) and on a task=serve dispatch. Reads from the
+  # private store are counted with the store's monthly counter: one listing and one index read to find the
+  # newest build, and one read per tile (about 600) only when the copy is out of date. Writes go to the
+  # staging data bucket with the publisher's staging key, about 600 objects a run (not in the store's counter;
+  # about 19,000 class A operations a month).
+  serve:
+    name: served copy of the tables for staging (owner-opened elements)
+    needs: [run]
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && vars.FUSION_LEARNED_STAGING_SERVE == '1' && !cancelled() && (needs.run.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.task == 'serve')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
+      FUSION_LEARNED_STAGING_SERVE: ${{ vars.FUSION_LEARNED_STAGING_SERVE }}
+      SERVED: weatherx:weatherx-data-staging/fusion-learned-staging/v1
+      RCLONE_CONFIG_WEATHERX_TYPE: s3
+      RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
+      RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
+      RCLONE_CONFIG_WEATHERX_REGION: auto
+    steps:
+      - name: Require the switches, main and the credentials (presence only, values never printed)
+        env:
+          HAVE_DEPLOY_KEY: ${{ secrets.ATMOS_DEPLOY_KEY != '' }}
+          HAVE_R2_KEY: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID != '' && secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY != '' }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_LEARNED_BAKE" = 1
+          test "$FUSION_LEARNED_STAGING_SERVE" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
+          test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          test "$HAVE_STAGING_KEY" = true || { echo '::error::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (staging data bucket) are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES'; exit 1; }
+      - name: Install rclone
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+      - name: Checkout atmos (private, read-only deploy key)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify a clean atmos checkout that carries the served copy and the owner's record
+        run: |
+          git diff --exit-code HEAD
+          for f in data/build_fusion_learned.py data/fusion_learned_store.py ops/fusion/learned-owner-open.v1.json; do
+            test -f "$f" || { echo "::error::$f is missing at $(git rev-parse HEAD): the served copy is not on this ref"; exit 1; }
+          done
+          grep -q 'serve-copy' data/build_fusion_learned.py || { echo '::error::build_fusion_learned.py has no serve-copy command on this ref'; exit 1; }
+          jq -e '.schemaVersion == 1 and .target == "staging" and (.elements | type == "array")' ops/fusion/learned-owner-open.v1.json >/dev/null
+          echo "Atmos source: \`$(git rev-parse HEAD)\`; owner-opened elements: $(jq -c .elements ops/fusion/learned-owner-open.v1.json)" >> "$GITHUB_STEP_SUMMARY"
+      # The newest build in the private store: one listing of the run folders and one read of that run's
+      # index, both checked against the store's cap first and added to its monthly counter.
+      - name: Find the newest stored tables (counted by the store module)
+        id: newest
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          python3 -I - <<'PYCODE'
+          import json, os, re, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": 1, "classB": 1})
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          listing = subprocess.run([*store.RCLONE, "lsf", "--dirs-only", target.url("tables") + "/"], text=True, capture_output=True)
+          ops.spent["classA"] += 1
+          if listing.returncode not in (0, *store.MISSING):
+              ops.save()
+              sys.exit(f"the tables area could not be listed (rclone exit {listing.returncode}); nothing done")
+          runs = sorted(n.rstrip("/") for n in listing.stdout.split() if re.fullmatch(r"\d{10}/", n))
+          run, build = (runs[-1] if runs else "none"), "none"
+          if runs:
+              got = subprocess.run([*store.RCLONE, "cat", f"{target.url('tables')}/{run}/index.json"], text=True, capture_output=True)
+              ops.spent["classB"] += 1
+              if got.returncode != 0:
+                  ops.save()
+                  sys.exit(f"the index of run {run} could not be read (rclone exit {got.returncode}); nothing done")
+              build = str(json.loads(got.stdout)["buildId"])
+              if not re.fullmatch(r"[0-9a-f]{32}", build):
+                  ops.save()
+                  sys.exit("the stored index carries no build id; nothing done")
+          month = ops.save()
+          print(json.dumps({"newestRun": run, "opsThisMonth": month}))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"run={run}\nbuild={build}\n")
+          PYCODE
+      - name: Compare with the copy staging has now
+        id: current
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RUN: ${{ steps.newest.outputs.run }}
+          BUILD: ${{ steps.newest.outputs.build }}
+        run: |
+          if [ "$RUN" = none ]; then
+            echo "::notice::No tables in the private store yet; nothing to serve."
+            echo "serve=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          served="$(rclone --s3-no-check-bucket cat "$SERVED/index.json" 2>/dev/null | jq -r '.buildId // "none"' 2>/dev/null || true)"
+          if [ "${served:-none}" = "$BUILD" ]; then
+            echo "::notice::Staging already has the tables of run $RUN; nothing to do."
+            echo "serve=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "serve=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.current.outputs.serve == 'true' }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: venv + python deps
+        if: ${{ steps.current.outputs.serve == 'true' }}
+        run: |
+          python -m venv data/.venv
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+      # One run's tables, not the whole area (the store's pull would read 14 days of them): checked against
+      # the cap for a full tile set first, then counted as one listing and one read per file.
+      - name: Pull that run's tables from the private store (counted by the store module)
+        if: ${{ steps.current.outputs.serve == 'true' }}
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+          RUN: ${{ steps.newest.outputs.run }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/learned/tables/$RUN"
+          python3 -I - <<'PYCODE'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          run, local = os.environ["RUN"], Path(os.environ["RUNNER_TEMP"]) / "learned" / "tables" / os.environ["RUN"]
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": 1, "classB": 660})            # 648 tiles at most, plus the index and the lists
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          got = subprocess.run([*store.RCLONE, "copy", f"{target.url('tables')}/{run}", str(local), "--fast-list", "--transfers", "8"])
+          files = sum(1 for f in local.iterdir() if f.is_file())
+          ops.spent["classA"] += 1
+          ops.spent["classB"] += files
+          month = ops.save()
+          if got.returncode != 0:
+              sys.exit(f"the tables of run {run} could not be pulled (rclone exit {got.returncode}); nothing served")
+          print(json.dumps({"run": run, "pulled": files, "opsThisMonth": month}))
+          PYCODE
+      - name: Make the served copy (index and tiles only; the owner-opened elements)
+        if: ${{ steps.current.outputs.serve == 'true' }}
+        env:
+          RUN: ${{ steps.newest.outputs.run }}
+        run: |
+          data/.venv/bin/python -I data/build_fusion_learned.py serve-copy --tables "$RUNNER_TEMP/learned/tables/$RUN" \
+            --out "$RUNNER_TEMP/learned/served" | tee "$RUNNER_TEMP/learned/served.json"
+          test "$(jq -r .run "$RUNNER_TEMP/learned/served.json")" = "$RUN"
+          test "$(jq -r .target "$RUNNER_TEMP/learned/served.json")" = staging
+          # Nothing but the index and tiles may leave: no audit list, no report, no held-out series.
+          test -z "$(find "$RUNNER_TEMP/learned/served" -type f ! -name index.json ! -name 'tile-*.bin.gz' -print -quit)"
+          echo "Served copy: $(cat "$RUNNER_TEMP/learned/served.json")" >> "$GITHUB_STEP_SUMMARY"
+      # Tiles first, the index last: a card that reads the old index with new tiles, or the reverse, finds a
+      # tile that does not carry its index's build and composes as with the switch off.
+      - name: Put the copy where the staging Worker reads it
+        if: ${{ steps.current.outputs.serve == 'true' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --checksum --transfers 8
+          rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"
+          test "$(rclone --s3-no-check-bucket cat "$SERVED/index.json" | jq -r .id)" = "$(jq -r .indexId "$RUNNER_TEMP/learned/served.json")"
+          echo "::notice::Staging now has the tables of run $(jq -r .run "$RUNNER_TEMP/learned/served.json") ($(jq -r .tiles "$RUNNER_TEMP/learned/served.json") tiles; opened: $(jq -c .opened "$RUNNER_TEMP/learned/served.json"))."
 
   # Daily shadow truth: the held-out stations' METAR reports (48 h window, so one missed day is covered),
   # stored as a new file, then a join over everything stored as a check that every file still carries
