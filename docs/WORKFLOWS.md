@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `382ad66ff5f3f2af1e67d17ace1fee809d7c1cbff79a24552e578e4718bfa706`.
+Source digest (registry and workflow bytes): `1cf3da8971de1df653f3cd90da3ed0472914c1a9f2e7a5bc91b9f6cea7577f10`.
 
 80 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -33,7 +33,7 @@ Source digest (registry and workflow bytes): `382ad66ff5f3f2af1e67d17ace1fee809d
 | [fusion-evaluate](#fusion-evaluate) | maintenance / Fusion evaluation | manual-supported | Evaluate retained fusion inputs through the existing guarded evaluation path. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-infra](#fusion-infra) | control-plane / Fusion infrastructure | manual-supported | Deploy the exact isolated Fusion archive or complete infrastructure pair through explicit scope guards. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-issue](#fusion-issue) | maintenance / Fusion issuance | recurring | Record source-bound Fusion forecasts with canary/full completeness, exact archive readback, and a complete-network archive manifest; dispatched by the scheduler Worker (caller=scheduler) every 6 h. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
-| [fusion-learned](#fusion-learned) | maintenance / Fusion learned correction | recurring | Fusion learned correction stage 1 (inert until FUSION_LEARNED_BAKE is 1): weekly training and report, per-run tables and shadow issue, daily shadow truth, resumable backfill; private R2 prefix only, one serial lock. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
+| [fusion-learned](#fusion-learned) | maintenance / Fusion learned correction | recurring | Fusion learned correction stage 1 (inert until FUSION_LEARNED_BAKE is 1): weekly training and report, per-run tables and shadow issue, daily shadow truth, resumable backfill, the registered walk-forward replay on past runs (dispatch only); private R2 prefix only, one serial lock. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-promote](#fusion-promote) | maintenance / Fusion promotion | manual-supported | Promote a qualified fusion candidate through the guarded controller. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-staging-evidence](#fusion-staging-evidence) | staging / Fusion evidence | manual-supported | Manually diagnose isolated staging forecast evidence without relying on an aging fixed catalog. | [guide](../docs/FUSION_STAGING_EVIDENCE.md) |
 | [gdacs-feed-release](#gdacs-feed-release) | releases / Hazard feed | manual-supported | One-time 2026-08-31 bootstrap of the isolated GDACS repair Worker and its routes; never re-run (its routes are retired by gdacs-route-retire). | [guide](../docs/platform-production-feed-routes.md) |
@@ -671,37 +671,43 @@ Variable references (declared names only; values and activation unknown): [FUSIO
 
 [.github/workflows/fusion-learned.yml](../.github/workflows/fusion-learned.yml#L1) · <code>fusion learned</code>
 
-Declared triggers: [schedule](../.github/workflows/fusion-learned.yml#L34) <code>["17 4 * * 1","7 6 * * 1","17 10 * * *","17 14 * * *","47 21 * * *"]</code>; [workflow_dispatch](../.github/workflows/fusion-learned.yml#L40); input names <code>["task","atmos_ref","backfill_runs","production_serves"]</code>.
+Declared triggers: [schedule](../.github/workflows/fusion-learned.yml#L41) <code>["17 4 * * 1","7 6 * * 1","17 10 * * *","17 14 * * *","47 21 * * *"]</code>; [workflow_dispatch](../.github/workflows/fusion-learned.yml#L47); input names <code>["task","atmos_ref","backfill_runs","production_serves","replay_print"]</code>.
 
 Workflow permissions: <code>{}</code>. Workflow concurrency: <code>{"group":"fusion-learned-private-store","cancel-in-progress":false}</code>.
 
 | Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
 | --- | --- | --- | --- | --- | --- | --- |
-| [report](../.github/workflows/fusion-learned.yml#L82) ← no needs | <code>ubuntu-latest</code> | not declared | <code>150</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
-| [train](../.github/workflows/fusion-learned.yml#L166) ← no needs | <code>ubuntu-latest</code> | not declared | <code>330</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
-| [run](../.github/workflows/fusion-learned.yml#L244) ← no needs | <code>ubuntu-latest</code> | not declared | <code>240</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
-| [truth](../.github/workflows/fusion-learned.yml#L452) ← no needs | <code>ubuntu-latest</code> | not declared | <code>100</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
-| [backfill](../.github/workflows/fusion-learned.yml#L536) ← no needs | <code>ubuntu-latest</code> | not declared | <code>355</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [report](../.github/workflows/fusion-learned.yml#L95) ← no needs | <code>ubuntu-latest</code> | not declared | <code>150</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [train](../.github/workflows/fusion-learned.yml#L179) ← no needs | <code>ubuntu-latest</code> | not declared | <code>330</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [run](../.github/workflows/fusion-learned.yml#L257) ← no needs | <code>ubuntu-latest</code> | not declared | <code>240</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [truth](../.github/workflows/fusion-learned.yml#L465) ← no needs | <code>ubuntu-latest</code> | not declared | <code>100</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [backfill](../.github/workflows/fusion-learned.yml#L549) ← no needs | <code>ubuntu-latest</code> | not declared | <code>355</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [replay-block](../.github/workflows/fusion-learned.yml#L676) ← no needs | <code>ubuntu-latest</code> | not declared | <code>355</code> | no job group; workflow-wide limit still applies if declared | <code>{"fail-fast":false,"matrix":{"include":[{"cutoff":"2026-10-04","wait_minutes":0},{"cutoff":"2026-10-11","wait_minutes":7},{"cutoff":"2026-10-18","wait_minutes":14},{"cutoff":"2026-10-25","wait_minutes":21},{"cutoff":"2026-11-01","wait_minutes":28},{"cutoff":"2026-11-08","wait_minutes":35},{"cutoff":"2026-11-15","wait_minutes":42},{"cutoff":"2026-11-22","wait_minutes":49}]}}</code> | inherits workflow/default policy |
+| [replay-score](../.github/workflows/fusion-learned.yml#L772) ← <code>replay-block</code> | <code>ubuntu-latest</code> | not declared | <code>90</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
 
 Declared job conditions (additional step/helper checks may apply):
 
-- [report](../.github/workflows/fusion-learned.yml#L83): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '17 4 * * 1') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'report')) }}</code>
-- [train](../.github/workflows/fusion-learned.yml#L167): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '7 6 * * 1') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'train')) }}</code>
-- [run](../.github/workflows/fusion-learned.yml#L245): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; (github.event.schedule == '17 10 * * *' &#124;&#124; github.event.schedule == '17 14 * * *')) &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'run')) }}</code>
-- [truth](../.github/workflows/fusion-learned.yml#L453): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '47 21 * * *') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'truth')) }}</code>
-- [backfill](../.github/workflows/fusion-learned.yml#L537): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'backfill' }}</code>
+- [report](../.github/workflows/fusion-learned.yml#L96): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '17 4 * * 1') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'report')) }}</code>
+- [train](../.github/workflows/fusion-learned.yml#L180): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '7 6 * * 1') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'train')) }}</code>
+- [run](../.github/workflows/fusion-learned.yml#L258): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; (github.event.schedule == '17 10 * * *' &#124;&#124; github.event.schedule == '17 14 * * *')) &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'run')) }}</code>
+- [truth](../.github/workflows/fusion-learned.yml#L466): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '47 21 * * *') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'truth')) }}</code>
+- [backfill](../.github/workflows/fusion-learned.yml#L550): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'backfill' }}</code>
+- [replay-block](../.github/workflows/fusion-learned.yml#L677): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'replay' }}</code>
+- [replay-score](../.github/workflows/fusion-learned.yml#L774): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; !cancelled() &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; ((inputs.task == 'replay' &amp;&amp; needs.replay-block.result == 'success') &#124;&#124; (inputs.task == 'replay-score' &amp;&amp; needs.replay-block.result == 'skipped')) }}</code>
 
 Checkout declarations (not a claim of approval or checkout success):
 
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
-| [report / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L100) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
-| [train / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L184) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
-| [run / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L274) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
-| [truth / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L470) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
-| [backfill / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L557) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_ref }}</code> |
+| [report / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L113) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
+| [train / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L197) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
+| [run / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L287) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
+| [truth / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L483) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
+| [backfill / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L570) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_ref }}</code> |
+| [replay-block / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L706) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
+| [replay-score / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L791) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
 
-Variable references (declared names only; values and activation unknown): [FUSION_LEARNED_ACCOUNT_OTHER_BYTES](../.github/workflows/fusion-learned.yml#L87), [FUSION_LEARNED_ACCOUNT_PAID](../.github/workflows/fusion-learned.yml#L88), [FUSION_LEARNED_BAKE](../.github/workflows/fusion-learned.yml#L68).
+Variable references (declared names only; values and activation unknown): [FUSION_LEARNED_ACCOUNT_OTHER_BYTES](../.github/workflows/fusion-learned.yml#L100), [FUSION_LEARNED_ACCOUNT_PAID](../.github/workflows/fusion-learned.yml#L101), [FUSION_LEARNED_BAKE](../.github/workflows/fusion-learned.yml#L81).
 
 
 ## fusion-promote

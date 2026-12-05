@@ -81,7 +81,7 @@ for (const workflowName of workflowNames) {
       assert.match(workflow, /^concurrency:\n  group: fusion-learned-private-store\n  cancel-in-progress: false$/m);
       assert.doesNotMatch(workflow, /upload-artifact|actions\/cache|^\s+cache:/m);
       const jobs = workflow.split('\njobs:\n')[1].split(/^  [a-z-]+:\n/m).slice(1);
-      assert.equal(jobs.length, 5);
+      assert.equal(jobs.length, 7);
       for (const job of jobs) {
         assert.match(job, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && /m);
         assert.match(job, /^    env:\n      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: \$\{\{ vars\.FUSION_LEARNED_ACCOUNT_OTHER_BYTES \}\}\n/m);

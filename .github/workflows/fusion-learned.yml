@@ -18,6 +18,13 @@
 # repository fire late or not at all (docs/WORKFLOW_OPERATIONS.md), so the per-run lane has two slots and
 # skips a run whose shadow issue is already stored.
 #
+# Replay (dispatch only, atmos docs/FUSION_LEARNED_CORRECTION.md, "Replay"): the registered walk-forward
+# replay on past runs. Its eight block legs only read the bake state; each stores its own rows under
+# shadow/replay/ and they take the store one after another (each leg waits its turn before it pulls), so
+# the operations counter is not read and written by two legs at once while they pull. The whole replay
+# holds the workflow's one concurrency group like every other learned run. The public log shows the
+# verdicts and the judged lines that failed; scores are printed only when the dispatch asks for numbers.
+#
 # No job names an environment (tests/lock-environment-invariant.mjs forbids a new lock holder behind a
 # reviewer-free environment), so ATMOS_DEPLOY_KEY and the two FUSION_LEARNED_R2_* keys must be repository
 # secrets. Each job checks that they are present (never their values) before any work. The R2 token is
@@ -43,7 +50,7 @@ on:
         type: choice
         required: true
         default: run
-        options: [run, truth, report, train, backfill]
+        options: [run, truth, report, train, backfill, replay, replay-score]
       atmos_ref:
         description: Atmos source. master; feat/fusion-learned-bake only until the stage 1 PR merges
         type: choice
@@ -61,6 +68,12 @@ on:
         required: false
         default: fusion-current
         options: [fusion-current, fusion-aifs]
+      replay_print:
+        description: 'replay, replay-score: what the public log shows (the full report always goes to the private store)'
+        type: choice
+        required: false
+        default: verdicts
+        options: [verdicts, numbers]
 concurrency:
   group: fusion-learned-private-store
   cancel-in-progress: false
@@ -652,3 +665,180 @@ jobs:
         run: |
           find "$RUNNER_TEMP/learned/state" -name '*.part.npz' -delete
           data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$RUNNER_TEMP/learned/state"
+
+  # Dispatch only: one leg per registered cutoff of the walk-forward replay (rules:
+  # ops/fusion/learned-replay-rules.v1.json in atmos, pinned in data/replay_fusion_learned.py, which
+  # refuses any other cutoff). A leg restores the bake state, ingests truth for the registered span,
+  # trains at its cutoff on truth frozen as the rules say, builds the 7 runs after it and stores the
+  # block's rows under shadow/replay/. It reads the state and writes nothing back to it. Legs wait
+  # their turn before pulling (7 minutes apart), so no two pulls overlap in the store.
+  replay-block:
+    name: replay block ${{ matrix.cutoff }}
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.task == 'replay' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cutoff: '2026-10-04', wait_minutes: 0 }
+          - { cutoff: '2026-10-11', wait_minutes: 7 }
+          - { cutoff: '2026-10-18', wait_minutes: 14 }
+          - { cutoff: '2026-10-25', wait_minutes: 21 }
+          - { cutoff: '2026-11-01', wait_minutes: 28 }
+          - { cutoff: '2026-11-08', wait_minutes: 35 }
+          - { cutoff: '2026-11-15', wait_minutes: 42 }
+          - { cutoff: '2026-11-22', wait_minutes: 49 }
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
+    steps:
+      - name: Require the switch, main and the credentials (presence only, values never printed)
+        env:
+          HAVE_DEPLOY_KEY: ${{ secrets.ATMOS_DEPLOY_KEY != '' }}
+          HAVE_R2_KEY: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID != '' && secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_LEARNED_BAKE" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
+          test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
+      - name: Checkout atmos (private, read-only deploy key)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify a clean atmos checkout that carries the learned bake
+        run: |
+          git diff --exit-code HEAD
+          for f in data/build_fusion_learned.py data/fusion_learned_store.py data/replay_fusion_learned.py ops/fusion/learned-replay-rules.v1.json; do
+            test -f "$f" || { echo "::error::$f is missing at $(git rev-parse HEAD): the replay is not on this ref"; exit 1; }
+          done
+          echo "Atmos source: \`$(git rev-parse HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: Install rclone and venv + python deps
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+          python -m venv data/.venv
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+      - name: Wait for this leg's turn at the store
+        env:
+          WAIT_MINUTES: ${{ matrix.wait_minutes }}
+        run: sleep "$(( WAIT_MINUTES * 60 ))"
+      - name: Restore bake state from the private prefix
+        timeout-minutes: 25
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: data/.venv/bin/python -I data/fusion_learned_store.py pull --area state --local "$RUNNER_TEMP/learned/state"
+      - name: Ingest truth (GHCNh, USCRN) for the registered span
+        timeout-minutes: 90
+        run: |
+          data/.venv/bin/python -I data/build_fusion_learned.py ingest-truth --state "$RUNNER_TEMP/learned/state" \
+            --first 2026-05-19 --run 2026-12-04
+      - name: Replay the block (train at the cutoff, build its 7 runs, read the held-out stations)
+        timeout-minutes: 300
+        env:
+          CUTOFF: ${{ matrix.cutoff }}
+        run: |
+          out="$RUNNER_TEMP/learned/replay-store/replay/fusion-learned-replay-rules-v1"; logs="$RUNNER_TEMP/learned/logs"
+          mkdir -p "$out" "$logs"
+          data/.venv/bin/python -I data/replay_fusion_learned.py block --state "$RUNNER_TEMP/learned/state" \
+            --cutoff "$CUTOFF" --work "$RUNNER_TEMP/learned/replay-work" --out "$out/block-$CUTOFF.npz" \
+            --source-git-sha "$(git rev-parse HEAD)" --workers 2 > "$logs/block.jsonl"
+          tail -n 1 "$logs/block.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Store the block's rows (shadow area; exit 3 = free-allowance or operations stop, nothing written)
+        timeout-minutes: 20
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: data/.venv/bin/python -I data/fusion_learned_store.py push --area shadow --local "$RUNNER_TEMP/learned/replay-store"
+
+  # Scores the stored blocks against the registered rules with the shadow report's own line code and
+  # stores the full report under shadow/replay/. After a replay it needs every leg; dispatched alone
+  # (replay-score) it scores the blocks already stored, for example to print the numbers later.
+  replay-score:
+    name: replay score
+    needs: replay-block
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && !cancelled() && github.event_name == 'workflow_dispatch' && ((inputs.task == 'replay' && needs.replay-block.result == 'success') || (inputs.task == 'replay-score' && needs.replay-block.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
+    steps:
+      - name: Require the switch, main and the credentials (presence only, values never printed)
+        env:
+          HAVE_DEPLOY_KEY: ${{ secrets.ATMOS_DEPLOY_KEY != '' }}
+          HAVE_R2_KEY: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID != '' && secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_LEARNED_BAKE" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
+          test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 (the account pays for R2) or FUSION_LEARNED_ACCOUNT_OTHER_BYTES (bytes stored in the other buckets of the account, from the dashboard, a whole number)'; exit 1; }
+      - name: Checkout atmos (private, read-only deploy key)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify a clean atmos checkout that carries the learned bake
+        run: |
+          git diff --exit-code HEAD
+          for f in data/build_fusion_learned.py data/fusion_learned_store.py data/replay_fusion_learned.py ops/fusion/learned-replay-rules.v1.json; do
+            test -f "$f" || { echo "::error::$f is missing at $(git rev-parse HEAD): the replay is not on this ref"; exit 1; }
+          done
+          echo "Atmos source: \`$(git rev-parse HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: Install rclone and venv + python deps
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+          python -m venv data/.venv
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+      - name: Restore the shadow area (the stored blocks) from the private prefix
+        timeout-minutes: 25
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: data/.venv/bin/python -I data/fusion_learned_store.py pull --area shadow --local "$RUNNER_TEMP/learned/shadow"
+      - name: Score the blocks (the report stays on the runner; the log shows what the dispatch asked for)
+        timeout-minutes: 40
+        env:
+          REPLAY_PRINT: ${{ inputs.replay_print }}
+        run: |
+          id=fusion-learned-replay-rules-v1; logs="$RUNNER_TEMP/learned/logs"
+          out="$RUNNER_TEMP/learned/replay-store/replay/$id"; mkdir -p "$out" "$logs"
+          data/.venv/bin/python -I data/replay_fusion_learned.py score "$RUNNER_TEMP/learned/shadow/replay/$id"/block-*.npz \
+            --json "$out/report.json" > "$logs/replay-summary.txt"
+          { echo '### Fusion learned replay'; echo; echo '```'
+            jq -c '{rulesSha256, blocks: (.blocks | length), verdicts, failed: (.elements | map_values(.failed)), learnedFellBack}' "$out/report.json"
+            if [ "$REPLAY_PRINT" = numbers ]; then cat "$logs/replay-summary.txt"; fi
+            echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Store the report (shadow area)
+        timeout-minutes: 20
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: data/.venv/bin/python -I data/fusion_learned_store.py push --area shadow --local "$RUNNER_TEMP/learned/replay-store"
