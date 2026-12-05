@@ -518,7 +518,7 @@ jobs:
   serve:
     name: served copy of the tables for staging (owner-opened elements)
     needs: [run]
-    if: ${{ !cancelled() && vars.FUSION_LEARNED_BAKE == '1' && vars.FUSION_LEARNED_STAGING_SERVE == '1' && github.ref == 'refs/heads/main' && (needs.run.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.task == 'serve')) }}
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && vars.FUSION_LEARNED_STAGING_SERVE == '1' && !cancelled() && (needs.run.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.task == 'serve')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

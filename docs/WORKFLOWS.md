@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `015c47ce7ec4b24d3082d5af1a35fd41ad6dacd6d2c126351fca1a4394f37616`.
+Source digest (registry and workflow bytes): `0e3eff04b435222381477f6cdc41a038827642c8073b8dd1d180d19fa4bf5b8f`.
 
 80 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -691,7 +691,7 @@ Declared job conditions (additional step/helper checks may apply):
 - [report](../.github/workflows/fusion-learned.yml#L117): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '17 4 * * 1') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'report')) }}</code>
 - [train](../.github/workflows/fusion-learned.yml#L206): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '7 6 * * 1') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'train')) }}</code>
 - [run](../.github/workflows/fusion-learned.yml#L289): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; (github.event.schedule == '17 10 * * *' &#124;&#124; github.event.schedule == '17 14 * * *' &#124;&#124; github.event.schedule == '17 17 * * *' &#124;&#124; github.event.schedule == '17 20 * * *')) &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'run')) }}</code>
-- [serve](../.github/workflows/fusion-learned.yml#L521): <code>${{ !cancelled() &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; vars.FUSION_LEARNED_STAGING_SERVE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; (needs.run.result == 'success' &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'serve')) }}</code>
+- [serve](../.github/workflows/fusion-learned.yml#L521): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; vars.FUSION_LEARNED_STAGING_SERVE == '1' &amp;&amp; !cancelled() &amp;&amp; (needs.run.result == 'success' &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'serve')) }}</code>
 - [truth](../.github/workflows/fusion-learned.yml#L711): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; ((github.event_name == 'schedule' &amp;&amp; github.event.schedule == '47 21 * * *') &#124;&#124; (github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'truth')) }}</code>
 - [backfill](../.github/workflows/fusion-learned.yml#L795): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'backfill' }}</code>
 - [replay-block](../.github/workflows/fusion-learned.yml#L922): <code>${{ vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; inputs.task == 'replay' }}</code>

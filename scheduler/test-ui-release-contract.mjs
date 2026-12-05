@@ -73,15 +73,30 @@ for (const workflowName of workflowNames) {
       // a push can read, change or delete the private shadow bucket (bake state, private tables,
       // shadow issues and truth) and nothing else in R2; ATMOS_DEPLOY_KEY is already a repository
       // secret for other workflows, so this file adds no new exposure of it.
+      //
+      // One exception, the serve job (owner 2026-12-05: the learned correction opens for temperature on
+      // staging): it copies the newest tables to the staging data bucket for the staging-only Worker, so it
+      // also names the publisher's staging pair R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY. That pair is
+      // already a repository secret for other workflows (bake.yml), so this file adds no new exposure of
+      // it. It is pinned to that one job, behind its own switch FUSION_LEARNED_STAGING_SERVE, and to the
+      // one prefix it may write.
       assert.deepEqual([...new Set([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match => match[1]))].sort(),
-        ['ATMOS_DEPLOY_KEY', 'FUSION_LEARNED_R2_ACCESS_KEY_ID', 'FUSION_LEARNED_R2_SECRET_ACCESS_KEY']);
+        ['ATMOS_DEPLOY_KEY', 'FUSION_LEARNED_R2_ACCESS_KEY_ID', 'FUSION_LEARNED_R2_SECRET_ACCESS_KEY',
+          'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']);
+      const serveJob = workflow.split(/^  serve:\n/m)[1].split(/^  [a-z-]+:\n/m)[0];
+      assert.doesNotMatch(workflow.replace(serveJob, ''), /secrets\.R2_|weatherx-data-staging|RCLONE_CONFIG_WEATHERX/);
+      assert.match(serveJob, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && vars\.FUSION_LEARNED_STAGING_SERVE == '1' && /m);
+      assert.match(serveJob, /^          test "\$FUSION_LEARNED_STAGING_SERVE" = 1$/m);
+      assert.deepEqual([...new Set(serveJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
+        ['weatherx:weatherx-data-staging/fusion-learned-staging/v1']);
+      assert.match(serveJob, /^          test -z "\$\(find "\$RUNNER_TEMP\/learned\/served" -type f ! -name index\.json ! -name 'tile-\*\.bin\.gz' -print -quit\)"$/m);
       assert.doesNotMatch(workflow, /secrets:\s*inherit|^\s+environment:/m);
       assert.match(workflow, /^permissions: \{\}$/m);
       assert.doesNotMatch(workflow, /^\s+permissions:/m);
       assert.match(workflow, /^concurrency:\n  group: fusion-learned-private-store\n  cancel-in-progress: false$/m);
       assert.doesNotMatch(workflow, /upload-artifact|actions\/cache|^\s+cache:/m);
       const jobs = workflow.split('\njobs:\n')[1].split(/^  [a-z-]+:\n/m).slice(1);
-      assert.equal(jobs.length, 7);
+      assert.equal(jobs.length, 8);
       for (const job of jobs) {
         assert.match(job, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && /m);
         assert.match(job, /^    env:\n      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: \$\{\{ vars\.FUSION_LEARNED_ACCOUNT_OTHER_BYTES \}\}\n/m);
