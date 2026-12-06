@@ -67,6 +67,9 @@ export function triggerAdmitted(run, repositoryId) {
 export function chainDecision({enabled, served, lane, active, now}) {
   if (enabled !== 'true') return {dispatch: false, stuck: false, reason: 'PRODUCTION_SEA_PLANNER_ENABLED is not `true`'};
   const target = cycle(now);
+  // Like tools/sea-planner-refresh.py (`public Sea run is newer than target`): a public run newer than the
+  // due one is an error, not "already served".
+  if (served > target) throw new Error(`public Sea run ${served} is newer than the due run ${target}`);
   if (served >= target) return {dispatch: false, stuck: false, reason: `the data edge already serves run ${served} (due run ${target})`};
   for (const run of active) {
     const minutes = minutesSince(started(run), now);
@@ -98,6 +101,9 @@ async function publicIndex(fetcher) {
   const response = await fetcher(INDEX, {method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit',
     headers: {accept: 'application/json', 'cache-control': 'no-cache', 'user-agent': 'WeatherX Sea chain'}, signal: AbortSignal.timeout(20000)});
   if (response.status !== 200) throw new Error(`public Sea index answered ${response.status}; the chain never bootstraps Sea (docs/sea-planner-refresh.md)`);
+  // Python's get_content_type(): the media type before any `;` parameters, trimmed and lowercased.
+  if ((response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase() !== 'application/json')
+    throw new Error('unexpected public Sea index content type');
   const text = await response.text();
   if (!text || text.length > 4096) throw new Error('invalid public Sea index size');
   return servedRun(JSON.parse(text));

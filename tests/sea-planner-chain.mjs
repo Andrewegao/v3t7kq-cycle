@@ -21,11 +21,12 @@ const pointer = run => {
 };
 
 // active: {status: [runs]}; created: the lane runs listed by the n-th poll after the dispatch.
-function fixture({lanes = [], active = {}, trigger = bake, served = pointer('2026120512'), index = 200, dispatch = 204, created = () => []} = {}) {
+function fixture({lanes = [], active = {}, trigger = bake, served = pointer('2026120512'), index = 200, type = 'application/json', dispatch = 204, created = () => []} = {}) {
   const requests = [];let polls = 0;
   const fetcher = async (url, init = {}) => {
     const json = (value, status = 200) => new Response(JSON.stringify(value), {status});
-    if (url === INDEX) { requests.push({method: init.method, path: 'INDEX'}); return json(index === 200 ? served : {error: {code: 'not_found'}}, index); }
+    if (url === INDEX) { requests.push({method: init.method, path: 'INDEX'});
+      return new Response(JSON.stringify(index === 200 ? served : {error: {code: 'not_found'}}), {status: index, headers: type === null ? {} : {'content-type': type}}); }
     const path = url.replace('https://api.github.com/repos/Andrewegao/v3t7kq-cycle', '');
     requests.push({method: init.method, path, body: init.body ? JSON.parse(init.body) : undefined});
     if (path === `/actions/runs/${bake.id}`) return json(trigger);
@@ -51,6 +52,10 @@ test('the eligible run matches tools/sea-planner-refresh.py cycle() (4 h 35 min 
   assert.equal(cycle(Date.UTC(2026, 11, 1, 4, 35)), '2026120100');
   assert.equal(cycle(Date.UTC(2026, 11, 1, 4, 34, 59)), '2026113012');
   assert.equal(cycle(Date.UTC(2027, 0, 1, 2, 0)), '2026123112', 'year boundary');
+  assert.equal(cycle(Date.UTC(2026, 11, 6, 16, 34, 59)), '2026120600');
+  assert.equal(cycle(Date.UTC(2026, 11, 6, 16, 35, 0)), '2026120612');
+  assert.equal(cycle(Date.UTC(2027, 0, 1, 4, 34, 59)), '2026123112', 'year end, one second before 04:35');
+  assert.equal(cycle(Date.UTC(2027, 0, 1, 4, 35, 0)), '2027010100', 'year end, exactly 04:35');
   assert.equal(new Date(eligibleMs('2026120600')).toISOString(), '2026-12-06T04:35:00.000Z');
   // The Python source still carries the same rule; a change there must change this tool too.
   assert.match(read('tools/sea-planner-refresh.py'), /t = now - timedelta\(hours=4, minutes=35\)\n    return t\.strftime\('%Y%m%d'\) \+ \('00' if t\.hour < 12 else '12'\)/);
@@ -71,11 +76,11 @@ test('dispatches publish mode when the due run is not served and the lane is idl
 });
 
 test('a served due run is the cheap no-op: one trigger check and one public read, nothing else', async () => {
-  for (const run of ['2026120600', '2026120612']) {
-    const served = fixture({served: pointer(run)});
+  for (const type of ['application/json', 'application/json; charset=utf-8', 'Application/JSON ;charset=UTF-8']) {
+    const served = fixture({served: pointer('2026120600'), type});
     const {result} = await quiet(() => main(env(), NOW, served.fetcher, sleep));
     assert.equal(result, 0);
-    assert.deepEqual(served.requests.map(r => r.path), [`/actions/runs/${bake.id}`, 'INDEX'], run);
+    assert.deepEqual(served.requests.map(r => r.path), [`/actions/runs/${bake.id}`, 'INDEX'], type);
   }
   // Before 04:35Z the 12Z run of the previous day is still the due one.
   assert.equal(chainDecision({enabled: 'true', served: '2026120512', lane: [], active: [], now: Date.parse('2026-12-06T04:34:00Z')}).dispatch, false);
@@ -153,6 +158,24 @@ test('a missing or malformed public index never authorizes a dispatch (the chain
     const malformed = fixture({served: bad});
     await assert.rejects(main(env(), NOW, malformed.fetcher, sleep), /invalid public Sea index/);
     assert.deepEqual(malformed.dispatches(), []);
+  }
+});
+
+test('a public run newer than the due run is an error (as in tools/sea-planner-refresh.py), never a dispatch', async () => {
+  // At 07:12Z on 12-06 the due run is 2026120600; 2026120612 is not eligible until 16:35Z.
+  const future = fixture({served: pointer('2026120612')});
+  await assert.rejects(main(env(), NOW, future.fetcher, sleep), /public Sea run 2026120612 is newer than the due run 2026120600/);
+  assert.deepEqual(future.dispatches(), []);
+  assert.deepEqual(future.requests.map(r => r.path), [`/actions/runs/${bake.id}`, 'INDEX']);
+  assert.throws(() => chainDecision({enabled: 'true', served: '2026120612', lane: [], active: [], now: NOW}), /newer than the due run/);
+});
+
+test('a public index that is not application/json never authorizes a dispatch', async () => {
+  for (const type of [null, 'text/plain', 'text/html; charset=utf-8', 'application/jsonx', 'application/problem+json', '']) {
+    const wrong = fixture({type});
+    await assert.rejects(main(env(), NOW, wrong.fetcher, sleep), /unexpected public Sea index content type/, String(type));
+    assert.deepEqual(wrong.dispatches(), [], String(type));
+    assert.ok(!wrong.requests.some(r => r.path.includes('sea-planner-refresh.yml')), String(type));
   }
 });
 
