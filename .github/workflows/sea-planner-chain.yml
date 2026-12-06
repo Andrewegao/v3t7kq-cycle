@@ -1,0 +1,53 @@
+# Starts the Sea planner forecast from the component-bake chain. GitHub has delivered this repository's
+# schedule events hours late or not at all since 2026-12-01 (Sea 00Z published about 14:00Z, 12Z about
+# 23:00Z, against eligibility at 04:35Z and 16:35Z), while the app withdraws a Sea run 18 h after init.
+# Each component bake run requests this run, which dispatches sea-planner-refresh.yml in publish mode only
+# when PRODUCTION_SEA_PLANNER_ENABLED is true, the public data edge does not yet serve the newest
+# eligible run, no Sea run is queued, pending, waiting or in progress (red when one has been for over
+# 60 minutes), the newest non-schedule publish run started more than 25 minutes ago and fewer than four
+# such runs were started for this cycle (red at four). The Sea crons stay as the fallback; the Sea
+# workflow and its reviewed controller digest are unchanged. No environment and no secret: this run
+# can only dispatch the Sea workflow in publish mode.
+name: Chain Sea planner forecast to the component bake
+run-name: "sea: due-run check after component bake run ${{ github.event.workflow_run.id }}"
+permissions:
+  contents: read
+on:
+  workflow_run:
+    workflows: [WeatherX component bake]
+    types: [requested]
+    branches: [main]
+jobs:
+  dispatch:
+    # workflow_run matches by workflow name only, so a fork pull request carrying a workflow with
+    # the same name would also fire this. Accept only this repository's dispatched or scheduled
+    # runs on main; tools/sea-planner-chain.mjs re-verifies the run through the API.
+    if: >-
+      ${{ vars.PRODUCTION_SEA_PLANNER_ENABLED == 'true'
+      && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch == 'main' }}
+    # Serializes the :07 slow and :08 HRRR requests so the second sees the first's Sea run.
+    concurrency:
+      group: weatherx-sea-planner-chain
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/sea-planner-chain.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '22'}
+      - name: Dispatch the Sea forecast when its run is due, unserved and nothing is active
+        env:
+          ENABLED: ${{ vars.PRODUCTION_SEA_PLANNER_ENABLED }}
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node tools/sea-planner-chain.mjs

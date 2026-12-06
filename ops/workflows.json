@@ -371,6 +371,15 @@
       "runbook": "docs/production-place-renewal.md"
     },
     {
+      "id": "sea-planner-chain",
+      "path": ".github/workflows/sea-planner-chain.yml",
+      "family": "maintenance",
+      "purpose": "On each component bake run, dispatch the Sea forecast in publish mode when its newest eligible run is not served, the lane is idle and the last attempt is over 25 minutes old.",
+      "subsystem": "Sea voyage planning",
+      "lifecycle": "recurring",
+      "runbook": "docs/sea-planner-refresh.md"
+    },
+    {
       "id": "sea-planner-refresh",
       "path": ".github/workflows/sea-planner-refresh.yml",
       "family": "maintenance",

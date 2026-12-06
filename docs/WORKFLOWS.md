@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `0e3eff04b435222381477f6cdc41a038827642c8073b8dd1d180d19fa4bf5b8f`.
+Source digest (registry and workflow bytes): `c3666acaa1b3dea61977a272326a3fc10faa7c4576a56b0197c1778e2c2428de`.
 
-80 workflows. Ordering and output are deterministic; no API request or clock is used.
+81 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -66,6 +66,7 @@ Source digest (registry and workflow bytes): `0e3eff04b435222381477f6cdc41a03882
 | [satellite-archive](#satellite-archive) | archives / Satellite and radar | recurring | Collect hourly archive tails or explicit bounded historical batches. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [scheduler-ci](#scheduler-ci) | control-plane / Controller evidence | recurring | Check scheduler, publication, source, and recovery contracts. | [guide](../scheduler/README.md) |
 | [scheduler-deploy](#scheduler-deploy) | control-plane / Scheduler | manual-supported | Plan, then compare-and-swap release the scheduler Worker code and cron triggers, verify the live readback, and restore the predecessor on failure. Manual only. | [guide](../scheduler/README.md) |
+| [sea-planner-chain](#sea-planner-chain) | maintenance / Sea voyage planning | recurring | On each component bake run, dispatch the Sea forecast in publish mode when its newest eligible run is not served, the lane is idle and the last attempt is over 25 minutes old. | [guide](../docs/sea-planner-refresh.md) |
 | [sea-planner-refresh](#sea-planner-refresh) | maintenance / Sea voyage planning | recurring | Renew the qualified NOAA Sea corridor forecast and promote its verified catalog component. | [guide](../docs/sea-planner-refresh.md) |
 | [source-checkout-probe](#source-checkout-probe) | control-plane / Source provenance | diagnostic | Probe exact source checkout isolation without granting deployment authority. | [guide](../docs/source-checkout-isolation.md) |
 | [staging-consumer-refresh](#staging-consumer-refresh) | staging / Staging consumers | manual-supported | Refresh staging consumers with existing verification and restore controls. | [guide](../docs/staging-consumer-restore-20260905.md) |
@@ -1533,6 +1534,31 @@ Checkout declarations (not a claim of approval or checkout success):
 | [release / step 2](../.github/workflows/scheduler-deploy.yml#L43) | caller repository (implicit) | <code>${{ github.sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
+
+
+## sea-planner-chain
+
+[.github/workflows/sea-planner-chain.yml](../.github/workflows/sea-planner-chain.yml#L1) · <code>Chain Sea planner forecast to the component bake</code>
+
+Declared triggers: [workflow_run](../.github/workflows/sea-planner-chain.yml#L17) <code>{"workflows":["WeatherX component bake"],"types":["requested"],"branches":["main"]}</code>.
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [dispatch](../.github/workflows/sea-planner-chain.yml#L25) ← no needs | <code>ubuntu-24.04</code> | not declared | <code>4</code> | <code>{"group":"weatherx-sea-planner-chain","cancel-in-progress":false}</code> | not declared | <code>{"contents":"read","actions":"write"}</code> |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [dispatch](../.github/workflows/sea-planner-chain.yml#L25): <code>${{ vars.PRODUCTION_SEA_PLANNER_ENABLED == 'true' &amp;&amp; (github.event.workflow_run.event == 'workflow_dispatch' &#124;&#124; github.event.workflow_run.event == 'schedule') &amp;&amp; github.event.workflow_run.head_repository.full_name == github.repository &amp;&amp; github.event.workflow_run.head_branch == 'main' }}</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [dispatch / step 1](../.github/workflows/sea-planner-chain.yml#L40) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+
+Variable references (declared names only; values and activation unknown): [PRODUCTION_SEA_PLANNER_ENABLED](../.github/workflows/sea-planner-chain.yml#L26).
 
 
 ## sea-planner-refresh
