@@ -1,0 +1,386 @@
+{
+ "none": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": false,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 25c402db5149",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=none\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "refused": "Wind100 UI is approved only for the account-standard staging profile"
+   },
+   "armed": {
+    "output": "model_selection_sha256=none\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "output": "model_selection_sha256=none\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   }
+  }
+ },
+ "approved": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "refused": "Wind100 UI is approved only for the account-standard staging profile"
+   },
+   "armed": {
+    "output": "model_selection_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected staging selection approval required"
+   }
+  }
+ },
+ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "refused": "Wind100 UI is approved only for the account-standard staging profile"
+   },
+   "armed": {
+    "output": "model_selection_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected staging selection approval required"
+   }
+  }
+ },
+ "release-roster-core-v1": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=release-roster-core-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "refused": "Wind100 UI is approved only for the account-standard staging profile"
+   },
+   "armed": {
+    "output": "model_selection_sha256=release-roster-core-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected staging core profile approval required"
+   }
+  }
+ },
+ "release-roster-core-br11-v1": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=release-roster-core-br11-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "refused": "Wind100 UI is approved only for the account-standard staging profile"
+   },
+   "armed": {
+    "output": "model_selection_sha256=release-roster-core-br11-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected staging core profile approval required"
+   }
+  }
+ },
+ "release-roster-core-account-v1": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "1",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "1",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=release-roster-core-account-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "output": "model_selection_sha256=release-roster-core-account-v1\nwind100_enabled=true\nwind100_catalog_id=stage-wind100-recurring-34657769540-1\nwind100_run_id=2026091112\nwind100_selection_sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nwind100_dynamic=true\n"
+   },
+   "armed": {
+    "output": "model_selection_sha256=release-roster-core-account-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected staging core profile approval required"
+   }
+  }
+ },
+ "release-roster-core-tc-v1": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "refused": "protected staging TC profile approval required"
+   },
+   "wind100": {
+    "refused": "protected staging TC profile approval required"
+   },
+   "armed": {
+    "refused": "protected staging TC profile approval required"
+   },
+   "unapproved": {
+    "refused": "protected staging core profile approval required"
+   }
+  }
+ },
+ "production-account-billing-v1": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 6fcec22638f6",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 6fcec22638f6",
+   "ui-release.yml ref #1": "pin 6fcec22638f6",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=production-account-billing-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "output": "model_selection_sha256=production-account-billing-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "armed": {
+    "output": "model_selection_sha256=production-account-billing-v1\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected production account profile approval required"
+   }
+  }
+ },
+ "production-account-ru-kk-beta-v1": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin b9db38dd22ee",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "public-beta-ci-lab-road-security-v1",
+   "ui-staging.yml ref #2": "pin b9db38dd22ee",
+   "ui-release.yml ref #1": "pin b9db38dd22ee",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "refused": "public RU/KK beta requires an exact reviewed Atmos source and controller SHA"
+   },
+   "wind100": {
+    "refused": "public RU/KK beta requires an exact reviewed Atmos source and controller SHA"
+   },
+   "armed": {
+    "refused": "public RU/KK beta requires an exact reviewed Atmos source and controller SHA"
+   },
+   "unapproved": {
+    "refused": "protected production account profile approval required"
+   }
+  }
+ },
+ "production-account-ru-kk-wind100-onboarding-v2": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "combined source pin",
+   "ui-staging.yml sparse-checkout #1": "/.gitignore",
+   "ui-staging.yml sparse-checkout #2": "/platform/edge/package.json",
+   "ui-staging.yml sparse-checkout #3": "/platform/edge/package-lock.json",
+   "ui-staging.yml sparse-checkout #4": "/ops/release/build-release-receipt.mjs",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": true,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "public-beta-ci-lab-road-security-v1",
+   "ui-staging.yml ref #2": "combined source pin",
+   "ui-release.yml ref #1": "combined source pin",
+   "ui-staging.yml source #1": "combined-source-guard",
+   "ui-staging.yml source #2": "combined-source-guard"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=production-account-ru-kk-wind100-onboarding-v2\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "output": "model_selection_sha256=production-account-ru-kk-wind100-onboarding-v2\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "armed": {
+    "output": "model_selection_sha256=production-account-ru-kk-wind100-onboarding-v2\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected production account profile approval required"
+   }
+  }
+ },
+ "default": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "output": "model_selection_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "wind100": {
+    "refused": "Wind100 UI is approved only for the account-standard staging profile"
+   },
+   "armed": {
+    "output": "model_selection_sha256=production-account-ru-kk-wind100-onboarding-v2\nwind100_enabled=\nwind100_catalog_id=\nwind100_run_id=\nwind100_selection_sha256=\nwind100_dynamic=\n"
+   },
+   "unapproved": {
+    "refused": "protected staging selection approval required"
+   }
+  }
+ },
+ "unknown": {
+  "expressions": {
+   "ui-staging.yml VITE_PRO_PROTO #1": "0",
+   "ui-staging.yml ref #1": "pin 4dafd26387d5",
+   "ui-staging.yml sparse-checkout #1": "",
+   "ui-staging.yml sparse-checkout #2": "",
+   "ui-staging.yml sparse-checkout #3": "",
+   "ui-staging.yml sparse-checkout #4": "",
+   "ui-staging.yml if #1": true,
+   "ui-staging.yml if #2": false,
+   "ui-staging.yml VITE_PRO_PROTO #2": "0",
+   "ui-staging.yml WX_CI_PROFILE #1": "",
+   "ui-staging.yml ref #2": "pin 4dafd26387d5",
+   "ui-release.yml ref #1": "pin 25c402db5149",
+   "ui-staging.yml source #1": "current-master",
+   "ui-staging.yml source #2": "current-master"
+  },
+  "profileJob": {
+   "approved": {
+    "refused": "invalid staging selection request"
+   },
+   "wind100": {
+    "refused": "invalid staging selection request"
+   },
+   "armed": {
+    "refused": "invalid staging selection request"
+   },
+   "unapproved": {
+    "refused": "invalid staging selection request"
+   }
+  }
+ }
+}
