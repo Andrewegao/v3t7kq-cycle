@@ -113,6 +113,16 @@ for (const workflowName of workflowNames) {
       for (const step of membersStagingSteps) for (const use of step.match(/"\$SERVED_RUNS\/[^"]*"/g) || []) {
         assert.match(use, /^"\$SERVED_RUNS\/(?:"$|\$(?:run|old|RUN_ID)\/members(?:\/|"))/, use);
       }
+      // review 2026-12-10: the bare root is only ever listed (never purged or copied to), no path can climb out,
+      // no variable that forms a staging path is reassigned, no other program runs beside rclone and jq, and the
+      // publish switch is the first thing each switched step tests
+      for (const step of membersStagingSteps) {
+        for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
+        assert.doesNotMatch(step, /\.\.|\$\{SERVED_RUNS|\$SERVED_RUNS(?![\/"])|"\$SERVED_RUNS"(?! = weatherx:)|weatherx:(?!weatherx-data-staging\/fusion-learned-staging\/v1\/runs$)|^\s*(?:run|old|RUN_ID|dir)=(?!"\$RUNNER_TEMP\/members\/out\/\$RUN_ID\/members"$)|secrets\[|toJSON\(secrets|\b(?:bash|sh|node|perl|ruby|source)\b /m);
+      }
+      assert.doesNotMatch(workflow, /secrets\[|toJSON\(secrets\)/);
+      assert.match(membersStagingSteps[1], /^        run: \|\n          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then /m);
+      assert.match(membersStagingSteps[2], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n/m);
       assert.match(serveJob, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && vars\.FUSION_LEARNED_STAGING_SERVE == '1' && /m);
       assert.match(serveJob, /^          test "\$FUSION_LEARNED_STAGING_SERVE" = 1$/m);
       assert.deepEqual([...new Set(serveJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
