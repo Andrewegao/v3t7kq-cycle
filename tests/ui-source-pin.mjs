@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, relative} from 'node:path';
@@ -258,6 +259,143 @@ test('a failure after the first write restores every pin file', () => {
   assert.match(run.stderr, /workflow-inventory\.mjs --write failed[\s\S]*every pin file was restored/);
   assert.deepEqual(snapshot(root), before);
   assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
+// ---- Reviewed re-pin: --reviewed <record> moves a changed closure only when the record matches Atmos Git exactly.
+const sha256 = text => createHash('sha256').update(text).digest('hex');
+const CLIENT = 'app/src/platform/client.ts';
+// A second synthetic Atmos whose A -> R move changes one inventory file, the release guard (client.ts digest) and
+// adds one inventory file; S moves nothing inside the closure. The copy's own digests and harness hashes are set to
+// the synthetic bytes, so every check runs against real Git blobs.
+function reviewedAtmos() {
+  const atmos = realpathSync(mkdtempSync(join(tmpdir(), 'ui-source-pin-reviewed-')));
+  git(atmos, 'init', '-q', '-b', 'master');
+  const {inventory, sparse} = closurePaths(ROOT, checkSites().pin);
+  for (const path of new Set([...inventory, ...sparse])) put(atmos, path, `// ${path}\n`);
+  const account = {...PUBLIC_COMBINED_ACCOUNT_SOURCES, 'client.ts': sha256('client v1\n')};
+  put(atmos, CLIENT, 'client v1\n');
+  put(atmos, RELEASE_GUARD, guardSource({account}));
+  commitAll(atmos, 'Merge pull request #10 from weatherx-hq/a');
+  const A = git(atmos, 'rev-parse', 'HEAD');
+  const changed = inventory.find(path => path.endsWith('layer-switch-surface.mjs')) ?? inventory[0];
+  put(atmos, changed, '// reviewed new bytes\n');
+  put(atmos, 'ops/release/new-helper.mjs', '// joins the closure\n');
+  put(atmos, CLIENT, 'client v2\n');
+  put(atmos, RELEASE_GUARD, guardSource({account: {...account, 'client.ts': sha256('client v2\n')}}));
+  commitAll(atmos, 'Merge pull request #11 from weatherx-hq/r');
+  const R = git(atmos, 'rev-parse', 'HEAD');
+  put(atmos, 'docs/notes.md', 'outside\n');
+  commitAll(atmos, 'Merge pull request #12 from weatherx-hq/s');
+  const S = git(atmos, 'rev-parse', 'HEAD');
+  git(atmos, 'update-ref', 'refs/remotes/origin/master', S);
+  return {atmos, A, R, S, changed, account};
+}
+const rv = reviewedAtmos();
+const blobAt = (commit, path) => { const run = spawnSync('git', ['-C', rv.atmos, 'rev-parse', '--verify', '--quiet', `${commit}:${path}`], {encoding: 'utf8'}); return run.status === 0 ? run.stdout.trim() : null; };
+const REVIEW = 'ops/ui-source-reviews/synthetic.json';
+const note = 'reviewed line by line for the synthetic move';
+function goodRecord(from = rv.A, to = rv.R) {
+  const files = {};
+  for (const path of [rv.changed, 'ops/release/new-helper.mjs', RELEASE_GUARD]) files[path] = {from: blobAt(from, path), to: blobAt(to, path), review: note};
+  return {schemaVersion: 1, profile: 'production-account-ru-kk-wind100-onboarding-v2', from, to, files,
+    inventory: {add: ['ops/release/new-helper.mjs'], remove: []},
+    digests: {STAGING_ACCOUNT_SOURCE_SHA256: {'client.ts': {path: CLIENT, from: sha256('client v1\n'), to: sha256('client v2\n'),
+      fromBlob: blobAt(from, CLIENT), toBlob: blobAt(to, CLIENT), review: note}}}};
+}
+// A copy pinned to synthetic A, with the copy's digests and recorded harness hashes equal to A's bytes.
+function reviewedCopy(record) {
+  const root = copyRepo(); pinCopyTo(root, rv.A);
+  const combined = join(root, 'tools/ui-public-combined.mjs');
+  writeFileSync(combined, readFileSync(combined, 'utf8').replace(`'client.ts': '${PUBLIC_COMBINED_ACCOUNT_SOURCES['client.ts']}'`, `'client.ts': '${rv.account['client.ts']}'`));
+  const fixture = JSON.parse(readFileSync(join(root, FIXTURE), 'utf8')), row = fixture.controllers.find(item => item.pin === rv.A);
+  const layer = join(root, 'tools/ui-release-layer-guard.mjs');
+  let layerText = readFileSync(layer, 'utf8');
+  for (const path of Object.keys(row.releaseLayerFiles)) {
+    layerText = layerText.replace(`'${path}':'${row.releaseLayerFiles[path]}'`, `'${path}':'${sha256(`// ${path}\n`)}'`);
+    row.releaseLayerFiles[path] = sha256(`// ${path}\n`);
+  }
+  row.publicJourneyHarnessSha256 = sha256('// app/e2e/public-release-journeys.mjs\n');
+  writeFileSync(layer, layerText);
+  writeFileSync(join(root, FIXTURE), `${JSON.stringify(fixture, null, 2)}\n`);
+  if (record) put(root, REVIEW, `${JSON.stringify(record, null, 2)}\n`);
+  commitAll(root, 'synthetic digests, harness hashes and review');
+  return root;
+}
+const REVIEWED_FILES = [...SITE_FILES, 'tools/ui-release-layer-guard.mjs'].sort();
+const reviewedSnapshot = root => Object.fromEntries(REVIEWED_FILES.map(path => [path, readFileSync(join(root, path), 'utf8')]));
+
+test('--set --reviewed moves a changed closure when the record matches Atmos Git, and writes digests, inventory and harness hashes',
+  {skip: !HAS_INVENTORY && 'needs npm ci --ignore-scripts --prefix tools/inventory'}, () => {
+    const root = reviewedCopy(goodRecord());
+    const before = reviewedSnapshot(root);
+    const run = setPin(root, rv.atmos, rv.R, ['--reviewed', REVIEW, '--history', 'qualified in run 1']);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(checkSites(root).problems, []);
+    assert.equal(checkSites(root).pin, rv.R);
+    const fixture = JSON.parse(readFileSync(join(root, FIXTURE), 'utf8')), row = fixture.controllers.find(item => item.pin === rv.R);
+    assert.ok(row.files.includes('ops/release/new-helper.mjs'));
+    assert.deepEqual(row.files, [...row.files].sort());
+    const surface = Object.keys(row.releaseLayerFiles).find(path => path === rv.changed);
+    if (surface) assert.equal(row.releaseLayerFiles[surface], sha256('// reviewed new bytes\n'));
+    const layer = readFileSync(join(root, 'tools/ui-release-layer-guard.mjs'), 'utf8');
+    for (const [path, value] of Object.entries(row.releaseLayerFiles)) assert.ok(layer.includes(` '${path}':'${value}',`), path);
+    const combined = readFileSync(join(root, 'tools/ui-public-combined.mjs'), 'utf8');
+    assert.ok(combined.includes(`  'client.ts': '${sha256('client v2\n')}',`));
+    assert.ok(!combined.includes(sha256('client v1\n')));
+    // Every other digest line is untouched.
+    assert.deepEqual(changedLines(before['tools/ui-public-combined.mjs'].replaceAll(rv.A, rv.R), combined).length, 2, 'the summary comment and the client.ts line');
+    assert.match(fixture.stagingBuild.provenance, /Reviewed, not mechanical: 3 controller closure files changed, joined or left the closure/);
+    assert.match(fixture.stagingBuild.provenance, new RegExp(`${REVIEW.replaceAll('.', '\\.')} reviews each one`));
+    assert.match(run.stdout, /This is a reviewed re-pin/);
+    assert.equal(readFileSync(join(root, REVIEW), 'utf8'), `${JSON.stringify(goodRecord(), null, 2)}\n`, 'the record itself is never rewritten');
+  });
+
+for (const [name, edit, message] of [
+  ['a changed closure file missing from the record', record => { delete record.files[rv.changed]; }, /files\..*is missing: it changed in the closure/],
+  ['a wrong new blob id', record => { record.files[rv.changed].to = 'f'.repeat(40); }, /records [a-f0-9]{40} -> f{40}, Atmos Git has/],
+  ['a wrong old blob id', record => { record.files[RELEASE_GUARD].from = 'e'.repeat(40); }, /records e{40} -> /],
+  ['an unchanged file in the record', record => { record.files['ops/release/release-fuse.mjs'] = {from: null, to: 'a'.repeat(40), review: note}; }, /files\.ops\/release\/release-fuse\.mjs is not a changed, added or removed closure file/],
+  ['an inventory addition without its file entry', record => { delete record.files['ops/release/new-helper.mjs']; }, /new-helper\.mjs is missing: it joins the closure/],
+  ['a record for other commits', record => { record.from = rv.R; }, /the review covers/],
+  ['a wrong new digest', record => { record.digests.STAGING_ACCOUNT_SOURCE_SHA256['client.ts'].to = 'c'.repeat(64); }, /client\.ts records .* the move is/],
+  ['a wrong digest blob', record => { record.digests.STAGING_ACCOUNT_SOURCE_SHA256['client.ts'].toBlob = 'd'.repeat(40); }, /client\.ts records blobs/],
+  ['a missing digest entry', record => { record.digests = {}; }, /digests\.STAGING_ACCOUNT_SOURCE_SHA256\.client\.ts is missing/],
+  ['an unchanged digest in the record', record => { record.digests.PRODUCTION_ONBOARDING_SOURCE_SHA256 = {[ICON]: {path: `app/src/${ICON}`, from: 'a'.repeat(64), to: 'b'.repeat(64), fromBlob: 'a'.repeat(40), toBlob: 'b'.repeat(40), review: note}}; }, /Icon\.tsx did not change between the pins/],
+  ['a review too short to be a review', record => { record.files[rv.changed].review = 'ok'; }, /must be one line of review text/],
+  ['an unknown field', record => { record.approvedBy = 'someone'; }, /unexpected approvedBy/],
+]) test(`--set --reviewed refuses ${name} and changes nothing`, () => {
+  const record = goodRecord(); edit(record);
+  const root = reviewedCopy(record), before = reviewedSnapshot(root);
+  const run = setPin(root, rv.atmos, rv.R, ['--reviewed', REVIEW]);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, message);
+  assert.deepEqual(reviewedSnapshot(root), before);
+  assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
+test('--reviewed never moves a mechanical or unreviewed change, and the record must be committed in its own folder', () => {
+  // Closure unchanged A -> S except through R: S still carries R's changes, so a record for A -> R cannot move to S.
+  const root = reviewedCopy(goodRecord());
+  assert.match(setPin(root, rv.atmos, rv.S, ['--reviewed', REVIEW]).stderr, /the review covers [a-f0-9]{40} -> [a-f0-9]{40}, not/);
+  // Without --reviewed the mechanical rule is unchanged: the changed closure is refused and listed.
+  assert.match(setPin(root, rv.atmos, rv.R).stderr, /controller closure changed[\s\S]*a human must review/);
+  assert.match(setPin(root, rv.atmos, rv.R, ['--reviewed', 'tools/review.json']).stderr, /--reviewed must name a file ops\/ui-source-reviews\//);
+  const loose = reviewedCopy(null);
+  writeFileSync(join(loose, '.git/info/exclude'), 'node_modules/\nops/ui-source-reviews/\n');
+  put(loose, REVIEW, `${JSON.stringify(goodRecord(), null, 2)}\n`);
+  assert.match(setPin(loose, rv.atmos, rv.R, ['--reviewed', REVIEW]).stderr, /is not committed/);
+});
+
+test('a reviewed record that covers no change is refused: a mechanical move stays mechanical', () => {
+  // Pin the copy at R (its digests and harness at R's bytes), then a record R -> S with nothing in it.
+  const root = reviewedCopy(goodRecord());
+  assert.equal(setPin(root, rv.atmos, rv.R, ['--reviewed', REVIEW]).status, HAS_INVENTORY ? 0 : 1);
+  if (!HAS_INVENTORY) return;
+  commitAll(root, 'moved to R');
+  const empty = {schemaVersion: 1, profile: 'production-account-ru-kk-wind100-onboarding-v2', from: rv.R, to: rv.S, files: {}, inventory: {add: [], remove: []}, digests: {}};
+  put(root, 'ops/ui-source-reviews/empty.json', `${JSON.stringify(empty)}\n`); commitAll(root, 'empty review');
+  assert.match(setPin(root, rv.atmos, rv.S, ['--reviewed', 'ops/ui-source-reviews/empty.json']).stderr, /covers no change: the move is mechanical/);
+  assert.equal(setPin(root, rv.atmos, rv.S).status, 0, 'the same move passes the mechanical rule');
 });
 
 test('--set refuses malformed input before reading Atmos', () => {
