@@ -510,6 +510,8 @@ test('pinning the one host line opens the profile, under every approval and with
     pipelineDigest:'c'.repeat(64),candidate:c,...change},now);
   assert.doesNotThrow(order(qualified,{}));
   assert.throws(order(qualified,{digest:'0'.repeat(64)}));
+  // Staging qualified other bytes and the owner orders those: the candidate's own bytes must be the ordered ones.
+  assert.throws(order({...qualified,qualification:{...qualified.qualification,artifactDigest:'0'.repeat(64)}},{digest:'0'.repeat(64)}));
   // The whole chain naming one digest the bytes do not have is refused by the bytes themselves.
   const renamed={...qualified,artifactDigest:'0'.repeat(64),qualification:{...qualified.qualification,artifactDigest:'0'.repeat(64)}};
   assert.throws(()=>candidates.validateCandidate(renamed),/inventory mismatch/);
