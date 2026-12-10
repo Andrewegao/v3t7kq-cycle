@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `d098eca9af37263d8c2af09ecd5b1a19bcadbd5ebc05e37840d317cfc3c06510`.
+Source digest (registry and workflow bytes): `a280bff3c46637405916296cbda76c3655aa9023a46e6cce43d54cfb110f073b`.
 
 82 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -687,7 +687,7 @@ Declared job conditions (additional step/helper checks may apply):
 
 - [check](../.github/workflows/fusion-learned-early-start.yml#L34): <code>${{ vars.FUSION_LEARNED_EARLY_START == '1' &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.run_attempt == 1 &amp;&amp; (github.event.workflow_run.event == 'workflow_dispatch' &#124;&#124; github.event.workflow_run.event == 'schedule') &amp;&amp; github.event.workflow_run.head_repository.full_name == github.repository &amp;&amp; github.event.workflow_run.head_branch == 'main' &amp;&amp; (contains(github.event.workflow_run.created_at, 'T08:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T09:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T10:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T11:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T12:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T13:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T14:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T15:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T16:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T17:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T18:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T19:')) }}</code>
 - [start](../.github/workflows/fusion-learned-early-start.yml#L75): <code>${{ vars.FUSION_LEARNED_EARLY_START == '1' &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.run_attempt == 1 &amp;&amp; needs.check.outputs.act == 'start' }}</code>
-- [missed](../.github/workflows/fusion-learned-early-start.yml#L100): <code>${{ vars.FUSION_LEARNED_EARLY_START == '1' &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.run_attempt == 1 &amp;&amp; needs.check.outputs.act == 'missed' }}</code>
+- [missed](../.github/workflows/fusion-learned-early-start.yml#L101): <code>${{ vars.FUSION_LEARNED_EARLY_START == '1' &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.run_attempt == 1 &amp;&amp; needs.check.outputs.act == 'missed' }}</code>
 
 Checkout declarations (not a claim of approval or checkout success):
 

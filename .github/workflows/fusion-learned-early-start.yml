@@ -8,9 +8,9 @@
 # ecmwf on it, gfs not stale) and the forecast is not issued yet; otherwise the next bake run asks again.
 # The start job then repeats the check and starts the run, as task=run on master: the workflow's own gates,
 # its skip of an issued run and its four timed slots are unchanged. A second start, the last of the day, needs
-# the first to have ended without issuing, an hour or more after it began. From 19:00 to 19:59 nothing is
-# started: if the forecast was never issued, the missed job turns the workflow red once, with about an hour
-# and a half left to start it by hand. Besides that only a start that was not confirmed, or a runner that broke
+# the first to have ended without issuing, three hours or more after it began. From 19:00 to 19:59 nothing is
+# started: if the forecast was never issued, the missed job turns the workflow red once, with until 20:00
+# left to start it by hand. Besides that only a start that was not confirmed, or a runner that broke
 # before it, is red, and it stops every later start that day. No environment, no secret, and no lock shared
 # with the bake or the learned job (docs/fusion-learned-early-start.md).
 name: fusion learned early start
@@ -96,6 +96,7 @@ jobs:
           TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
         run: node tools/fusion-learned-early-start.mjs
   missed:
+    name: "learned temperature: today's run not issued"
     needs: check
     if: ${{ vars.FUSION_LEARNED_EARLY_START == '1' && vars.FUSION_LEARNED_BAKE == '1' && github.run_attempt == 1 && needs.check.outputs.act == 'missed' }}
     runs-on: ubuntu-24.04
@@ -104,5 +105,5 @@ jobs:
     steps:
       - name: Say that today's 00 UTC forecast was not issued
         run: |
-          echo "::error::Today's 00 UTC learned forecast was not issued. Before about 20:30 UTC a person can still start it: fusion learned, task=run, when no learned run is unfinished."
+          echo "::error::Today's 00 UTC learned forecast was not issued. The bake is fine. Before 20:00 UTC, and not later, a person can still start it: fusion learned, task=run, when no learned run is unfinished."
           exit 1

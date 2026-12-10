@@ -18,7 +18,7 @@ export const START = Object.freeze({ref: 'main', inputs: Object.freeze({task: 'r
 export const STARTER = 'github-actions[bot]';
 // Starts from 08:00 to 18:59 UTC. In the hour after, a forecast that was never issued turns the workflow red.
 export const FIRST_HOUR = 8, LAST_HOUR = 18, MISSED_HOUR = 19;
-export const MAX_STARTS = 2, RETRY_MS = 3_600_000;
+export const MAX_STARTS = 2, RETRY_MS = 3 * 3_600_000;
 // The models the learned job itself asks about. ecmwf first: a check that must wait usually reads only that.
 export const MODELS = Object.freeze(['ecmwf', 'gfs']);
 // Names in fusion-learned.yml that say what a per-run job did (pinned by tests/fusion-learned-early-start.mjs).
@@ -49,7 +49,7 @@ export function laneAnswer(runs, {midnight}, now) {
   if (own.length >= MAX_STARTS) return {go: false, reason: `this workflow already started runs ${own.map(run => run.id).join(' and ')} today`};
   const active = runs.find(run => run.status !== 'completed');
   if (active) return {go: false, reason: `learned run ${active.id} is ${active.status}`};
-  if (own.some(run => now - Date.parse(run.created_at) < RETRY_MS)) return {go: false, reason: `this workflow started run ${own[0].id} less than an hour ago`};
+  if (own.some(run => now - Date.parse(run.created_at) < RETRY_MS)) return {go: false, reason: `this workflow started run ${own[0].id} less than three hours ago`};
   return {go: true, today, own};
 }
 // The learned runs that can issue the day's forecast: task=run and its four timed slots.

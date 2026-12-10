@@ -142,24 +142,28 @@ test('never twice for a run that was issued or is unfinished: a whole day of bak
   assert.equal((await next.bakeRun()).started, true);
 });
 
-test('one more start, an hour or more later, only when this workflow\'s own run ended without issuing; never a third', async () => {
+test('one more start, three hours or more later, only when this workflow\'s own run ended without issuing; never a third', async () => {
   for (const jobs of [GAVE_UP, [runJob({}, 'failure')], [runJob({}, 'cancelled')], []]) {
-    assert.deepEqual(await day(n => ['completed', n === 0 ? jobs : ISSUED]), {starts: ['09:08', '10:08'], missed: []});
-    assert.deepEqual(await day(() => ['completed', jobs]), {starts: ['09:08', '10:08'], missed: ['19:08']}, 'never a third, and the miss is said once');
+    assert.deepEqual(await day(n => ['completed', n === 0 ? jobs : ISSUED]), {starts: ['09:08', '12:08'], missed: []});
+    assert.deepEqual(await day(() => ['completed', jobs]), {starts: ['09:08', '12:08'], missed: ['19:08']}, 'never a third, and the miss is said once');
   }
+  // A late first start still gets its second only inside the hours.
+  for (const [time, started] of [['18:58', true], ['19:08', false]])
+    assert.equal((await new World({time, runs: [lane(10, '2026-12-10T15:58:00Z', {actor: STARTER})], jobs: {10: GAVE_UP}}).bakeRun()).started, started);
+  assert.equal((await new World({time: '18:57', runs: [lane(10, '2026-12-10T15:58:00Z', {actor: STARTER})], jobs: {10: GAVE_UP}}).bakeRun()).started, false);
   // Issued since by a person or a timed slot: no second start.
   const own = lane(10, '2026-12-10T09:08:00Z', {actor: STARTER});
   for (const by of [lane(11, '2026-12-10T09:40:00Z'), timed(11, '2026-12-10T09:40:00Z', '17 10')]) {
-    const world = new World({time: '10:18', runs: [by, own], jobs: {10: GAVE_UP, 11: ISSUED}});
+    const world = new World({time: '12:18', runs: [by, own], jobs: {10: GAVE_UP, 11: ISSUED}});
     for (const PHASE of ['check', 'start']) assert.match((await world.phase(PHASE)).reason, /run 11 already issued/);
     assert.deepEqual(world.posts, []);
   }
   // Another learned job under way holds the second start back like the first.
-  const busy = new World({time: '10:18', runs: [lane(12, '2026-12-10T10:00:00Z', {title: 'fusion learned: truth (atmos master)', status: 'in_progress'}), own], jobs: {10: GAVE_UP}});
+  const busy = new World({time: '12:18', runs: [lane(12, '2026-12-10T10:00:00Z', {title: 'fusion learned: truth (atmos master)', status: 'in_progress'}), own], jobs: {10: GAVE_UP}});
   assert.match((await busy.bakeRun()).reason, /learned run 12 is in_progress/);
   // The site must still be able to issue it, and what the first run did must be readable.
-  assert.equal((await new World({time: '10:18', site: TODAY_12, runs: [own], jobs: {10: GAVE_UP}}).bakeRun()).started, false);
-  const blind = new World({time: '10:18', runs: [own]}), fetcher = blind.fetcher;
+  assert.equal((await new World({time: '12:18', site: TODAY_12, runs: [own], jobs: {10: GAVE_UP}}).bakeRun()).started, false);
+  const blind = new World({time: '12:18', runs: [own]}), fetcher = blind.fetcher;
   blind.fetcher = async (url, init) => url.includes('/jobs?') ? new Response('', {status: 502}) : fetcher(url, init);
   for (const PHASE of ['check', 'start']) assert.match((await blind.phase(PHASE)).reason, /could not read everything/);
   assert.deepEqual(blind.posts, []);
@@ -299,7 +303,7 @@ test('merging alone starts nothing: every job is off until the variable is 1, an
   assert.equal(condition(check, context({run: {event: 'schedule'}})), true);
   for (const act of ['wait', 'missed', '', null]) assert.equal(condition(start, context({act})), false);
   for (const act of ['wait', 'start', '', null]) assert.equal(condition(missed, context({act})), false);
-  assert.deepEqual([missed.permissions, missed.steps.length], [{}, 1]); assert.match(missed.steps[0].run, /^echo "::error::.*"\nexit 1\n$/);
+  assert.deepEqual([missed.permissions, missed.steps.length], [{}, 1]); assert.equal(missed.name, "learned temperature: today's run not issued"); assert.match(missed.steps[0].run, /Before 20:00 UTC/); assert.match(missed.steps[0].run, /^echo "::error::.*"\nexit 1\n$/);
   for (let hour = 0; hour < 24; hour += 1)
     assert.equal(condition(check, context({run: {created_at: `2026-12-10T${String(hour).padStart(2, '0')}:08:39Z`}})), hour >= FIRST_HOUR && hour <= MISSED_HOUR, String(hour));
   assert.deepEqual([FIRST_HOUR, LAST_HOUR, MISSED_HOUR], [8, 18, 19]);

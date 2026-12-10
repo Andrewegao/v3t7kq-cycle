@@ -10,18 +10,18 @@ Off until the repository variable `FUSION_LEARNED_EARLY_START` is `1`; unset or 
 
 Every requested `WeatherX component bake` run on `main` between 08:00 and 18:59 UTC starts one check. It asks, in this order, and stops at the first no:
 
-1. Is no learned run unfinished (any task, any state), and has this workflow started fewer than two today, none within the hour?
+1. Is no learned run unfinished (any task, any state), and has this workflow started fewer than two today, none within three hours?
 2. Can the site issue today's run? This is the learned job's own rule: the public point API serves today's 00 UTC run for ECMWF, and a GFS run, neither of them stale. GFS and AIFS move on to the 06 UTC run around midday; the job does not mind and neither does this.
 3. Has no learned run today issued the forecast (read from its job steps)?
 
 A yes to all starts the second job, which asks everything again, re-verifies the bake run, reads the learned run list one last time and sends one start. It then waits until the new run is listed, so the next check sees it.
 
-From 19:00 to 19:59 nothing is started. If no learned run issued today's forecast, the workflow turns red, once: a person then has until about 20:30 to start `task=run` by hand, before the site moves to the 12 UTC run at about 20:55. With the component bake silent, or GitHub unreadable for that whole hour, the miss is not announced.
+From 19:00 to 19:59 nothing is started. If no learned run issued today's forecast, the workflow turns red, once: a person then has until 20:00, and not later, to start `task=run` by hand. The site moves to the 12 UTC run at about 20:55, and a run still issuing at that moment stores a partial forecast that cannot be replaced. With the component bake silent, or GitHub unreadable for that whole hour, the miss is not announced.
 
 ## What it will not do
 
 - **Issue a run again.** Besides question 3, the learned job itself skips a run whose issue is stored.
-- **Start again after a run that issued, or a third time.** The second start of a day needs the first to have ended without issuing, at least an hour after it began. A start that was sent and not confirmed (or a start job whose runner broke first) turns this workflow red, and nothing more is sent that day: look at the learned run list, then start by hand if nothing is there.
+- **Start again after a run that issued, or a third time.** The second start of a day needs the first to have ended without issuing, at least three hours after it began, so that late model data does not use up both. A start that was sent and not confirmed (or a start job whose runner broke first) turns this workflow red, and nothing more is sent that day: look at the learned run list, then start by hand if nothing is there.
 - **Overlap or displace another learned job.** All learned jobs share one lock, whose newest waiting run replaces an older waiting one, so a start is sent only when nothing is unfinished. Between that last read and GitHub creating the run there are a second or two; displacing a job would take two other learned runs starting inside them.
 - **Touch the bake.** It is a separate workflow with its own lock; the bake neither waits for it nor reads it.
 
