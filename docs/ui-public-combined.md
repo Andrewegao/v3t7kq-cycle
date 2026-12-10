@@ -124,3 +124,48 @@ The controller now labels unchanged harness operations with fixed stages and ori
 
 
 Current capture recovery records Linux diagnostic 37416480567 passing the exact failed preview and the canonical-backend capture-fix replay passing all five strict paints plus roundtrip. Those observations do not recover the original discarded throw. The newly reviewed capture contract correction and sanitized fixed-code mappings preserve all assertion and rollback requirements. Fuse recovery and fresh guarded deployed acceptance remain open until separately evidenced.
+
+## Learned correction profile `public-combined-learned-v1` (task M4, built 2026-12-10, switched off)
+
+Design: Atmos handoff `2026-12-09-all-models-live` (live-home proposal section 4 and task S2b; live-home challenge sections 3 and 4.2, task M4). Owner decision 2026-12-10: the next Lab production release goes through this repository's release flow, without paid Pro. Nothing here is dispatched, deployed or switched on.
+
+What it is. `public-combined-learned-v1` is a second, distinct profile: `production-account-ru-kk-wind100-onboarding-v2` plus one profile key, `fusionLearned: "production-live-v1"` (`PUBLIC_COMBINED_LEARNED_PROFILE` in `tools/ui-staging-models.mjs`). Today's combined profile keeps its exact identity and digest. The learned profile is also a combined profile for every existing check (`publicCombinedProfile` is true for it): the same reviewed Atmos source pin and controller, the same source guard, sidecar digests, guarded transaction, layer guard and public journeys.
+
+What it adds to the build. For this profile only, `receiptVerificationEnvironment` and `publicBuildEnvironment` in `tools/ui-release.mjs` return the combined profile's environment plus exactly four values:
+
+| Name | Value |
+|---|---|
+| `ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE` | `1` |
+| `VITE_FUSION_LEARNED` | `1` |
+| `VITE_FUSION_AIFS_MEMBER` | `1` |
+| `VITE_FUSION_LEARNED_ORIGIN` | `https://` + the pinned live host |
+
+The origin comes only from the constant `FUSION_LEARNED_LIVE_HOST` in `tools/ui-public-combined-learned.mjs`. It is never read from the environment, a repository variable, a secret, a workflow input or an API. The candidate check (`validateCandidate` in `tools/ui-candidate.mjs`) requires this profile's build receipt to carry exactly `buildProfile.fusionLearned = { release: "production-live-v1", origin }` with that origin, and refuses a combined candidate that carries the entry.
+
+Ambient environment, every profile. Both functions pass the job's whole environment through. They now remove `ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE`, `VITE_FUSION_LEARNED`, `VITE_FUSION_AIFS_MEMBER`, `VITE_FUSION_LEARNED_ORIGIN` and `ATMOS_FUSION_LEARNED_STAGING_RELEASE` from it for every profile; only the learned profile gets the first four back. No workflow in this repository sets any of them, so no existing build changes: for every existing profile both environments are identical to those of the commit before this change (`tests/ui-public-combined-learned.mjs` holds their digests).
+
+Switched off, in four independent ways:
+
+1. `FUSION_LEARNED_LIVE_HOST` is `null`. The live host (the Cloudflare account's workers.dev subdomain of the Worker `weatherx-fusion-learned-live`) is not known until the owner's first live Worker deploy. While it is `null`, selecting the profile (`resolveSelectionRequest`), staging admission (`requireStagingApproval`), both environments, candidate validation and production admission (`requireUiProductionProfile`) all stop with `public-combined-learned-v1 is switched off: the live learned tables host is not pinned`. The first of these runs in the staging workflow's `profile` job, before any checkout of Atmos, install or build. A pin that is not a `weatherx-fusion-learned-live.<subdomain>.workers.dev` host opens nothing.
+2. No workflow offers it. `ui-release.yml` still lists the four existing profiles as its only `release_profile` choices, and neither UI workflow names this profile or a learned value. `ui-staging.yml` takes its selector as free text: typing this profile there stops in the `profile` job at item 1, and after a host pin at item 4 and then at the controller check below.
+3. It cannot be the armed automatic-promotion profile. `RELEASE_PROFILES` (the only values `UI_AUTO_PROMOTE_PROFILE` may hold) does not list it, so `resolveDispatchSelection`, `releaseGate` and `autoRouteRun` refuse it. A staging run of this profile writes `releaseProfile: null` in its routing summary, which an armed route skips.
+4. Its own protected approval is unset: `UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED` (value `public-combined-learned-v1`), required in addition to the three approvals of the combined profile. No workflow passes it yet.
+
+Not done here, required before this profile can be released (each is its own reviewed change):
+
+- Workflow wiring. The workflows select the combined controller checkout, sparse build closure, source guard, layer harness check, CI profile and Wind100 clearing by the literal profile name `production-account-ru-kk-wind100-onboarding-v2` (12 lines of `ui-staging.yml`; the controller ref and the choice list in `ui-release.yml`), and `tools/ui-source-pin.mjs` and several tests pin those expressions. The learned profile needs the same treatment for its own name, the fifth `release_profile` choice, and the approval variable passed to the `profile` and `qualify` jobs. Until then a run with this profile is refused by the controller check (`unqualified release controller`) even with the host pinned.
+- The combined source pin. `PUBLIC_COMBINED_ATMOS_SHA` is still `43a451dfa423600c1bbe376ce3c0f26ce491a769` (2026-11-21), which has neither the learned guard and receipt (Atmos task M2) nor the live mode of the card (task M1). The pin must move to a reviewed Atmos master commit that contains both and the pinned host. All four sparse build paths (`.gitignore`, `platform/edge/package.json`, `platform/edge/package-lock.json`, `ops/release/build-release-receipt.mjs`) and the release guard differ between the current pin and Atmos master of 2026-12-10, so `tools/ui-source-pin.mjs --set` will refuse the move as not mechanical: it needs a reviewed re-pin.
+- `ui-rebind-current.yml` names the combined profile; a rebind of a learned release is not covered.
+
+Owner order (each step needs the owner's yes; names only):
+
+1. The live tables Worker: Atmos `ops/platform/deploy-fusion-learned-live.sh`, run by the owner. Its first deploy shows the live host.
+2. The host pinned in both repositories: `FUSION_LEARNED_LIVE_HOST` in Atmos `app/src/build/publicReleaseGuard.ts` and `ops/release/build-release-receipt.mjs`, and the one line in `tools/ui-public-combined-learned.mjs` here (with the test line in `tests/ui-public-combined-learned.mjs` that says it is unpinned). Then the two items above: the combined source pin moved to an Atmos commit that contains the pinned host, and the workflow wiring.
+3. The release dispatched with this profile: `UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED` set, a staging qualification run with `public-combined-learned-v1`, then a manual production promotion of that exact candidate. As with every profile, the same bytes are served on `staging.weatherx.org` first.
+4. `FUSION_LEARNED_LIVE_SERVE=1` in this repository, so the daily serve job writes the live index (`.github/workflows/fusion-learned.yml`, job `serve`).
+
+Switch off: release with today's profile, `production-account-ru-kk-wind100-onboarding-v2` (a staging run and a promotion of the same Atmos commit). Its build carries no learned value and its receipt no `fusionLearned` entry. Unsetting `FUSION_LEARNED_LIVE_SERVE` withdraws the live index at the next serve run without a release.
+
+Changing any file in `POLICY_FILES` changes the pipeline digest, so a candidate staged before this change (or before the host pin) must be staged again before it can be promoted. This is the existing rule for every release policy change.
+
+Not verified (待考): the live host; whether the staging write key may write the live index (Atmos document, "The daily live index"); how the staging qualification harness (public journeys, layer guard, Weather Lab runtime) treats the learned reads of a production-profile candidate served on `staging.weatherx.org`, where the live Worker is designed to answer only `https://weatherx.org`; whether the site's content security policy admits the live host; a real build of this profile (none was made: the host is unknown and the source pin predates the learned code).
