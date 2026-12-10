@@ -10,8 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Reviewed merged source: Merge pull request #686 from weatherx-hq/feat/hrrr-native-points; fresh staging qualification remains required.
-export const UI_SOURCE = '43a451dfa423600c1bbe376ce3c0f26ce491a769';
+// Reviewed merged source: Merge pull request #1188 from weatherx-hq/claude/bugbash-1210-api-plain; fresh staging qualification remains required.
+export const UI_SOURCE = '30eb94b3e08519c17108c0ba2f620b86ed50cd30';
 export const REVIEWED_MASTER = UI_SOURCE;
 /** Exact extra paths allowed to differ between the pin and master (none at this pin). */
 export const EDGE_ONLY_DIFF = Object.freeze([]);

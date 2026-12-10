@@ -91,12 +91,14 @@
       ],
       "43a451dfa423600c1bbe376ce3c0f26ce491a769": [
         ".github/workflows/ui-rebind-current.yml",
+        "tools/ui-rebind-archive.mjs",
+        "tools/ui-rebind-current.mjs"
+      ],
+      "30eb94b3e08519c17108c0ba2f620b86ed50cd30": [
         ".github/workflows/ui-release.yml",
         ".github/workflows/ui-staging.yml",
         "tools/ui-combined-source-guard.mjs",
-        "tools/ui-public-combined.mjs",
-        "tools/ui-rebind-archive.mjs",
-        "tools/ui-rebind-current.mjs"
+        "tools/ui-public-combined.mjs"
       ],
       "164a469189da2c8303c997d4020b3ae20da84cd7": [
         "tools/ui-release.mjs"
