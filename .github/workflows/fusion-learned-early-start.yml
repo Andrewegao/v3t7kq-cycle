@@ -4,13 +4,15 @@
 # are skipped); the learned workflow's own switch FUSION_LEARNED_BAKE must be '1' as well.
 #
 # Between 08:00 and 18:59 UTC each component bake run starts one read-only check. It goes on only when no
-# learned run of any kind is unfinished, this workflow has not started one today, the site's point API
-# serves today's 00 UTC run for ecmwf, gfs and aifs, and today's forecast is not issued yet; otherwise the
-# next bake run asks again. The second job then repeats the check and starts the run once, as task=run on
-# master: the workflow's own gates, its skip of an issued run and its four timed slots are unchanged. Only
-# the start job can turn this workflow red (a start sent and not confirmed, or a runner that broke before
-# it), and a red run stops every later start that day. No environment, no secret, and no lock shared with
-# the bake or the learned job (docs/fusion-learned-early-start.md).
+# learned run of any kind is unfinished, the site can issue today's 00 UTC run (the learned job's own rule:
+# ecmwf on it, gfs not stale) and the forecast is not issued yet; otherwise the next bake run asks again.
+# The start job then repeats the check and starts the run, as task=run on master: the workflow's own gates,
+# its skip of an issued run and its four timed slots are unchanged. A second start, the last of the day, needs
+# the first to have ended without issuing, an hour or more after it began. From 19:00 to 19:59 nothing is
+# started: if the forecast was never issued, the missed job turns the workflow red once, with about an hour
+# and a half left to start it by hand. Besides that only a start that was not confirmed, or a runner that broke
+# before it, is red, and it stops every later start that day. No environment, no secret, and no lock shared
+# with the bake or the learned job (docs/fusion-learned-early-start.md).
 name: fusion learned early start
 run-name: "fusion learned: early-start check after component bake run ${{ github.event.workflow_run.id }}"
 permissions:
@@ -40,7 +42,7 @@ jobs:
       || contains(github.event.workflow_run.created_at, 'T12:') || contains(github.event.workflow_run.created_at, 'T13:')
       || contains(github.event.workflow_run.created_at, 'T14:') || contains(github.event.workflow_run.created_at, 'T15:')
       || contains(github.event.workflow_run.created_at, 'T16:') || contains(github.event.workflow_run.created_at, 'T17:')
-      || contains(github.event.workflow_run.created_at, 'T18:')) }}
+      || contains(github.event.workflow_run.created_at, 'T18:') || contains(github.event.workflow_run.created_at, 'T19:')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     # A check that breaks must not turn the run red: the start job reads red as "a start may have been sent".
@@ -49,7 +51,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      due: ${{ steps.check.outputs.due }}
+      act: ${{ steps.check.outputs.act }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -70,7 +72,7 @@ jobs:
         run: node tools/fusion-learned-early-start.mjs
   start:
     needs: check
-    if: ${{ vars.FUSION_LEARNED_EARLY_START == '1' && vars.FUSION_LEARNED_BAKE == '1' && github.run_attempt == 1 && needs.check.outputs.due == 'true' }}
+    if: ${{ vars.FUSION_LEARNED_EARLY_START == '1' && vars.FUSION_LEARNED_BAKE == '1' && github.run_attempt == 1 && needs.check.outputs.act == 'start' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -85,7 +87,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: {node-version: '22'}
-      - name: Check again, then start today's learned run once
+      - name: Check again, then start today's learned run
         env:
           PHASE: start
           EARLY_START: ${{ vars.FUSION_LEARNED_EARLY_START }}
@@ -93,3 +95,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
         run: node tools/fusion-learned-early-start.mjs
+  missed:
+    needs: check
+    if: ${{ vars.FUSION_LEARNED_EARLY_START == '1' && vars.FUSION_LEARNED_BAKE == '1' && github.run_attempt == 1 && needs.check.outputs.act == 'missed' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Say that today's 00 UTC forecast was not issued
+        run: |
+          echo "::error::Today's 00 UTC learned forecast was not issued. Before about 20:30 UTC a person can still start it: fusion learned, task=run, when no learned run is unfinished."
+          exit 1

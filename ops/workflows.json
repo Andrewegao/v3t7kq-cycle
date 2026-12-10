@@ -158,7 +158,7 @@
       "id": "fusion-learned-early-start",
       "path": ".github/workflows/fusion-learned-early-start.yml",
       "family": "maintenance",
-      "purpose": "On each component bake run from 08 to 18 UTC, start the learned run (task=run) once a day when the site serves today's 00 UTC run, no learned run is unfinished and it is not issued yet (off until FUSION_LEARNED_EARLY_START is 1).",
+      "purpose": "From each component bake run, 08 to 18 UTC, start the learned run (task=run) when the site can issue today's 00 UTC run, none is unfinished and it is not issued yet; twice a day at most, red at 19 UTC if missed (off until FUSION_LEARNED_EARLY_START is 1).",
       "subsystem": "Fusion learned correction",
       "lifecycle": "recurring",
       "runbook": "docs/fusion-learned-early-start.md"

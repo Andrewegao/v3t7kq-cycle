@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {parseWorkflow} from '../tools/workflow-inventory.mjs';
-import {CHAIN, FIRST_HOUR, issued, LANE, LAST_HOUR, laneAnswer, main, MODELS, RUN_JOB, SITE, siteAnswer, START, STARTER, STORE_STEP,
-  target, triggerAdmitted, WORK_STEP} from '../tools/fusion-learned-early-start.mjs';
+import {CHAIN, FIRST_HOUR, issued, LANE, LAST_HOUR, main, MISSED_HOUR, MODELS, RUN_JOB, SITE, siteAnswer, START, STARTER, STORE_STEP,
+  target, todayRuns, triggerAdmitted, WORK_STEP} from '../tools/fusion-learned-early-start.mjs';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const workflow = name => parseWorkflow(read(`.github/workflows/${name}`), name).data;
@@ -54,10 +54,11 @@ class World {
     return main({PHASE, EARLY_START: '1', LEARNED_BAKE: '1', GH_TOKEN: 'fixture', GITHUB_RUN_ATTEMPT: '1',
       TRIGGER_RUN_ID: String(bake.id), GITHUB_REPOSITORY_ID: String(REPO_ID), ...env}, () => this.now, this.fetcher, async () => {});
   }
-  // One whole workflow run: the start job runs only after a check that answered due; a red start is remembered.
+  // One whole workflow run: the start job runs only after a check that answered start; a red run is remembered.
   async bakeRun() {
     const check = await this.phase('check');
-    if (!check.due) return check;
+    if (check.act === 'missed') this.red = [{id: 2}, ...this.red];
+    if (check.act !== 'start') return check;
     const start = await this.phase('start');
     if (start.code) this.red = [{id: 1}, ...this.red];
     return start;
@@ -65,9 +66,9 @@ class World {
   get posts() { return this.requests.filter(row => row.method !== 'GET'); }
 }
 
-test('three models on today\'s 00 UTC run and nothing issued: one start, as task=run on master', async () => {
+test('the site on today\'s 00 UTC run and nothing issued: one start, as task=run on master', async () => {
   const world = new World();
-  assert.deepEqual(await world.phase('check'), {due: true, started: false, code: 0, reason: `${TODAY} is live on the site and not issued yet`});
+  assert.deepEqual(await world.phase('check'), {act: 'start', started: false, code: 0, reason: `${TODAY} is live on the site and not issued yet`});
   assert.deepEqual(world.posts, [], 'a check only reads');
   const started = await world.phase('start');
   assert.deepEqual({started: started.started, code: started.code}, {started: true, code: 0});
@@ -75,22 +76,27 @@ test('three models on today\'s 00 UTC run and nothing issued: one start, as task
     body: {ref: 'main', inputs: {task: 'run', atmos_ref: 'master'}}}]);
 });
 
-test('waits while any of the three models is not on the 00 UTC run, stale or unreadable, then starts', async () => {
-  for (const model of MODELS) {
-    const world = new World({site: {ecmwf: TODAY, gfs: TODAY, aifs: TODAY, [model]: YESTERDAY_12}});
-    assert.match((await world.bakeRun()).reason, new RegExp(`the site's ${model} is on run ${YESTERDAY_12}`));
-    assert.deepEqual(world.posts, []);
-    world.site = TODAY; world.now += 600_000;
-    assert.equal((await world.bakeRun()).started, true);
-  }
-  assert.deepEqual([...MODELS].sort(), ['aifs', 'ecmwf', 'gfs']);
-  assert.equal(siteAnswer('gfs', {model: 'gfs', runId: TODAY, quality: 'stale'}, TODAY).go, false);
+test('the site rule is the learned job\'s own: ecmwf on today\'s run, gfs on any run, neither stale', async () => {
+  assert.deepEqual(MODELS, ['ecmwf', 'gfs']);
+  const waiting = new World({site: {ecmwf: YESTERDAY_12, gfs: TODAY}});
+  assert.match((await waiting.bakeRun()).reason, new RegExp(`the site's ecmwf is on run ${YESTERDAY_12}`)); assert.deepEqual(waiting.posts, []);
+  waiting.site = TODAY; waiting.now += 600_000;
+  assert.equal((await waiting.bakeRun()).started, true);
+  // gfs (and aifs, which nothing asks about) have moved on to 06 UTC by midday: still a start, up to the last hour.
+  for (const time of ['09:08', '13:08', '18:58'])
+    assert.equal((await new World({time, site: {ecmwf: TODAY, gfs: '2026121006', aifs: '2026121006'}}).bakeRun()).started, true, time);
+  assert.match((await new World({quality: 'stale'}).bakeRun()).reason, /ecmwf is stale/);
+  assert.equal(siteAnswer('gfs', {model: 'gfs', runId: '2026121006', quality: 'stale'}, TODAY).go, false);
+  assert.equal(siteAnswer('gfs', {model: 'gfs', quality: 'complete'}, TODAY).go, false, 'no gfs run');
+  // The learned job's step still says exactly this.
+  const ready = workflow(LANE).jobs.run.steps.find(step => step.id === 'ready').run;
+  assert.ok(ready.includes('if [ "$ecmwf_run" = "$RUN_ID" ] && [ "$ecmwf_quality" != stale ] && [ "$gfs_run" != none ] && [ "$gfs_quality" != stale ]; then'));
   for (const bad of [null, {}, {model: 'gfs', runId: TODAY}, {model: 'ecmwf', runId: 2026121000}]) assert.equal(siteAnswer('ecmwf', bad, TODAY).go, false);
   const down = new World();
   for (const broken of [async () => new Response('', {status: 503}), async () => { throw new Error('offline'); }, async () => new Response('<html>')])
     for (const PHASE of ['check', 'start']) {
       const fetcher = down.fetcher, answer = await Object.assign(new World(), {fetcher: async (url, init) => url.startsWith(SITE) ? broken() : fetcher(url, init)}).phase(PHASE);
-      assert.deepEqual([answer.due, answer.started, answer.code], [false, false, 0]);
+      assert.deepEqual([answer.act, answer.started, answer.code], ['wait', false, 0]);
     }
   assert.deepEqual(down.posts, []);
 });
@@ -98,36 +104,86 @@ test('waits while any of the three models is not on the 00 UTC run, stale or unr
 test('never for the 12 UTC run, and never outside the hours', async () => {
   for (let minute = 0; minute < 24 * 60; minute += 1) {
     const now = Date.UTC(2026, 11, 10, 0, minute), got = target(now), hour = Math.floor(minute / 60);
-    assert.equal(got?.run ?? null, hour >= FIRST_HOUR && hour <= LAST_HOUR ? TODAY : null);
+    assert.equal(got?.run ?? null, hour >= FIRST_HOUR && hour <= MISSED_HOUR ? TODAY : null);
+    if (got) assert.equal(got.late, hour === MISSED_HOUR);
   }
-  for (const site of [TODAY_12, YESTERDAY_12, '2026120900', {ecmwf: TODAY, gfs: TODAY_12, aifs: TODAY_12}]) {
+  for (const site of [TODAY_12, YESTERDAY_12, '2026120900', {ecmwf: TODAY_12, gfs: TODAY_12}]) {
     const world = new World({time: '18:40', site});
     assert.equal((await world.bakeRun()).started, false); assert.deepEqual(world.posts, []);
   }
-  for (const time of ['00:05', '07:59', '19:00', '23:59']) {
+  for (const time of ['00:05', '07:59', '20:00', '23:59']) {
     const world = new World({time});
-    for (const PHASE of ['check', 'start']) assert.match((await world.phase(PHASE)).reason, /^outside 8:00 to 18:59 UTC$/);
+    for (const PHASE of ['check', 'start']) assert.match((await world.phase(PHASE)).reason, /^outside 8:00 to 19:59 UTC$/);
     assert.deepEqual(world.requests, [], 'nothing is even read');
   }
 });
 
-test('never twice for one run: a whole day of bake runs sends one start, whatever became of it', async () => {
-  for (const [status, jobs] of [['in_progress', []], ['completed', ISSUED], ['completed', GAVE_UP], ['completed', [runJob({}, 'failure')]], ['completed', [runJob({}, 'cancelled')]]]) {
-    const world = new World({site: YESTERDAY_12, runs: [timed(1, '2026-12-10T08:49:59Z', '17 20')], jobs: {1: GAVE_UP}});
-    let starts = 0;
-    for (let now = ms('00:08'); now < ms('23:59'); now += 10 * 60_000) {
-      world.now = now;
-      world.site = now < ms('09:05') ? YESTERDAY_12 : now < ms('20:55') ? TODAY : TODAY_12;
-      const own = world.runs.find(run => run.actor.login === STARTER);
-      if (own) { own.status = status; world.jobs[own.id] = jobs; }
-      if ((await world.bakeRun()).started) starts += 1;
-    }
-    assert.equal(starts, 1); assert.equal(world.posts.length, 1, status);
-    assert.equal(world.runs.find(run => run.actor.login === STARTER).created_at, '2026-12-10T09:08:00.000Z', 'the first bake run after the site switched');
+// A day of bake runs every ten minutes. `outcome(n)` is what became of the n-th start: [status, jobs].
+async function day(outcome, options = {}) {
+  const world = new World({site: YESTERDAY_12, runs: [timed(1, '2026-12-10T08:49:59Z', '17 20')], jobs: {1: GAVE_UP}, ...options});
+  const starts = [], missed = [];
+  for (let now = ms('00:08'); now < ms('23:59'); now += 10 * 60_000) {
+    world.now = now; world.site = now < ms('09:05') ? YESTERDAY_12 : now < ms('20:55') ? TODAY : TODAY_12;
+    world.runs.filter(run => run.actor.login === STARTER).reverse().forEach((run, n) => { [run.status, world.jobs[run.id]] = outcome(n); });
+    const answer = await world.bakeRun();
+    if (answer.started) starts.push(new Date(now).toISOString().slice(11, 16));
+    if (answer.act === 'missed') missed.push(new Date(now).toISOString().slice(11, 16));
   }
+  assert.equal(world.posts.length, starts.length);
+  return {starts, missed};
+}
+
+test('never twice for a run that was issued or is unfinished: a whole day of bake runs sends one start', async () => {
+  for (const jobs of [ISSUED, ALREADY, [runJob({[WORK_STEP]: 'success', [STORE_STEP]: 'success'}, 'failure')]])
+    assert.deepEqual(await day(() => ['completed', jobs]), {starts: ['09:08'], missed: []}, 'the first bake run after the site switched');
+  for (const status of ['queued', 'pending', 'in_progress']) assert.deepEqual(await day(() => [status, []]), {starts: ['09:08'], missed: []});
   // The next day is a new run.
-  const next = new World({runs: [lane(5, '2026-12-09T09:08:00Z', {actor: STARTER})]});
+  const next = new World({runs: [lane(5, '2026-12-09T09:08:00Z', {actor: STARTER}), lane(6, '2026-12-09T11:08:00Z', {actor: STARTER})]});
   assert.equal((await next.bakeRun()).started, true);
+});
+
+test('one more start, an hour or more later, only when this workflow\'s own run ended without issuing; never a third', async () => {
+  for (const jobs of [GAVE_UP, [runJob({}, 'failure')], [runJob({}, 'cancelled')], []]) {
+    assert.deepEqual(await day(n => ['completed', n === 0 ? jobs : ISSUED]), {starts: ['09:08', '10:08'], missed: []});
+    assert.deepEqual(await day(() => ['completed', jobs]), {starts: ['09:08', '10:08'], missed: ['19:08']}, 'never a third, and the miss is said once');
+  }
+  // Issued since by a person or a timed slot: no second start.
+  const own = lane(10, '2026-12-10T09:08:00Z', {actor: STARTER});
+  for (const by of [lane(11, '2026-12-10T09:40:00Z'), timed(11, '2026-12-10T09:40:00Z', '17 10')]) {
+    const world = new World({time: '10:18', runs: [by, own], jobs: {10: GAVE_UP, 11: ISSUED}});
+    for (const PHASE of ['check', 'start']) assert.match((await world.phase(PHASE)).reason, /run 11 already issued/);
+    assert.deepEqual(world.posts, []);
+  }
+  // Another learned job under way holds the second start back like the first.
+  const busy = new World({time: '10:18', runs: [lane(12, '2026-12-10T10:00:00Z', {title: 'fusion learned: truth (atmos master)', status: 'in_progress'}), own], jobs: {10: GAVE_UP}});
+  assert.match((await busy.bakeRun()).reason, /learned run 12 is in_progress/);
+  // The site must still be able to issue it, and what the first run did must be readable.
+  assert.equal((await new World({time: '10:18', site: TODAY_12, runs: [own], jobs: {10: GAVE_UP}}).bakeRun()).started, false);
+  const blind = new World({time: '10:18', runs: [own]}), fetcher = blind.fetcher;
+  blind.fetcher = async (url, init) => url.includes('/jobs?') ? new Response('', {status: 502}) : fetcher(url, init);
+  for (const PHASE of ['check', 'start']) assert.match((await blind.phase(PHASE)).reason, /could not read everything/);
+  assert.deepEqual(blind.posts, []);
+});
+
+test('a day nothing issued turns red once, from 19:00, and starts nothing then', async () => {
+  // ECMWF too late all day: no start was possible, and it is said.
+  const late = new World({time: '19:08', site: YESTERDAY_12, runs: [timed(1, '2026-12-10T08:49:59Z', '17 20')], jobs: {1: GAVE_UP}});
+  assert.equal((await late.bakeRun()).act, 'missed');
+  for (let check = 0; check < 5; check += 1) { late.now += 600_000; assert.equal((await late.bakeRun()).reason, 'this workflow is already red today'); }
+  assert.deepEqual(late.posts, []);
+  // Already red for an unconfirmed start: not said twice.
+  assert.equal((await new World({time: '19:08', red: [{id: 1}]}).bakeRun()).act, 'wait');
+  // Issued by anyone, or still being issued: nothing to say. Another job under way does not hide a miss.
+  assert.match((await new World({time: '19:08', runs: [lane(7, '2026-12-10T15:00:00Z')], jobs: {7: ISSUED}}).bakeRun()).reason, /already issued/);
+  assert.match((await new World({time: '19:08', runs: [lane(7, '2026-12-10T18:58:00Z', {status: 'in_progress'})]}).bakeRun()).reason, /may still issue/);
+  assert.equal((await new World({time: '19:08', runs: [lane(7, '2026-12-10T18:58:00Z', {title: 'fusion learned: train (atmos master)', status: 'in_progress'})]}).bakeRun()).act, 'missed');
+  // Unreadable is not a miss; and the start job starts nothing in this hour even if it runs.
+  const down = new World({time: '19:08'}); down.fetcher = async () => new Response('', {status: 503});
+  assert.equal((await down.bakeRun()).act, 'wait');
+  const start = new World({time: '19:08'}); assert.match((await start.phase('start')).reason, /^outside/); assert.deepEqual(start.requests, []);
+  // A start job that runs past the hour does not send.
+  const slow = new World({time: '18:59'}); slow.onList = n => { if (n === 2) slow.now = ms('19:00'); };
+  assert.match((await slow.phase('start')).reason, /the hours have passed/); assert.deepEqual(slow.posts, []);
 });
 
 test('never twice: a start whose answer was lost or refused is not sent again', async () => {
@@ -192,7 +248,7 @@ test('never overlaps or displaces another learned job: anything unfinished means
     const result = await Object.assign(new World(), {fetcher}).phase('start');
     assert.deepEqual([result.started, result.code], [false, 0]); assert.match(result.reason, /could not read everything/);
   }
-  assert.throws(() => laneAnswer([lane(1, 'not a time')], 0));
+  assert.throws(() => todayRuns([lane(1, 'not a time')], 0));
   // The learned workflow still holds its one lock, and nothing here holds or cancels it.
   assert.deepEqual(workflow(LANE).concurrency, {group: 'fusion-learned-private-store', 'cancel-in-progress': false});
 });
@@ -201,7 +257,7 @@ test('off switch: without it, or without the learned workflow\'s own, nothing is
   for (const env of [{EARLY_START: undefined}, {EARLY_START: ''}, {EARLY_START: '0'}, {EARLY_START: 'true'}, {LEARNED_BAKE: undefined}, {LEARNED_BAKE: '0'}, {PHASE: 'other'}, {GH_TOKEN: ''}, {TRIGGER_RUN_ID: ''}])
     for (const PHASE of ['check', 'start']) {
       const world = new World(), answer = await world.phase(PHASE, env);
-      assert.deepEqual([answer.due, answer.started, answer.code], [false, false, 0]); assert.deepEqual(world.requests, []);
+      assert.deepEqual([answer.act, answer.started, answer.code], ['wait', false, 0]); assert.deepEqual(world.requests, []);
     }
 });
 
@@ -214,35 +270,39 @@ test('refuses a trigger that is not this repository\'s component bake on main', 
   }
 });
 
-test('the quiet checks are cheap: one request once started, two while the site is still on an older run', async () => {
-  const done = new World({runs: [lane(5, '2026-12-10T09:08:00Z', {actor: STARTER})]});
-  await done.bakeRun(); assert.equal(done.requests.length, 1);
+test('the quiet checks are cheap: two requests once issued, and while the site is still on an older run', async () => {
+  const done = new World({time: '12:08', runs: [lane(5, '2026-12-10T09:08:00Z', {actor: STARTER})], jobs: {5: ISSUED}});
+  await done.bakeRun(); assert.equal(done.requests.length, 2);
   const early = new World({site: YESTERDAY_12});
   await early.bakeRun(); assert.equal(early.requests.length, 2);
   const start = new World({runs: [1, 2, 3, 4].map(id => timed(id, '2026-12-10T05:00:00Z', '17 10')), jobs: {1: GAVE_UP, 2: GAVE_UP, 3: GAVE_UP, 4: GAVE_UP}});
   await start.bakeRun();
   assert.equal(start.requests.filter(row => row.url.startsWith(API)).length, 15, 'the one check that starts');
-  assert.equal(start.requests.filter(row => row.url.startsWith(SITE)).length, 6);
+  assert.equal(start.requests.filter(row => row.url.startsWith(SITE)).length, 4);
 });
 
 // The declared `if` of each job, evaluated: GitHub's operators here read the same in JavaScript.
 const condition = (job, context) => new Function('vars', 'github', 'needs', 'contains',
   `return (${job.if.replace(/^\$\{\{|\}\}$/g, '')})`)(context.vars, context.github, context.needs, (text, part) => String(text ?? '').includes(part));
-const context = ({vars = {FUSION_LEARNED_EARLY_START: '1', FUSION_LEARNED_BAKE: '1'}, run = {}, due = 'true', attempt = 1} = {}) => ({vars,
+const context = ({vars = {FUSION_LEARNED_EARLY_START: '1', FUSION_LEARNED_BAKE: '1'}, run = {}, act = 'start', attempt = 1} = {}) => ({vars,
   github: {run_attempt: attempt, repository: 'o/r', event: {workflow_run: {event: 'workflow_dispatch', head_branch: 'main', created_at: '2026-12-10T09:08:39Z',
-    head_repository: {full_name: 'o/r'}, ...run}}}, needs: {check: {outputs: {due}}}});
+    head_repository: {full_name: 'o/r'}, ...run}}}, needs: {check: {outputs: {act}}}});
 
-test('merging alone starts nothing: both jobs are off until the variable is 1, and then only for this repository\'s bake on main, 08 to 18 UTC', () => {
-  const {check, start} = workflow(CHAIN).jobs;
-  assert.equal(condition(check, context()), true); assert.equal(condition(start, context()), true);
+test('merging alone starts nothing: every job is off until the variable is 1, and then only for this repository\'s bake on main, 08 to 19 UTC', () => {
+  const {check, start, missed} = workflow(CHAIN).jobs;
+  assert.deepEqual(Object.keys(workflow(CHAIN).jobs), ['check', 'start', 'missed']);
+  assert.equal(condition(check, context()), true); assert.equal(condition(start, context()), true); assert.equal(condition(missed, context({act: 'missed'})), true);
   for (const vars of [{}, {FUSION_LEARNED_BAKE: '1'}, {FUSION_LEARNED_EARLY_START: '0', FUSION_LEARNED_BAKE: '1'}, {FUSION_LEARNED_EARLY_START: '1'}, {FUSION_LEARNED_EARLY_START: 'true', FUSION_LEARNED_BAKE: '1'}])
-    for (const job of [check, start]) assert.equal(condition(job, context({vars})), false, JSON.stringify(vars));
-  for (const job of [check, start]) assert.equal(condition(job, context({attempt: 2})), false);
+    for (const [job, act] of [[check], [start, 'start'], [missed, 'missed']]) assert.equal(condition(job, context({vars, act})), false, JSON.stringify(vars));
+  for (const [job, act] of [[check], [start, 'start'], [missed, 'missed']]) assert.equal(condition(job, context({attempt: 2, act})), false);
   for (const run of [{event: 'pull_request'}, {head_branch: 'x'}, {head_repository: {full_name: 'fork/r'}}]) assert.equal(condition(check, context({run})), false);
   assert.equal(condition(check, context({run: {event: 'schedule'}})), true);
-  for (const due of ['false', '', undefined]) assert.equal(condition(start, context({due: due ?? null})), false);
+  for (const act of ['wait', 'missed', '', null]) assert.equal(condition(start, context({act})), false);
+  for (const act of ['wait', 'start', '', null]) assert.equal(condition(missed, context({act})), false);
+  assert.deepEqual([missed.permissions, missed.steps.length], [{}, 1]); assert.match(missed.steps[0].run, /^echo "::error::.*"\nexit 1\n$/);
   for (let hour = 0; hour < 24; hour += 1)
-    assert.equal(condition(check, context({run: {created_at: `2026-12-10T${String(hour).padStart(2, '0')}:08:39Z`}})), hour >= FIRST_HOUR && hour <= LAST_HOUR, String(hour));
+    assert.equal(condition(check, context({run: {created_at: `2026-12-10T${String(hour).padStart(2, '0')}:08:39Z`}})), hour >= FIRST_HOUR && hour <= MISSED_HOUR, String(hour));
+  assert.deepEqual([FIRST_HOUR, LAST_HOUR, MISSED_HOUR], [8, 18, 19]);
 });
 
 test('cannot slow or fail the bake, and cannot loop', () => {
@@ -260,7 +320,7 @@ test('cannot slow or fail the bake, and cannot loop', () => {
   }
   assert.ok(!/^\s+workflow_run:/m.test(read(`.github/workflows/${LANE}`)));
   for (const job of Object.values(data.jobs)) assert.ok(job['timeout-minutes'] <= 10);
-  assert.equal(data.jobs.check['continue-on-error'], true, 'a broken check is never read as a sent start');
+  assert.equal(data.jobs.check['continue-on-error'], true, 'a broken check never turns the run red');
   assert.equal(data.jobs.start['continue-on-error'], undefined);
 });
 
