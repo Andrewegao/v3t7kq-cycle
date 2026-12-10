@@ -190,14 +190,16 @@ const reviewText = (value, where) => { if (typeof value !== 'string' || !REVIEW_
 // {schemaVersion: 1, profile, from, to,
 //  files: {<closure path>: {from: <blob|null>, to: <blob|null>, review}},
 //  inventory: {add: [<path>], remove: [<path>]},
-//  digests: {<Atmos guard map name>: {<name>: {path, from: <sha256>, to: <sha256>, fromBlob, toBlob, review}}}}
+//  digests: {<Atmos guard map name>: {<name>: {path, from: <sha256>, to: <sha256>, fromBlob, toBlob, review}}},
+//  mustResolve: [<what must be settled before any staging run of this pin>],
+//  resolved: [<what was settled, by whom and when>]}  (either list may be empty)
 export function readReview(root, path) {
   if (!REVIEW_PATH.test(path ?? '')) throw new Error(`--reviewed must name a file ${REVIEW_DIR}/<name>.json`);
   if (spawnSync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', path], {stdio: 'ignore'}).status !== 0)
     throw new Error(`${path} is not committed: commit the review before re-pinning`);
   let record;
   try { record = JSON.parse(read(root, path)); } catch (error) { throw new Error(`${path} is not valid JSON: ${error.message}`); }
-  exactKeys(record, ['schemaVersion', 'profile', 'from', 'to', 'files', 'inventory', 'digests'], path);
+  exactKeys(record, ['schemaVersion', 'profile', 'from', 'to', 'files', 'inventory', 'digests', 'mustResolve', 'resolved'], path);
   if (record.schemaVersion !== 1 || record.profile !== PROFILE) throw new Error(`${path}: schemaVersion must be 1 and profile ${PROFILE}`);
   for (const key of ['from', 'to']) if (!COMMIT.test(record[key] ?? '')) throw new Error(`${path}: ${key} must be a full Atmos commit`);
   exactKeys(record.files, Object.keys(record.files ?? {}), `${path} files`);
@@ -224,9 +226,14 @@ export function readReview(root, path) {
       reviewText(entry.review, `${path} digests.${map}.${name}.review`);
     }
   }
+  for (const key of ['mustResolve', 'resolved']) {
+    if (!Array.isArray(record[key])) throw new Error(`${path} ${key} must be a list`);
+    record[key].forEach((item, index) => reviewText(item, `${path} ${key}[${index}]`));
+  }
   return record;
 }
 
+const REGULAR_FILE = /^100(?:644|755) blob /;
 const blobId = meta => meta?.split(/\s+/)[2] ?? null;
 const blobSha256 = (atmos, commit, path) => {
   const run = spawnSync('git', ['-C', atmos, 'cat-file', 'blob', `${commit}:${path}`], {maxBuffer: 64 * 1024 * 1024});
@@ -258,7 +265,9 @@ export function verifyReview(atmos, from, to, root, record) {
   }
   for (const path of Object.keys(record.files)) if (!expected.has(path))
     problems.push(`files.${path} is not a changed, added or removed closure file between the pins`);
-  for (const path of add) if (!after.has(path)) problems.push(`inventory.add ${path} does not exist at ${to}`);
+  // The controller is checked out from these files: a record may not carry one away, however exactly it says so.
+  for (const path of nextInventory) if (!REGULAR_FILE.test(after.get(path) ?? ''))
+    problems.push(`controller inventory file ${path} is not a regular file at ${to}`);
   for (const path of sparse) if (!after.has(path)) problems.push(`sparse build path ${path} does not exist at ${to}`);
 
   const guard = git(atmos, ['cat-file', 'blob', `${to}:${RELEASE_GUARD}`], {allowFail: true});
@@ -309,11 +318,11 @@ export function verifyReview(atmos, from, to, root, record) {
     harness.releaseLayerFiles[path] = blobSha256(atmos, to, path);
     if (!harness.releaseLayerFiles[path]) problems.push(`${path} does not exist at ${to}`);
   }
-  if (row?.publicJourneyHarnessSha256) {
-    if (blobSha256(atmos, from, JOURNEY_HARNESS) !== row.publicJourneyHarnessSha256) problems.push(`${FIXTURE}: publicJourneyHarnessSha256 does not match ${JOURNEY_HARNESS} at ${from}`);
-    harness.publicJourneyHarnessSha256 = blobSha256(atmos, to, JOURNEY_HARNESS);
-  }
-  return {problems, inventory: nextInventory, previousInventory: inventory, changed: sortedPaths(expected), digestChanges, harness,
+  if (!row?.publicJourneyHarnessSha256 || blobSha256(atmos, from, JOURNEY_HARNESS) !== row.publicJourneyHarnessSha256)
+    problems.push(`${FIXTURE}: publicJourneyHarnessSha256 does not match ${JOURNEY_HARNESS} at ${from}`);
+  harness.publicJourneyHarnessSha256 = blobSha256(atmos, to, JOURNEY_HARNESS);
+  if (!harness.publicJourneyHarnessSha256) problems.push(`public journey harness ${JOURNEY_HARNESS} does not exist at ${to}`);
+  return {problems, mustResolve: record.mustResolve, resolved: record.resolved, inventory: nextInventory, previousInventory: inventory, changed: sortedPaths(expected), digestChanges, harness,
     unchanged: paths.length - changed.length};
 }
 
@@ -333,6 +342,8 @@ export function verifyAtmos(atmos, from, to, root = ROOT, record = null) {
   if (!master) problems.push(`${MASTER_REF} does not resolve in the Atmos repository (git fetch origin master first)`);
   else if (spawnSync('git', ['-C', atmos, 'merge-base', '--is-ancestor', to, master]).status !== 0)
     problems.push(`${to} is not an ancestor of ${MASTER_REF} (${master}): only merged Atmos master can be pinned`);
+  if (spawnSync('git', ['-C', atmos, 'merge-base', '--is-ancestor', from, to]).status !== 0)
+    problems.push(`${to} does not descend from the pinned ${from}: the pin moves forward only`);
   const {inventory, sparse} = closurePaths(root, from);
   if (!inventory.length || !sparse.length)
     problems.push(`${FIXTURE}: the combined controller inventory (${inventory.length} files) and stagingBuild.paths (${sparse.length}) must both be non-empty`);
@@ -438,7 +449,9 @@ export function rewriteReviewed(files, from, to, {inventory, digestChanges, harn
   if (!row) throw new Error(`${FIXTURE}: no controller inventory at ${to} after the pin swap`);
   row.files = [...inventory];
   if (row.releaseLayerFiles) row.releaseLayerFiles = {...harness.releaseLayerFiles};
-  if (row.publicJourneyHarnessSha256) row.publicJourneyHarnessSha256 = harness.publicJourneyHarnessSha256;
+  for (const value of [...Object.values(harness.releaseLayerFiles), harness.publicJourneyHarnessSha256])
+    if (!SHA256.test(value ?? '')) throw new Error(`${FIXTURE}: refusing to write harness hash ${value}`);
+  row.publicJourneyHarnessSha256 = harness.publicJourneyHarnessSha256;
   out[FIXTURE] = json(fixture);
   let layer = out[LAYER_GUARD];
   const declared = /^export const RELEASE_LAYER_FILES=Object\.freeze\(\{\n((?: '[^'\n]+':'[a-f0-9]{64}',\n)+)\}\);$/m.exec(layer);
@@ -478,6 +491,8 @@ export function checkReviewedWrite(root, atmos, to, {inventory, harness}) {
   if (bakeIntro(bake) !== guardIntro(guard)) problems.push(`${BAKE_INTRO} does not equal Atmos ${GUARD_INTRO} at ${to}`);
   const row = JSON.parse(read(root, FIXTURE)).controllers.find(item => item.pin === to);
   if (JSON.stringify(row?.files) !== JSON.stringify(inventory)) problems.push(`${FIXTURE}: the combined inventory was not written as reviewed`);
+  if (!SHA256.test(row?.publicJourneyHarnessSha256 ?? '') || row.publicJourneyHarnessSha256 !== blobSha256(atmos, to, JOURNEY_HARNESS))
+    problems.push(`${FIXTURE}: publicJourneyHarnessSha256 does not match ${JOURNEY_HARNESS} at ${to}`);
   const layer = Object.fromEntries([...read(root, LAYER_GUARD).matchAll(/^ '([^']+)':'([a-f0-9]{64})',$/gm)].map(match => [match[1], match[2]]));
   if (JSON.stringify(layer) !== JSON.stringify(row?.releaseLayerFiles ?? {}) || JSON.stringify(layer) !== JSON.stringify(harness.releaseLayerFiles))
     problems.push(`${LAYER_GUARD} RELEASE_LAYER_FILES and ${FIXTURE} releaseLayerFiles disagree with the Git blobs at ${to}`);
@@ -556,6 +571,8 @@ export function prSummary({from, to, facts, verified, files, reviewed = null}) {
   return [`Pin the combined UI source to reviewed Atmos ${to.slice(0, 8)}`, '',
     `Moves every reviewed combined-UI pin (profile \`${PROFILE}\`) from ${from.slice(0, 8)} to Atmos master ${to} (${facts.subject}), using \`node tools/ui-source-pin.mjs --set\`${reviewed ? ` --reviewed ${reviewed}` : ''}.`, '',
     checked, '',
+    ...(verified.mustResolve?.length ? ['Must be resolved before any staging run:', ...verified.mustResolve.map(item => `- ${item}`), ''] : []),
+    ...(verified.resolved?.length ? ['Already resolved:', ...verified.resolved.map(item => `- ${item}`), ''] : []),
     `Between pins: ${facts.commits} commits, ${facts.files} files, ${facts.closureFiles} inside the UI closure. Tree ${facts.tree}, committed ${facts.committed}.`, '',
     `Files: ${files.join(', ')}.`, '',
     'Fresh staging qualification remains required.'].join('\n');

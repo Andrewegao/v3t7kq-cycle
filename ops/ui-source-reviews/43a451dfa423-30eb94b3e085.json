@@ -127,5 +127,11 @@
         "review": "Onboarding windows screen. The billing-only next-week Pro row and its pro/proProto import are removed; the row is now an optional nextWeek slot that only the prototype onboarding fills, and ProductionAccountIntro passes nothing. With billing off the row was already absent, so the live screen renders the same and imports nothing from pro/. Safe."
       }
     }
-  }
+  },
+  "mustResolve": [
+    "Pricing page: app/public/pricing/index.html at this commit shows the new Pro prices in every build, while Pro billing is off for this profile. The Atmos fix that keeps the 2026-11-21 page while billing is off is in draft (weatherx-hq/atmos#1191); the pin must move to an Atmos commit that contains it before any staging run."
+  ],
+  "resolved": [
+    "Analytics deletion: app/functions/api/_analytics.ts at this commit permanently deletes old analytics rows (performance samples after 90 days, product sessions and their layer rows after 400 days); nothing at 43a451df deletes them. The owner approved it as written on 2026-12-10."
+  ]
 }
