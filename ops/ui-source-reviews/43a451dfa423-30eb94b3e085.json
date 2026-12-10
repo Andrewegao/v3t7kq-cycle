@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "43a451dfa423600c1bbe376ce3c0f26ce491a769",
+  "to": "30eb94b3e08519c17108c0ba2f620b86ed50cd30",
+  "files": {
+    ".gitignore": {
+      "from": "c10c50205691bd5caf8d8e89adf28395d70301d3",
+      "to": "d5371916444479a14e78f2621388c72a56b7ba28",
+      "review": "Sparse build path. Three ignore lines added, nothing removed: ops/logs/bake-degraded.json (40838545a0, whole-bake report), data/.value-gate/ (27663e0f5d, value-gate reports) and data/.hindcast_cache/ (1353b0e649, buoy hindcast cache). All three are bake-side local outputs outside app/public. In the four-path staging build tree this file only tells Git what to ignore; no candidate byte, published path or release step depends on it. Safe for the main-site release."
+    },
+    "app/e2e/layer-switch-surface.mjs": {
+      "from": "a69a690e044435b2cbfb211abef3f0fec1ca3c86",
+      "to": "457df71c732d1fc0bc45be807672242c7743b0a3",
+      "review": "Release layer harness helper (imported by layer-switch-tint.mjs, which is unchanged). One change, 072fc240e2 (2026-11-24): compactionSeedProof no longer insists that the one-shot Cloud layer receipt belongs to the current overlay generation, because a later apply of the same Cloud intent commits a newer generation with no receipt of its own and the old proof then waited forever. It now accepts a receipt of an earlier generation of the same intent only if that generation's Deck draw is proven (deck-before, deck-after and an accepted receipt-flush all stamped with it) and, when the current generation is newer, also requires a proven draw of the current generation before it reads textures. The identity match (model, run, base, cursor, idle swap) is unchanged and no assertion is removed; the evidence object gains receiptDraw. Test harness only, never in the candidate. Its SHA-256 in RELEASE_LAYER_FILES and the fixture is re-derived from this blob by tools/ui-source-pin.mjs. Safe: it fixes a false wait and keeps a paint proof for the generation whose textures are read."
+    },
+    "app/e2e/staging-account-qualification.mjs": {
+      "from": "f0bbb50832e8cb52541bae9d1e0d0ab72159703e",
+      "to": "a9bbc860101b407d1a6f8c1e1a974610298054b5",
+      "review": "Staging account qualification harness. 0095d07bdf and 8665494c89 (2026-11-23/24) only add exports: restCatalogAbortWarning, restCatalogAbortReason, REST_CATALOG_ABORT_REASONS and expectedRestCatalogAbort (the by-design superseded and connectivity aborts), which account-lifecycle.mjs, a different journey that is not in this inventory, imports. This harness itself still calls only expectedRestCatalogDeadlineAbort, whose rule is unchanged: its recovery test moved word for word into restCatalogRecovered. The other edits are comments. So what this controller accepts or refuses does not change. Safe."
+    },
+    "app/package.json": {
+      "from": "aab615bc1333fab424ba1fe759328b93b786da70",
+      "to": "1f434aadc49e1e397b8bb6f11d557ed6e4d4edb5",
+      "review": "Controller-inventory file (the qualify and promote jobs run npm ci from the controller's app). Runtime dependencies: + @mapbox/mapbox-gl-rtl-text 0.4.0 (exact; MapLibre RTL label plugin, served from /assets via ?url, eafe650970), + d3-shape ^3.2.1 (desk Sea wave chart, desk is off in Lab), - cmdk (its only user, the removed command palette, a124ab6d1a), zod ^4.6.5 -> ^4.6.7 (2d67d67012, GHSA-mrhx-c7xc-m3w5). Dev: vitest and coverage 4.1.8 -> 4.1.12, + @types/d3-shape. Scripts added: build:sea, build:air, boundaries:desk, size:desk; build, prebuild and build:bundle are unchanged, so the Lab build command bake runs (npm run build) is the same. Playwright, pngjs and pixelmatch (the external packages the controller needs) are unchanged. Safe."
+    },
+    "app/package-lock.json": {
+      "from": "19740b5225f057e2ec2ee490b0a6de9b714a9a1a",
+      "to": "7483d3584d0fbb5c648d50a84252aac38c55fc8d",
+      "review": "Lockfile v3 to v3, every resolved URL on registry.npmjs.org. Non-dev changes: + @mapbox/mapbox-gl-rtl-text 0.4.0 (BSD-2-Clause), + d3-shape 3.2.1 and d3-path 3.1.1 (ISC), zod 4.6.5 -> 4.6.7, js-yaml 4.3.1 -> 4.3.2, and build-time browser data (browserslist 4.29.6, caniuse-lite, baseline-browser-mapping, electron-to-chromium, node-releases, update-browserslist-db); - cmdk and its Radix, react-remove-scroll and helper dependencies (26 runtime packages in all). The rest is dev only (vitest 4.1.12 and friends). The set of packages with install scripts is identical at both pins. Playwright 1.61.1, pngjs 7.0.0 and pixelmatch 7.2.0, the external packages the controller needs, are unchanged. Safe."
+    },
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "328b190e6a72dad0e82bff9c428e9ae1bb8ac397",
+      "to": "abfcd42cde3d19096c015aca2e2164c8c7ca10ee",
+      "review": "The Atmos build guard the release build runs. (1) Lab Pro billing: a separate profile production-pro-billing-v1 (ATMOS_PRODUCTION_PRO_PROFILE) with its own admitted and refused module lists; under it, and only with VITE_PRO_BILLING=1, the intro, ru/kk beta and Wind100 may stack. Without that profile any public build with VITE_PRO_BILLING not 0 now throws (new check), and the combined profile sets VITE_PRO_BILLING=0, so Pro stays compiled out. The refusal of prototype Pro modules keeps the same list and is relaxed only under that profile. ACCOUNT_PATHS gains four billing endpoints: the guard requires every listed path to be present in the account bundle, where they are methods of the one platformApi object, and nothing in a billing-off build calls them. (2) assertProductCommerceIsolation: Sea and Air builds must keep account, Pro and Road off; it returns at once for Lab. (3) Learned correction (M2): production learned builds need ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE=1 plus the pinned live host, and FUSION_LEARNED_LIVE_HOST is null at this commit, so any production learned build throws; VITE_FUSION_AIFS_MEMBER and VITE_FUSION_LEARNED join the public qualification-flag refusals. (4) Five reviewed digests moved (client.ts, session.ts, PlatformAccount.tsx, Watch.tsx, Windows.tsx; see digests). For the combined profile's exact environment every new branch is either skipped or stricter. Safe."
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "97af30cded001d07a96818bf78612d66031276e6",
+      "to": "7824530c0bdc25c3ab40aab516a96a0322ceb099",
+      "review": "Sparse build path and controller inventory. Legacy (Lab) receipts keep the same schemaVersion 1 fields in the same order; the shell digest is computed the same way. New: (a) --edition-staging/--edition-production sea|air modes, which dynamically import ./edition-staging-receipt.mjs and ./edition-production.mjs only when that argv flag is given; bake calls it as 'build-release-receipt.mjs DIST OUTPUT' (tools/ui-release.mjs), so the four-path sparse tree still suffices (run from exactly those four paths at this commit: receipt and --verify succeed). (b) proRelease, recorded only under production-pro-billing-v1; a public build with billing on and no Pro profile throws; billing UI evidence must be false without it, as before. (c) fusionLearned, recorded only with ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE=1 and the pinned live host, which is null here; VITE_FUSION_LEARNED, VITE_FUSION_AIFS_MEMBER, VITE_FUSION_LEARNED_ORIGIN and ATMOS_FUSION_LEARNED_STAGING_RELEASE join the production account profile's forbidden lists. (d) the reviewed account and onboarding digests mirror the guard. (e) a non-edition build that contains assets/sea-planner-data or an edition evidence file is refused. The writers of both commits gave the same receipt for the same local fixture (release id and build time aside). For the combined profile the checks are equal or stricter. Safe."
+    },
+    "ops/release/edition-production.mjs": {
+      "from": null,
+      "to": "39b41abd57eece160be98f48a09948a87501b742",
+      "review": "Joins the inventory: build-release-receipt.mjs imports it dynamically in --edition-production mode, and test-build-release-receipt.mjs copies it into its fixture repository. Sea and Air public shell helpers (2432683c6f): assertSource (exact clean Atmos HEAD), installProductionOverlay (runs ops/release/build-edition-preview-functions.mjs, production edition build only, not reached by the Lab receipt or by the fixture suite) and overlayDigests. Imports only node: built-ins. Never loaded by a Lab build or verify. Present in the controller's sparse selection (ops/). Safe."
+    },
+    "ops/release/edition-staging-receipt.mjs": {
+      "from": null,
+      "to": "5d10797faa619251a552933b1cbc00707d3a7341",
+      "review": "Joins the inventory: build-release-receipt.mjs imports it dynamically in either edition mode, and test-build-release-receipt.mjs copies it into its fixture repository. Sea and Air staging receipt helpers (2bf2187be9, 2432683c6f, 0bb5a10e47): staging profile and purpose, edition evidence and the Sea preview forecast check. Imports only node: built-ins. Never loaded by a Lab build or verify. Present in the controller's sparse selection (ops/). Safe."
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "bee5774b9f17b9b0a8c4732a80ac93eb7f235a16",
+      "to": "735ab278244921c61c6cfbfa7d500b5e03196919",
+      "review": "Controller fixture suite. Additive (six lines removed: one import line and the five old digest values): new cases for the Pro billing profile (its module list must equal the guard's; billing UI is refused outside it), the learned live host pin and shape (receipt and guard must agree; both are null at this commit), Sea and Air edition staging and production receipts in a clean copied repository, and the moved account and onboarding digests. Passed at this commit from the controller's sparse selection (node ops/release/test-build-release-receipt.mjs, 2026-12-10, with the other four fixture suites). Test only. Safe."
+    },
+    "ops/release/test-production-verifiers.mjs": {
+      "from": "eb11b0f10bd2ddcd9453e1216527bd97a1eb888d",
+      "to": "0cd1ef8d58f0c4620be6ee0e1f0f2008468729ac",
+      "review": "Controller fixture suite, run by ui-staging.yml before the Weather Lab gate. Adds cases for the tides identity change in verify-platform-production.sh (catalog-served passes, whole-release passes, a response with neither fails in candidate and rollback phases) and for the Road verifier (anonymous probes, the named failing check for data 404 and access-gate breakage in every phase). Test only; passed at this commit from the sparse selection. Safe."
+    },
+    "ops/release/verify-platform-production.sh": {
+      "from": "b99f74fe693ca2bba655f4559a8040ea2714fa13",
+      "to": "c27d7b963acd90e22b610c631c89d062b2f24958",
+      "review": "Production and rollback verifier. One change (86bc1b9cc8): the data probe accepts X-WeatherX-Catalog or X-WeatherX-Release with a non-empty value, where it used to require an X-WeatherX-Release line. Live tides are now catalog-served and carry X-WeatherX-Catalog, so the old line would fail the production soak on the pinned tides route. A response with neither header still fails, and an empty value now also fails. Safe and needed for the next production promotion."
+    },
+    "platform/edge/package.json": {
+      "from": "0dc6e95af4e35ad984bb069cb62ce102c63bf7ed",
+      "to": "7136988ae32f4641dba07884966d8d30bbd08cd7",
+      "review": "Sparse build path and controller inventory (the build and qualify jobs npm ci it for Wrangler). wrangler stays 4.144.0 and miniflare is unchanged. Changes: zod ^4.6.5 -> ^4.6.7 (GHSA-mrhx-c7xc-m3w5), vitest 4.1.11 -> 4.1.12 (dev), new scripts test:pro-features-runtime, test:money-path-runtime, types:fusion-learned-staging, and deploy:production now runs scripts/guard-production-deploy.sh (bb1dc61b63; bake never runs it). Nothing the UI release runs from this file changes. Safe."
+    },
+    "platform/edge/package-lock.json": {
+      "from": "8df539e27002e7a76192e836476b6864330fcb91",
+      "to": "cd84248d1ef93434ecd3d89411153d4c0fd0a32c",
+      "review": "Lockfile v3 to v3, registry.npmjs.org only. The one non-dev change is zod 4.6.5 -> 4.6.7. Everything else is dev only: vitest 4.1.12, vite 8.3.8, rolldown 1.2.19 and its platform bindings, plus six new optional wasm32-wasi dev packages that come with rolldown 1.2.19. wrangler and miniflare resolve to the same versions. No new install scripts. Safe."
+    }
+  },
+  "inventory": {
+    "add": [
+      "ops/release/edition-production.mjs",
+      "ops/release/edition-staging-receipt.mjs"
+    ],
+    "remove": []
+  },
+  "digests": {
+    "STAGING_ACCOUNT_SOURCE_SHA256": {
+      "client.ts": {
+        "path": "app/src/platform/client.ts",
+        "from": "a06ec9e7d56551dae4fbf07ae552cf296365e5749d5c7e9f47b080f481588f1a",
+        "to": "5e92d1ca5cc17937723cc680a49b3f49beb31573964b97e4d1779abaf1cc27d6",
+        "fromBlob": "2b153da753c851be242466b970ccc02eb01606b4",
+        "toBlob": "9a35ed41b2e04fa649d43f5cd9b24c69d9913349",
+        "review": "Account client. pointSeriesCall gets a 12 s link-relative stall window and at most one repeat of the same /api/v1/point-series/ URL after a stall, dropped connection or uncoded 408/425/5xx (#880; user-visible: slow links retry a stalled point read). Pro billing additions (#898, 11-27): an optional validated user.pro view, plan and currency bodies on the two existing checkout calls, and four billing calls (checkout/confirm, restore, subscription cancel/resume) that only billing UI calls. With VITE_PRO_BILLING=0 nothing calls them. Safe with billing off."
+      },
+      "session.ts": {
+        "path": "app/src/platform/session.ts",
+        "from": "9896c3b9382f5a64e2bad0d43c298c2a4af670cb3e645874d08629caf343e6b3",
+        "to": "571f26de7db5783b848555639f9eb60e2aceed3c9effab040e378feb6025d9ba",
+        "fromBlob": "fa1abe0b554e6a4c24ac0a20937b87a4bcbbd5b0",
+        "toBlob": "a171ceea947d33b44a68ef339cb873c9f707a5f0",
+        "review": "Account session store. Cross-tab sign-in and sign-out over BroadcastChannel wx-account with a localStorage fallback, a fresh /me read after a back-forward cache return or a hidden-tab read, and timers at a scheduled pass start or paid access end (user-visible: sign-out spreads across tabs). Billing return handling (Checkout session confirm polling, billing=portal) runs only inside markPlatformBillingReturn, which PlatformAccount.tsx calls only when VITE_PRO_BILLING=1; a billing-off build strips the billing and attempt query and calls nothing. No new import, no new endpoint outside billing. Safe with billing off."
+      },
+      "PlatformAccount.tsx": {
+        "path": "app/src/platform/PlatformAccount.tsx",
+        "from": "e5ecfde7cddb409fdf6786c98eabf29227ea582e4e0a089bac5bbb2e529e993e",
+        "to": "7f2f1f8e6b46887ef8a1d99b35e9d375b2b246e163da790364fd9b12cb13f6ed",
+        "fromBlob": "e27f7f4093c47333e7603c719837e989b4efec9c",
+        "toBlob": "de581f4a3a27ac848b952fa83bcb58296b3c3d78",
+        "review": "Account panel. Copy for three refusal codes the platform returns (invalid_email, rate_limited, too_many_attempts), identity-safe operations across peer-tab account changes, and billing-on rows for a VITE_PRO_BILLING=1 build. billingBuildEnabled is a module constant from VITE_PRO_BILLING, so with billing off the plan row, purchase notes, Manage billing, Compare plans and Refunds stay folded out. Safe with billing off."
+      }
+    },
+    "PRODUCTION_ONBOARDING_SOURCE_SHA256": {
+      "onboarding/screens/Watch.tsx": {
+        "path": "app/src/onboarding/screens/Watch.tsx",
+        "from": "4892cf332475d388272ce54a11c886f0e11104f3aeed07c960dd1edf1c27beb2",
+        "to": "2c231126c924696f030977e26d09036accbd714d225bf5e8c88dad441b932cd9",
+        "fromBlob": "e902b3024a63ad741760fbead901cca0e89ca6cd",
+        "toBlob": "a17013bde9a0569e49a15c98786cea58bcfd0d83",
+        "review": "Onboarding screen 6. Behind a module-local VITE_PRO_BILLING constant: with billing on the sample header reads WeatherX sample email, the primary reads Continue and no notification permission is asked. With billing off (the combined profile) the header, button and permission request are exactly as before. Safe."
+      },
+      "onboarding/screens/Windows.tsx": {
+        "path": "app/src/onboarding/screens/Windows.tsx",
+        "from": "f6590d28b811adc7c5f660ac115e7d445b98e2259b77546087b134205ed87dfa",
+        "to": "2c8b06ab7c8e62fbafe32de675b320ec90c9e2e5cf76911090142ce7fe7bb009",
+        "fromBlob": "bdd4799e345b4629000b603b8c4a13b9c7b5d258",
+        "toBlob": "77a5b4557b75db44027d1c8337ba9d3e000bb722",
+        "review": "Onboarding windows screen. The billing-only next-week Pro row and its pro/proProto import are removed; the row is now an optional nextWeek slot that only the prototype onboarding fills, and ProductionAccountIntro passes nothing. With billing off the row was already absent, so the live screen renders the same and imports nothing from pro/. Safe."
+      }
+    }
+  }
+}
