@@ -18,10 +18,11 @@ import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, creat
   readTree, validateFiles, seal, unseal, restore, eligibleRun } from './ui-candidate.mjs';
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
-import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
+import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
 import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
+import {FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment} from './ui-public-combined-learned.mjs';
 import {REQUIRED_DATA_PATH,requireStagingData} from './ui-required-data-preflight.mjs';
 import {assertCombinedSource} from './ui-combined-source-guard.mjs';
 
@@ -38,7 +39,7 @@ const GUARD_SUCCESS_RECEIPT_MAX_BYTES = 4096;
 const CORE_CATALOG_MODELS = ['ecmwf','gfs'];
 export const POLICY_FILES = ['.github/workflows/ui-staging.yml', '.github/workflows/ui-staging-tc.yml', '.github/workflows/ui-release.yml',
   'tools/ui-candidate.mjs', 'tools/ui-build-transfer.mjs', 'tools/ui-app-test-receipt.mjs', 'tools/ui-release.mjs', 'tools/ui-verify.sh', 'tools/ui-npx.sh',
-  'tools/ui-release-profile-preflight.mjs','tools/ui-public-locale-beta.mjs','tools/ui-public-combined.mjs',
+  'tools/ui-release-profile-preflight.mjs','tools/ui-public-locale-beta.mjs','tools/ui-public-combined.mjs','tools/ui-public-combined-learned.mjs',
   'tools/ui-combined-source-guard.mjs','tools/ui-weather-feed-baseline.mjs',
   'tools/ui-release-layer-guard.mjs','tools/ui-layer-diagnostics.mjs','tools/ui-layer-diagnostics-browser.txt','tools/ui-layer-paint-proof.mjs',
   'tools/production-account-contract.mjs','tools/production-account-trust-policy.mjs','tools/production-account-release.mjs','tools/production-account-execution.mjs',
@@ -547,8 +548,11 @@ function sourceIdentity(profile) {
     'public RU/KK beta source must equal the reviewed master SHA');
   if (requiredSourceGuard(profile)) git(['merge-base','--is-ancestor',requiredSourceGuard(profile),'HEAD'], SOURCE);
 }
+// The learned values (and their origin) come only from the host pinned in tools/ui-public-combined-learned.mjs.
 export function receiptVerificationEnvironment(profile,env=process.env){
   validateProfile(profile);
+  // Stops here, before any build, while the live host is unpinned.
+  const fusionLearned=publicCombinedLearnedProfile(profile)?fusionLearnedBuildEnvironment():{};
   const wind100=resolveWind100BuildPin(profile,env);
   const core=coreReleaseProfile(profile);
   const productionAccount=accountServingProductionProfile(profile);
@@ -564,7 +568,7 @@ export function receiptVerificationEnvironment(profile,env=process.env){
     VITE_FUSION_V2_PREVIEW_TARGET_KEY:'',VITE_FUSION_V2_PREVIEW_VALID_TIME_MS:'',
     VITE_FUSION_V2_MAP:'0',VITE_FUSION_V2_MAP_ORIGIN:'',VITE_FUSION_V2_MAP_GENERATION_SHA256:'',
   }:{};
-  return {...env,...productionAccountEnvironment,ATMOS_PUBLIC_RELEASE:profile.stagingOnly?'0':'1',ATMOS_STAGING_EXPERIMENT_RELEASE:profile.stagingOnly?'1':'0',
+  const result={...env,...productionAccountEnvironment,ATMOS_PUBLIC_RELEASE:profile.stagingOnly?'0':'1',ATMOS_STAGING_EXPERIMENT_RELEASE:profile.stagingOnly?'1':'0',
     ATMOS_STAGING_RELEASE_ROSTER:core?'1':'0',ATMOS_STAGING_ACCOUNT_PROFILE:profile.stagingAccount?'staging-account-v1':'',
     ATMOS_PRODUCTION_ACCOUNT_PROFILE:productionAccount?PRODUCTION_ACCOUNT_APPROVAL:'',
     ATMOS_PUBLIC_LOCALE_BETA_RELEASE:publicLocaleBeta?'1':'0',VITE_LOCALE_BETA:publicLocaleBeta?'1':'0',
@@ -577,6 +581,10 @@ export function receiptVerificationEnvironment(profile,env=process.env){
     VITE_STAGING_WIND100_DYNAMIC:wind100?.dynamic===true?'1':'',
     VITE_STAGING_WIND100_CATALOG_ID:wind100?.catalogId??'',VITE_STAGING_WIND100_RUN_ID:wind100?.runId??'',
     VITE_STAGING_WIND100_SELECTION_SHA256:wind100?.selectionSha256??''};
+  // The ambient environment is passed through, so a learned name left in it would reach the build. Remove every
+  // one for every profile; only public-combined-learned-v1 gets the four values back, with the pinned origin.
+  for(const key of FUSION_LEARNED_ENVIRONMENT_NAMES)delete result[key];
+  return Object.assign(result,fusionLearned);
 }
 export function publicBuildEnvironment(profile,selection,env=process.env) {
   validateProfile(profile);
@@ -743,7 +751,8 @@ async function receiveBuild() {
   // Candidate source is absent. Treat every artifact file as opaque data, never execute it.
   restore(c,resolve(process.env.RUNNER_TEMP,'ui-stage-dist'));save(stateFile(),c);
 }
-function environment(c) {
+// The deploy guard's environment: the cleaned receipt-verification environment, never the job's own.
+export function environment(c) {
   const r = validateCandidate(c);
   const receiptEnv=receiptVerificationEnvironment(c.profile,process.env);
   const adapters=resolve(process.env.RUNNER_TEMP,'ui-upload-bin'); mkdirSync(adapters,{recursive:true,mode:0o700});

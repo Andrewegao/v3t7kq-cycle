@@ -5,10 +5,11 @@ import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:
 import { lstatSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import {BASELINE_PROFILE,validateProfile,validateCandidateSelection,validateCandidateTcSelection,requireUiProductionProfile,
-  productionAccountProfile,publicLocaleBetaProfile,publicCombinedProfile,staticCompressionProfile,tcGuidanceProfile,validateWind100BuildProfile} from './ui-staging-models.mjs';
+  productionAccountProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,staticCompressionProfile,tcGuidanceProfile,validateWind100BuildProfile} from './ui-staging-models.mjs';
 import {LANE_B_CONTRACT} from './production-account-contract.mjs';
 import {PUBLIC_LOCALE_BETA_ATMOS_SHA,PUBLIC_LOCALE_BETA_RECEIPT,assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {PUBLIC_COMBINED_ATMOS_SHA,assertPublicCombinedReady,validateCombinedBuild} from './ui-public-combined.mjs';
+import {fusionLearnedBuildReceipt} from './ui-public-combined-learned.mjs';
 import {validateCompressionFiles} from './ui-static-compression.mjs';
 import {requireAppTestQualification} from './ui-app-test-receipt.mjs';
 
@@ -196,7 +197,8 @@ export function validateCandidate(candidate) {
   if(publicCombinedProfile(candidate.profile)){
     assertPublicCombinedReady();
     assert.equal(candidate.sourceSha,PUBLIC_COMBINED_ATMOS_SHA,'combined production Lab source differs from reviewed pin');
-    validateCombinedBuild(receipt,candidate.files);
+    validateCombinedBuild(receipt,candidate.files,
+      publicCombinedLearnedProfile(candidate.profile)?fusionLearnedBuildReceipt():null);
   }else if(publicLocaleBetaProfile(candidate.profile)){
     assertPublicLocaleBetaReady();
     assert.equal(candidate.sourceSha,PUBLIC_LOCALE_BETA_ATMOS_SHA,'public RU/KK beta source differs from reviewed pin');

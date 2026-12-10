@@ -12,6 +12,7 @@ import {
 } from './production-account-contract.mjs';
 import {PUBLIC_LOCALE_BETA_REQUEST,PUBLIC_LOCALE_BETA_APPROVAL,assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {PUBLIC_COMBINED_REQUEST,PUBLIC_COMBINED_APPROVAL,PUBLIC_COMBINED_WIND100_RECEIPT,assertPublicCombinedReady} from './ui-public-combined.mjs';
+import {PUBLIC_COMBINED_LEARNED_REQUEST,PUBLIC_COMBINED_LEARNED_APPROVAL,FUSION_LEARNED_RECEIPT,fusionLearnedLiveOrigin} from './ui-public-combined-learned.mjs';
 
 export {PRODUCTION_ACCOUNT_APPROVAL,PRODUCTION_ACCOUNT_REQUEST,PUBLIC_LOCALE_BETA_REQUEST,PUBLIC_LOCALE_BETA_APPROVAL};
 
@@ -42,6 +43,10 @@ export const PUBLIC_LOCALE_BETA_PROFILE=Object.freeze({...PRODUCTION_ACCOUNT_PRO
   publicLocaleBeta:PUBLIC_LOCALE_BETA_APPROVAL});
 export const PUBLIC_COMBINED_PROFILE=Object.freeze({...PUBLIC_LOCALE_BETA_PROFILE,
   productionWind100Intro:PUBLIC_COMBINED_WIND100_RECEIPT});
+// The combined profile plus the learned correction on the live site (task M4). A distinct profile, so today's
+// combined profile keeps its exact identity. Switched off until the live tables host is pinned.
+export const PUBLIC_COMBINED_LEARNED_PROFILE=Object.freeze({...PUBLIC_COMBINED_PROFILE,
+  fusionLearned:FUSION_LEARNED_RECEIPT});
 // TC release flags require account=0. Keep this separate from the existing account-enabled
 // staging profile and qualify it only as an isolated, non-deployed build artifact.
 export const TC_RELEASE_PROFILE=Object.freeze({...CORE_RELEASE_PROFILE,tcGuidance:TC_APPROVAL,tcSelectionSha256:TC_SELECTION_SHA256});
@@ -92,7 +97,8 @@ export function resolveWind100BuildPin(profile,env={}){
   assert.ok(dynamic===''||dynamic==='true','protected staging Wind100 dynamic presentation approval must be exactly true or empty');
   return dynamic==='true'?Object.freeze({...pin,dynamic:true}):pin;
 }
-// The four exact profiles a production promotion may name (ui-release.yml choices).
+// The four exact profiles a production promotion may name (ui-release.yml choices). These are also the only
+// profiles automatic promotion may be armed with: public-combined-learned-v1 is deliberately not listed.
 export const RELEASE_PROFILES=Object.freeze(['none','production-account-billing-v1',
   'production-account-ru-kk-beta-v1','production-account-ru-kk-wind100-onboarding-v2']);
 export const DEFAULT_SELECTION_REQUEST='default';
@@ -108,8 +114,18 @@ export function resolveDispatchSelection(requested,autoPromoteEnabled,autoPromot
   return autoPromoteProfile;
 }
 export function resolveSelectionRequest(requested='approved',approved,approvedCore,approvedStaticCompression,approvedAccount,approvedTc,approvedProductionAccount,options={}){
-  assert.ok(requested==='approved'||requested==='none'||requested===CORE_RELEASE_REQUEST||requested===STATIC_COMPRESSION_REQUEST||requested===ACCOUNT_CORE_REQUEST||requested===TC_RELEASE_REQUEST||requested===PRODUCTION_ACCOUNT_REQUEST||requested===PUBLIC_LOCALE_BETA_REQUEST||requested===PUBLIC_COMBINED_REQUEST||HASH.test(requested??''),'invalid staging selection request');
+  assert.ok(requested==='approved'||requested==='none'||requested===CORE_RELEASE_REQUEST||requested===STATIC_COMPRESSION_REQUEST||requested===ACCOUNT_CORE_REQUEST||requested===TC_RELEASE_REQUEST||requested===PRODUCTION_ACCOUNT_REQUEST||requested===PUBLIC_LOCALE_BETA_REQUEST||requested===PUBLIC_COMBINED_REQUEST||requested===PUBLIC_COMBINED_LEARNED_REQUEST||HASH.test(requested??''),'invalid staging selection request');
   if(requested==='none')return 'none';
+  if(requested===PUBLIC_COMBINED_LEARNED_REQUEST){
+    fusionLearnedLiveOrigin();
+    assert.equal(approvedProductionAccount,PRODUCTION_ACCOUNT_APPROVAL,'protected production account profile approval required');
+    assert.equal(options.approvedPublicLocaleBeta,PUBLIC_LOCALE_BETA_APPROVAL,'protected public RU/KK beta profile approval required');
+    assert.equal(options.approvedPublicCombined,PUBLIC_COMBINED_APPROVAL,'protected combined public profile approval required');
+    assert.equal(options.approvedPublicCombinedLearned,PUBLIC_COMBINED_LEARNED_APPROVAL,'protected learned combined public profile approval required');
+    assertLaneBContractReady(options);
+    assertPublicCombinedReady();
+    return PUBLIC_COMBINED_LEARNED_REQUEST;
+  }
   if(requested===PUBLIC_COMBINED_REQUEST){
     assert.equal(approvedProductionAccount,PRODUCTION_ACCOUNT_APPROVAL,'protected production account profile approval required');
     assert.equal(options.approvedPublicLocaleBeta,PUBLIC_LOCALE_BETA_APPROVAL,'protected public RU/KK beta profile approval required');
@@ -162,6 +178,7 @@ export function profileFor(selection='none'){
   if(selection===PRODUCTION_ACCOUNT_REQUEST)return PRODUCTION_ACCOUNT_PROFILE;
   if(selection===PUBLIC_LOCALE_BETA_REQUEST)return PUBLIC_LOCALE_BETA_PROFILE;
   if(selection===PUBLIC_COMBINED_REQUEST)return PUBLIC_COMBINED_PROFILE;
+  if(selection===PUBLIC_COMBINED_LEARNED_REQUEST)return PUBLIC_COMBINED_LEARNED_PROFILE;
   if(selection===CORE_RELEASE_REQUEST)return CORE_RELEASE_PROFILE;
   if(selection===ACCOUNT_CORE_REQUEST)return ACCOUNT_CORE_PROFILE;
   if(selection===STATIC_COMPRESSION_REQUEST)return STATIC_COMPRESSION_PROFILE;
@@ -169,6 +186,7 @@ export function profileFor(selection='none'){
 }
 export function validateProfile(profile){
   if(profile?.tcGuidance!==undefined||profile?.tcSelectionSha256!==undefined){assert.deepEqual(profile,TC_RELEASE_PROFILE);return profile;}
+  if(profile?.fusionLearned!==undefined){assert.deepEqual(profile,PUBLIC_COMBINED_LEARNED_PROFILE);return profile;}
   if(profile?.productionWind100Intro!==undefined){assert.deepEqual(profile,PUBLIC_COMBINED_PROFILE);return profile;}
   if(profile?.publicLocaleBeta!==undefined){assert.deepEqual(profile,PUBLIC_LOCALE_BETA_PROFILE);return profile;}
   if(profile?.productionAccount!==undefined||profile?.accountContractSha256!==undefined){assert.deepEqual(profile,PRODUCTION_ACCOUNT_PROFILE);return profile;}
@@ -185,6 +203,8 @@ export function validateProfile(profile){
 export function productionAccountProfile(profile){validateProfile(profile);return profile.productionAccount===PRODUCTION_ACCOUNT_APPROVAL&&profile.publicLocaleBeta===undefined;}
 export function publicLocaleBetaProfile(profile){validateProfile(profile);return profile.publicLocaleBeta===PUBLIC_LOCALE_BETA_APPROVAL;}
 export function publicCombinedProfile(profile){validateProfile(profile);return profile.productionWind100Intro===PUBLIC_COMBINED_WIND100_RECEIPT;}
+// Also a combined profile: every combined source, transaction, journey and sidecar check applies to it unchanged.
+export function publicCombinedLearnedProfile(profile){validateProfile(profile);return profile.fusionLearned===FUSION_LEARNED_RECEIPT;}
 export function accountServingProductionProfile(profile){return productionAccountProfile(profile)||publicLocaleBetaProfile(profile);}
 export function profileDigest(profile){return digest(Buffer.from(canonical(validateProfile(profile))));}
 export function requireProductionProfile(profile){
@@ -196,6 +216,7 @@ export function requireProductionProfile(profile){
 }
 export function requireUiProductionProfile(profile){
   validateProfile(profile);
+  if(publicCombinedLearnedProfile(profile))fusionLearnedLiveOrigin();
   if(publicCombinedProfile(profile)){
     assertPublicCombinedReady();
     return profile;
@@ -291,6 +312,10 @@ export function requireStagingApproval(candidate,env,now=Date.now(),options={}){
   if(productionAccountProfile(expected)){
     assert.equal(env.UI_PRODUCTION_ACCOUNT_PROFILE_APPROVED,PRODUCTION_ACCOUNT_APPROVAL,'protected production account profile approval required');
     assertLaneBContractReady(options);
+  }
+  if(publicCombinedLearnedProfile(expected)){
+    fusionLearnedLiveOrigin();
+    assert.equal(env.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,PUBLIC_COMBINED_LEARNED_APPROVAL,'protected learned combined public profile approval required');
   }
   if(publicCombinedProfile(expected)){
     assert.equal(env.UI_PUBLIC_COMBINED_PROFILE_APPROVED,PUBLIC_COMBINED_APPROVAL,'protected combined public profile approval required');
