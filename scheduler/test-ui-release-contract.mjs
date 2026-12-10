@@ -555,10 +555,10 @@ assert.deepEqual(ui.split('        options:\n')[1].split('\n  workflow_run:')[0]
   const learned = await readFile(new URL('../tools/ui-public-combined-learned.mjs', import.meta.url), 'utf8');
   assert.equal((learned.match(/^export const FUSION_LEARNED_LIVE_HOST = (?:null|'[a-z0-9.-]+');$/gm) ?? []).length, 1,
     'the live learned tables host is one pinned line (null while the profile is switched off)');
-  assert.doesNotMatch(learned, /process\.env|fetch\(/, 'the live host is a pinned constant, never read from outside');
+  assert.doesNotMatch(learned, /\bprocess\b|globalThis|fetch\(/, 'the live host is a pinned constant, never read from outside');
   const models = await readFile(new URL('../tools/ui-staging-models.mjs', import.meta.url), 'utf8');
   const armable = models.split('export const RELEASE_PROFILES=Object.freeze([')[1].split(']);')[0];
-  assert.doesNotMatch(armable, /learned/, 'automatic promotion can never be armed with the learned profile');
+  assert.doesNotMatch(armable, /learned/i, 'automatic promotion can never be armed with the learned profile');
 }
 
 console.log('independent UI release workflow contract: ok');

@@ -22,7 +22,7 @@ import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLoc
 import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
-import {FUSION_LEARNED_LIVE_HOST,FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment} from './ui-public-combined-learned.mjs';
+import {FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment} from './ui-public-combined-learned.mjs';
 import {REQUIRED_DATA_PATH,requireStagingData} from './ui-required-data-preflight.mjs';
 import {assertCombinedSource} from './ui-combined-source-guard.mjs';
 
@@ -548,11 +548,11 @@ function sourceIdentity(profile) {
     'public RU/KK beta source must equal the reviewed master SHA');
   if (requiredSourceGuard(profile)) git(['merge-base','--is-ancestor',requiredSourceGuard(profile),'HEAD'], SOURCE);
 }
-// The last argument exists for tests only; every release path passes nothing and gets the pinned live host.
-export function receiptVerificationEnvironment(profile,env=process.env,fusionLearnedLiveHost=FUSION_LEARNED_LIVE_HOST){
+// The learned values (and their origin) come only from the host pinned in tools/ui-public-combined-learned.mjs.
+export function receiptVerificationEnvironment(profile,env=process.env){
   validateProfile(profile);
   // Stops here, before any build, while the live host is unpinned.
-  const fusionLearned=publicCombinedLearnedProfile(profile)?fusionLearnedBuildEnvironment(fusionLearnedLiveHost):{};
+  const fusionLearned=publicCombinedLearnedProfile(profile)?fusionLearnedBuildEnvironment():{};
   const wind100=resolveWind100BuildPin(profile,env);
   const core=coreReleaseProfile(profile);
   const productionAccount=accountServingProductionProfile(profile);
@@ -586,14 +586,14 @@ export function receiptVerificationEnvironment(profile,env=process.env,fusionLea
   for(const key of FUSION_LEARNED_ENVIRONMENT_NAMES)delete result[key];
   return Object.assign(result,fusionLearned);
 }
-export function publicBuildEnvironment(profile,selection,env=process.env,fusionLearnedLiveHost=FUSION_LEARNED_LIVE_HOST) {
+export function publicBuildEnvironment(profile,selection,env=process.env) {
   validateProfile(profile);
   const selected=selectionProfile(profile),core=coreReleaseProfile(profile),productionAccount=accountServingProductionProfile(profile);
   if (selected) {
     assert.ok(Buffer.isBuffer(selection?.bytes), 'staging experiment selection bytes are required');
     assert.equal(hash(selection.bytes),profile.modelSelectionSha256,'staging experiment selection differs from profile');
   } else assert.equal(selection,null,'non-selection build cannot carry a staging selection');
-  const result={...receiptVerificationEnvironment(profile,env,fusionLearnedLiveHost),ATMOS_CODE_ONLY_BUILD:'1',ATMOS_PUBLIC_RELEASE:profile.stagingOnly?'0':'1',
+  const result={...receiptVerificationEnvironment(profile,env),ATMOS_CODE_ONLY_BUILD:'1',ATMOS_PUBLIC_RELEASE:profile.stagingOnly?'0':'1',
     ATMOS_STATIC_COMPRESSION_PROFILE:staticCompressionProfile(profile)?'static-br11-v1':'',
     VITE_SPRITE_WEBP_QUALIFICATION:core?'1':'0',
     ATMOS_STAGING_EXPERIMENT_RELEASE:profile.stagingOnly?'1':'0',VITE_PRODUCT:'lab',VITE_APP:'lab',VITE_PLATFORM_ACCOUNT:profile.account?'1':'0',
@@ -751,7 +751,8 @@ async function receiveBuild() {
   // Candidate source is absent. Treat every artifact file as opaque data, never execute it.
   restore(c,resolve(process.env.RUNNER_TEMP,'ui-stage-dist'));save(stateFile(),c);
 }
-function environment(c) {
+// The deploy guard's environment: the cleaned receipt-verification environment, never the job's own.
+export function environment(c) {
   const r = validateCandidate(c);
   const receiptEnv=receiptVerificationEnvironment(c.profile,process.env);
   const adapters=resolve(process.env.RUNNER_TEMP,'ui-upload-bin'); mkdirSync(adapters,{recursive:true,mode:0o700});

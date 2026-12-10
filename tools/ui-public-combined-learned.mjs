@@ -20,18 +20,19 @@ export const FUSION_LEARNED_LIVE_HOST = null;
 export const FUSION_LEARNED_ENVIRONMENT_NAMES = Object.freeze(['ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE',
   'VITE_FUSION_LEARNED', 'VITE_FUSION_AIFS_MEMBER', 'VITE_FUSION_LEARNED_ORIGIN', 'ATMOS_FUSION_LEARNED_STAGING_RELEASE']);
 
-// The host argument exists for tests only; every release path passes nothing and gets the pinned host.
-export function fusionLearnedLiveOrigin(host = FUSION_LEARNED_LIVE_HOST) {
+// No function here takes a host: the constant above is the only source. Tests pin a host in a copy of the tools.
+export function fusionLearnedLiveOrigin() {
+  const host = FUSION_LEARNED_LIVE_HOST;
   if (host === null) throw new Error(`${PUBLIC_COMBINED_LEARNED_REQUEST} is switched off: `
     + 'the live learned tables host is not pinned (FUSION_LEARNED_LIVE_HOST in tools/ui-public-combined-learned.mjs)');
   assert.ok(typeof host === 'string' && FUSION_LEARNED_LIVE_HOST_SHAPE.test(host),
     'the pinned live learned tables host is not a weatherx-fusion-learned-live workers.dev host');
   return `https://${host}`;
 }
-export function fusionLearnedBuildEnvironment(host = FUSION_LEARNED_LIVE_HOST) {
+export function fusionLearnedBuildEnvironment() {
   return {ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE: '1', VITE_FUSION_LEARNED: '1', VITE_FUSION_AIFS_MEMBER: '1',
-    VITE_FUSION_LEARNED_ORIGIN: fusionLearnedLiveOrigin(host)};
+    VITE_FUSION_LEARNED_ORIGIN: fusionLearnedLiveOrigin()};
 }
-export function fusionLearnedBuildReceipt(host = FUSION_LEARNED_LIVE_HOST) {
-  return {release: FUSION_LEARNED_RECEIPT, origin: fusionLearnedLiveOrigin(host)};
+export function fusionLearnedBuildReceipt() {
+  return {release: FUSION_LEARNED_RECEIPT, origin: fusionLearnedLiveOrigin()};
 }
