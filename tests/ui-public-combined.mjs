@@ -78,6 +78,6 @@ test('protected workflows contain combined choice, exact pins and approval',()=>
   assert.match(staging,/UI_PUBLIC_COMBINED_PROFILE_APPROVED: \$\{\{ vars.UI_PUBLIC_COMBINED_PROFILE_APPROVED \}\}/);
   assert.match(staging,/production-account-ru-kk-wind100-onboarding-v2/);
   assert.match(release,/production-account-ru-kk-wind100-onboarding-v2/);
-  for(const workflow of [staging,release])assert.ok(workflow.includes(`production-account-ru-kk-wind100-onboarding-v2' && '${PUBLIC_COMBINED_ATMOS_SHA}'`));
+  for(const workflow of [staging,release])assert.ok(workflow.includes(`production-account-ru-kk-wind100-onboarding-v2') && '${PUBLIC_COMBINED_ATMOS_SHA}'`));
   assert.doesNotMatch(release,/WX_GROUND_QUALIFICATION_SCOPE/);
 });
