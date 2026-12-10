@@ -204,7 +204,8 @@ for (const workflowName of workflowNames) {
         ['index.json', 'live-index.json']);
       // the members loop, the live check and the retention take run folders only from a 10-digit listing
       assert.match(serveJob, /^          for run in \$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED\/runs\/" 2>\/dev\/null \| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$' \|\| true\); do$/m);
-      assert.match(retainStep, /^          folders="\$\(rclone --s3-no-check-bucket lsf -R --files-only --include '\/\*\/tile-\*\.bin\.gz' "\$SERVED\/runs\/" \| cut -d\/ -f1 \| grep -E '\^\[0-9\]\{8\}00\$' \| sort -u -r \|\| true\)"$/m);
+      assert.match(retainStep, /^          if ! listing="\$\(rclone --s3-no-check-bucket lsf -R --files-only --include '\/\*\/tile-\*\.bin\.gz' "\$SERVED\/runs\/"\)"; then$/m);
+      assert.match(retainStep, /^          folders="\$\(cut -d\/ -f1 <<<"\$listing" \| grep -E '\^\[0-9\]\{8\}00\$' \| sort -u -r \|\| true\)"$/m);
       assert.match(putStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| exit 1$/m);
       assert.match(liveStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ /m);
       assert.match(compareStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ /m);
@@ -216,7 +217,6 @@ for (const workflowName of workflowNames) {
       assert.match(retainStep, /^              run="\$\(rclone --s3-no-check-bucket cat "\$SERVED\/\$name" \| jq -r '\.runs\.ecmwf_ifs'\)"$/m);
       assert.match(retainStep, /^              \[\[ "\$run" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ echo "::error::\$name names no readable run; nothing removed"; exit 1; \}$/m);
       assert.match(retainStep, /^          for old in \$\(tail -n \+4 <<<"\$folders"\); do\n            if grep -qx "\$old" <<<"\$\(tr ' ' '\\n' <<<"\$named"\)"; then echo "kept: run \$old \(an index names it\)"; continue; fi\n            rclone --s3-no-check-bucket delete "\$SERVED\/runs\/\$old" --include '\/tile-\*\.bin\.gz'\n/m);
-      assert.match(retainStep, /^        if: \$\{\{ steps\.newest\.outputs\.run != 'none' \}\}$/m);
       // the live switch: tested first in each switched step; live-index.json is written only in the live step,
       // after checks 1 to 3, as a byte copy of the staging index, and only after the put step and check 2
       const issuedStep = serveSteps[stepNamed('Live check 2, the run\'s shadow issue is stored (live switch only; counted by the store module)')];
@@ -249,7 +249,205 @@ for (const workflowName of workflowNames) {
       assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$live/index.json"') > liveWrite);
       assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/index.json" | cmp - "$live/index.json"') > liveWrite);
       // the live index is the staging index's bytes: one download, never edited on the runner
-      assert.equal((liveRun.match(/>\s*"\$live\/index\.json"/g) || []).length, 1);
+      assert.equal((liveRun.match(/>\|?\s*"\$live\/index\.json"/g) || []).length, 1);
+      // Word for word (review 2026-12-10): every step of the serve job that holds the staging pair, and live check 2,
+      // is pinned whole (comment lines aside), so a check that no longer stops, a variable reassigned after its check,
+      // a reset or re-sorted retention list, or a withdrawal that never deletes fails here. Retention and the
+      // withdrawal run with the live switch unset, so these pins hold from the first day. A change to any of these
+      // steps must change this list in the same commit, where review sees it.
+      const pinnedServeSteps = {
+        "Compare with the copy staging has now": [
+          "        id: current",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "          RUN: ${{ steps.newest.outputs.run }}",
+          "          BUILD: ${{ steps.newest.outputs.build }}",
+          "        run: |",
+          "          if [ \"$RUN\" = none ]; then",
+          "            echo \"::notice::No tables in the private store yet; nothing to serve.\"",
+          "            echo \"serve=false\" >> \"$GITHUB_OUTPUT\"; exit 0",
+          "          fi",
+          "          [[ \"$RUN\" =~ ^[0-9]{8}00$ ]] || { echo \"::error::newest run '$RUN' is not a 00 UTC run id\"; exit 1; }",
+          "          staged=\"$(rclone --s3-no-check-bucket cat \"$SERVED/index.json\" 2>/dev/null || true)\"",
+          "          served=\"$(jq -r '.buildId // \"none\"' 2>/dev/null <<<\"$staged\" || true)\"",
+          "          folder=none",
+          "          if [ \"${served:-none}\" = \"$BUILD\" ]; then",
+          "            if ! listing=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' \"$SERVED/runs/$RUN/\" 2>/dev/null)\"; then",
+          "              echo \"::notice::runs/$RUN/ could not be listed (missing or unreadable); it is served again.\"; listing=\"\"",
+          "            fi",
+          "            folder=\"$(grep -c . <<<\"$listing\" || true)\"",
+          "          fi",
+          "          if [ \"${served:-none}\" = \"$BUILD\" ] && [ \"$folder\" = \"$(jq -r '.tiles.count' <<<\"$staged\")\" ]; then",
+          "            echo \"::notice::Staging already has the tables of run $RUN; nothing to do.\"",
+          "            echo \"serve=false\" >> \"$GITHUB_OUTPUT\"",
+          "          else",
+          "            echo \"serve=true\" >> \"$GITHUB_OUTPUT\"",
+          "          fi",],
+        "Put the copy where the staging Worker reads it": [
+          "        if: ${{ steps.current.outputs.serve == 'true' }}",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "          RUN: ${{ steps.newest.outputs.run }}",
+          "          BUILD: ${{ steps.newest.outputs.build }}",
+          "        run: |",
+          "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
+          "          [[ \"$RUN\" =~ ^[0-9]{8}00$ ]] || exit 1",
+          "          test \"$(jq -r .run \"$RUNNER_TEMP/learned/served.json\")\" = \"$RUN\"",
+          "          root=\"$(rclone --s3-no-check-bucket lsf --files-only --include /index.json --include /live-index.json \"$SERVED/\")\"",
+          "          held=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' \"$SERVED/runs/$RUN/\" 2>/dev/null | grep -c . || true)\"",
+          "          for name in index.json live-index.json; do",
+          "            if grep -qx \"$name\" <<<\"$root\"; then",
+          "              other=\"$(rclone --s3-no-check-bucket cat \"$SERVED/$name\")\"",
+          "              if [ \"$(jq -r '.runs.ecmwf_ifs' <<<\"$other\")\" = \"$RUN\" ] && [ \"$(jq -r '.buildId' <<<\"$other\")\" != \"$BUILD\" ] && [ \"$held\" = \"$(jq -r '.tiles.count' <<<\"$other\")\" ]; then",
+          "                echo \"::warning::runs/$RUN/ holds the full tile set of build $(jq -r '.buildId' <<<\"$other\"), which $name names; write-once: build $BUILD of the same run is not served (nothing written).\"",
+          "                exit 0",
+          "              fi",
+          "            fi",
+          "          done",
+          "          rclone --s3-no-check-bucket sync \"$RUNNER_TEMP/learned/served\" \"$SERVED/runs/$RUN\" --include '/tile-*.bin.gz' --checksum --transfers 8",
+          "          rclone --s3-no-check-bucket sync \"$RUNNER_TEMP/learned/served\" \"$SERVED\" --exclude index.json --exclude /live-index.json --exclude '/runs/**' --checksum --transfers 8",
+          "          rclone --s3-no-check-bucket copyto \"$RUNNER_TEMP/learned/served/index.json\" \"$SERVED/index.json\"",
+          "          test \"$(rclone --s3-no-check-bucket cat \"$SERVED/index.json\" | jq -r .id)\" = \"$(jq -r .indexId \"$RUNNER_TEMP/learned/served.json\")\"",
+          "          echo \"::notice::Staging now has the tables of run $(jq -r .run \"$RUNNER_TEMP/learned/served.json\") ($(jq -r .tiles \"$RUNNER_TEMP/learned/served.json\") tiles; opened: $(jq -c .opened \"$RUNNER_TEMP/learned/served.json\")).\"",],
+        "Withdraw every members layer from staging (members publish switch off)": [
+          "        if: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' }}",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "        run: |",
+          "          test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1",
+          "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
+          "          for run in $(rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do",
+          "            rclone --s3-no-check-bucket purge \"$SERVED/runs/$run/members\" 2>/dev/null && echo \"withdrawn: members layer of run $run\" || true",
+          "          done",],
+        "Live check 2, the run's shadow issue is stored (live switch only; counted by the store module)": [
+          "        id: issued",
+          "        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}",
+          "        env:",
+          "          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}",
+          "          RUN: ${{ steps.newest.outputs.run }}",
+          "        run: |",
+          "          test \"$FUSION_LEARNED_LIVE_SERVE\" = 1",
+          "          python3 -I - <<'PYCODE'",
+          "          import json, os, re, subprocess, sys",
+          "          from datetime import datetime, timezone",
+          "          sys.path.insert(0, os.path.join(os.environ[\"GITHUB_WORKSPACE\"], \"data\"))",
+          "          import fusion_learned_store as store",
+          "          run = os.environ[\"RUN\"]",
+          "          if not re.fullmatch(r\"\\d{8}00\", run):",
+          "              sys.exit(f\"{run!r} is not a 00 UTC run id; nothing done\")",
+          "          target = store.target_from_env()",
+          "          if target is None:",
+          "              sys.exit(\"FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset\")",
+          "          try:",
+          "              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())",
+          "              ops.check({\"classA\": 1, \"classB\": 0})",
+          "          except store.BudgetStop as stop:",
+          "              print(json.dumps({\"stopped\": str(stop)}), file=sys.stderr)",
+          "              sys.exit(3)",
+          "          listing = subprocess.run([*store.RCLONE, \"lsf\", f\"{target.url('shadow')}/issues/{run}.jsonl.gz\"], text=True, capture_output=True)",
+          "          ops.spent[\"classA\"] += 1",
+          "          month = ops.save()",
+          "          if listing.returncode == 0:",
+          "              exists = bool(listing.stdout.strip())",
+          "          elif listing.returncode in store.MISSING:",
+          "              exists = False",
+          "          else:",
+          "              sys.exit(f\"the shadow issue list could not be read (rclone exit {listing.returncode}); nothing done\")",
+          "          print(json.dumps({\"run\": run, \"issued\": exists, \"opsThisMonth\": month}))",
+          "          with open(os.environ[\"GITHUB_OUTPUT\"], \"a\", encoding=\"utf-8\") as out:",
+          "              out.write(f\"exists={'true' if exists else 'false'}\\n\")",
+          "          PYCODE",],
+        "Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)": [
+          "        id: live",
+          "        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "          RUN: ${{ steps.newest.outputs.run }}",
+          "          BUILD: ${{ steps.newest.outputs.build }}",
+          "          ISSUED: ${{ steps.issued.outputs.exists }}",
+          "        run: |",
+          "          test \"$FUSION_LEARNED_LIVE_SERVE\" = 1",
+          "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
+          "          [[ \"$RUN\" =~ ^[0-9]{8}00$ ]] || { echo \"::error::newest run '$RUN' is not a 00 UTC run id; no live index\"; exit 1; }",
+          "          test \"$ISSUED\" = true || { echo \"::error::Run $RUN has no stored shadow issue (live check 2); the live index is not written.\"; exit 1; }",
+          "          live=\"$RUNNER_TEMP/learned/live\"; mkdir -p \"$live\"",
+          "          rclone --s3-no-check-bucket cat \"$SERVED/index.json\" > \"$live/index.json\"",
+          "          test \"$(jq -r '.runs.ecmwf_ifs' \"$live/index.json\")\" = \"$RUN\" || { echo \"::error::the staging index does not name run $RUN (live check 3); the live index is not written.\"; exit 1; }",
+          "          test \"$(jq -r '.buildId' \"$live/index.json\")\" = \"$BUILD\" || { echo \"::error::the staging index is not the newest build of run $RUN (live check 3); the live index is not written.\"; exit 1; }",
+          "          tiles=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' \"$SERVED/runs/$RUN/\" | grep -c . || true)\"",
+          "          test \"$tiles\" = \"$(jq -r '.tiles.count' \"$live/index.json\")\" || { echo \"::error::runs/$RUN/ holds $tiles tiles, not the index's count (live check 3); the live index is not written.\"; exit 1; }",
+          "          if rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" 2>/dev/null | cmp -s - \"$live/index.json\"; then",
+          "            echo \"::notice::The live index already names run $RUN with these bytes; nothing written.\"; exit 0",
+          "          fi",
+          "          rclone --s3-no-check-bucket copyto \"$live/index.json\" \"$SERVED/live-index.json\"",
+          "          rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" | cmp - \"$live/index.json\"",
+          "          rclone --s3-no-check-bucket cat \"$SERVED/index.json\" | cmp - \"$live/index.json\"",
+          "          echo \"::notice::The live index now names run $RUN (a byte copy of the staging index, sha256 $(sha256sum \"$live/index.json\" | cut -c1-64)).\"",],
+        "Withdraw the live index (live switch off)": [
+          "        if: ${{ !cancelled() && vars.FUSION_LEARNED_LIVE_SERVE != '1' }}",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "        run: |",
+          "          test \"$FUSION_LEARNED_LIVE_SERVE\" != 1",
+          "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
+          "          root=\"$(rclone --s3-no-check-bucket lsf --files-only --include /live-index.json \"$SERVED/\")\"",
+          "          if grep -qx live-index.json <<<\"$root\"; then",
+          "            rclone --s3-no-check-bucket deletefile \"$SERVED/live-index.json\"",
+          "            echo \"::notice::withdrawn: the live index (FUSION_LEARNED_LIVE_SERVE is off)\"",
+          "          fi",],
+        "Keep the newest 3 run folders (never one either index names; tiles only)": [
+          "        if: ${{ !cancelled() && steps.newest.outputs.run != 'none' && (success() || steps.issued.outcome == 'failure' || steps.live.outcome == 'failure') }}",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "        run: |",
+          "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
+          "          root=\"$(rclone --s3-no-check-bucket lsf --files-only --include /index.json --include /live-index.json \"$SERVED/\")\"",
+          "          named=\"\"",
+          "          for name in index.json live-index.json; do",
+          "            if grep -qx \"$name\" <<<\"$root\"; then",
+          "              run=\"$(rclone --s3-no-check-bucket cat \"$SERVED/$name\" | jq -r '.runs.ecmwf_ifs')\"",
+          "              [[ \"$run\" =~ ^[0-9]{8}00$ ]] || { echo \"::error::$name names no readable run; nothing removed\"; exit 1; }",
+          "              named=\"$named $run\"",
+          "            fi",
+          "          done",
+          "          if ! listing=\"$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/tile-*.bin.gz' \"$SERVED/runs/\")\"; then",
+          "            echo \"::notice::runs/ could not be listed; nothing removed this time.\"; listing=\"\"",
+          "          fi",
+          "          folders=\"$(cut -d/ -f1 <<<\"$listing\" | grep -E '^[0-9]{8}00$' | sort -u -r || true)\"",
+          "          echo \"run folders with tiles: $(tr '\\n' ' ' <<<\"$folders\"); named by an index: ${named:- none}\"",
+          "          for old in $(tail -n +4 <<<\"$folders\"); do",
+          "            if grep -qx \"$old\" <<<\"$(tr ' ' '\\n' <<<\"$named\")\"; then echo \"kept: run $old (an index names it)\"; continue; fi",
+          "            rclone --s3-no-check-bucket delete \"$SERVED/runs/$old\" --include '/tile-*.bin.gz'",
+          "            echo \"removed: the tiles of run $old\"",
+          "          done",],
+      };
+      const pinnedNames = Object.keys(pinnedServeSteps);
+      for (const name of pinnedNames) {
+        const step = serveSteps[stepNamed(name)];
+        assert.ok(step, name);
+        assert.equal(step.replace(/\n+$/, ''), [`name: ${name}`, ...pinnedServeSteps[name]].join('\n'), `serve step not as pinned: ${name}`);
+      }
+      // in this order, the last five closing the job; nothing in serve may continue after its own failure
+      const pinnedAt = pinnedNames.map(stepNamed);
+      assert.deepEqual(pinnedAt, [...pinnedAt].sort((a, b) => a - b));
+      assert.deepEqual(pinnedAt.slice(2), [serveSteps.length - 5, serveSteps.length - 4, serveSteps.length - 3, serveSteps.length - 2, serveSteps.length - 1]);
+      assert.doesNotMatch(serveJob.replace(/^\s*#.*\n/gm, ''), /continue-on-error/);
+      // the stored-issue answer: in the run job's skip of an issued run and live check 2 (then the members jobs' own), only these
+      assert.deepEqual([...workflow.matchAll(/^\s*exists = .*$/gm)].map(match => match[0].trim()),
+        ['exists = bool(listing.stdout.strip())', 'exists = False', 'exists = bool(listing.stdout.strip())', 'exists = False',
+          'exists = listing.returncode == 0 and bool(listing.stdout.strip())', 'exists = listing.returncode == 0 and bool(listing.stdout.strip())']);
+      assert.equal((workflow.match(/^          elif listing\.returncode in store\.MISSING:\n              exists = False$/gm) || []).length, 2);
+      // write-once (proposal 3.2): before the run-folder write, a full run folder of another build an index names stops the
+      // whole put step with nothing written
+      assert.ok(putStep.indexOf('                exit 0\n') < putStep.indexOf(stagingWrites[0]));
+      assert.match(retainStep, /^        if: \$\{\{ !cancelled\(\) && steps\.newest\.outputs\.run != 'none' && \(success\(\) \|\| steps\.issued\.outcome == 'failure' \|\| steps\.live\.outcome == 'failure'\) \}\}$/m);
       assert.doesNotMatch(liveRun, /\bsed\b|\btee\b|>>|\bmv\b|\bcp\b|\bprintf\b[^\n]*\$live|\bjq\b(?![^\n]*"\$live\/index\.json"\)")/);
       assert.doesNotMatch(workflow, /secrets:\s*inherit|^\s+environment:/m);
       assert.match(workflow, /^permissions: \{\}$/m);

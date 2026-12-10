@@ -657,7 +657,10 @@ jobs:
           # first serve after run folders were added, or an interrupted one, writes them).
           folder=none
           if [ "${served:-none}" = "$BUILD" ]; then
-            folder="$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' "$SERVED/runs/$RUN/" 2>/dev/null | grep -c . || true)"
+            if ! listing="$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' "$SERVED/runs/$RUN/" 2>/dev/null)"; then
+              echo "::notice::runs/$RUN/ could not be listed (missing or unreadable); it is served again."; listing=""
+            fi
+            folder="$(grep -c . <<<"$listing" || true)"
           fi
           if [ "${served:-none}" = "$BUILD" ] && [ "$folder" = "$(jq -r '.tiles.count' <<<"$staged")" ]; then
             echo "::notice::Staging already has the tables of run $RUN; nothing to do."
@@ -731,10 +734,25 @@ jobs:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           RUN: ${{ steps.newest.outputs.run }}
+          BUILD: ${{ steps.newest.outputs.build }}
         run: |
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
           [[ "$RUN" =~ ^[0-9]{8}00$ ]] || exit 1
           test "$(jq -r .run "$RUNNER_TEMP/learned/served.json")" = "$RUN"
+          # Write-once (proposal 3.2, challenge 2.2): a run folder that holds the full tile set of a build an index
+          # still names is never rewritten with another build of the same run. Then nothing at all is written this
+          # time (no run folder, no flat tile, no index), so staging keeps one consistent build.
+          root="$(rclone --s3-no-check-bucket lsf --files-only --include /index.json --include /live-index.json "$SERVED/")"
+          held="$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' "$SERVED/runs/$RUN/" 2>/dev/null | grep -c . || true)"
+          for name in index.json live-index.json; do
+            if grep -qx "$name" <<<"$root"; then
+              other="$(rclone --s3-no-check-bucket cat "$SERVED/$name")"
+              if [ "$(jq -r '.runs.ecmwf_ifs' <<<"$other")" = "$RUN" ] && [ "$(jq -r '.buildId' <<<"$other")" != "$BUILD" ] && [ "$held" = "$(jq -r '.tiles.count' <<<"$other")" ]; then
+                echo "::warning::runs/$RUN/ holds the full tile set of build $(jq -r '.buildId' <<<"$other"), which $name names; write-once: build $BUILD of the same run is not served (nothing written)."
+                exit 0
+              fi
+            fi
+          done
           # Only the run folder's own tiles are compared and replaced; its members/ belongs to the members job.
           rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED/runs/$RUN" --include '/tile-*.bin.gz' --checksum --transfers 8
           # runs/ (run folders, members/ included) and live-index.json are kept out of the flat sync, so it deletes neither;
@@ -803,6 +821,7 @@ jobs:
       # run folder must hold every tile it lists. Any failed check stops the job before the write (the live index
       # stays as it was). An unchanged live index is not written again.
       - name: Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)
+        id: live
         if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -844,11 +863,12 @@ jobs:
             rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"
             echo "::notice::withdrawn: the live index (FUSION_LEARNED_LIVE_SERVE is off)"
           fi
-      # Retention (challenge 2.2): the tiles of the newest 3 run folders stay, and so do those of the run that
-      # index.json or live-index.json names now; older run folders lose their tiles only. members/ is never
-      # touched here (the members job keeps its two newest; the members withdrawal above removes them all).
+      # Retention (challenge 2.2), also after a failed live check (the job stays red; neither index changed): the
+      # tiles of the newest 3 run folders stay, and so do those of the run that index.json or live-index.json names
+      # now; older run folders lose their tiles only. members/ is never touched here (the members job keeps its two
+      # newest; the members withdrawal above removes them all).
       - name: Keep the newest 3 run folders (never one either index names; tiles only)
-        if: ${{ steps.newest.outputs.run != 'none' }}
+        if: ${{ !cancelled() && steps.newest.outputs.run != 'none' && (success() || steps.issued.outcome == 'failure' || steps.live.outcome == 'failure') }}
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -863,7 +883,10 @@ jobs:
               named="$named $run"
             fi
           done
-          folders="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/tile-*.bin.gz' "$SERVED/runs/" | cut -d/ -f1 | grep -E '^[0-9]{8}00$' | sort -u -r || true)"
+          if ! listing="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/tile-*.bin.gz' "$SERVED/runs/")"; then
+            echo "::notice::runs/ could not be listed; nothing removed this time."; listing=""
+          fi
+          folders="$(cut -d/ -f1 <<<"$listing" | grep -E '^[0-9]{8}00$' | sort -u -r || true)"
           echo "run folders with tiles: $(tr '\n' ' ' <<<"$folders"); named by an index: ${named:- none}"
           for old in $(tail -n +4 <<<"$folders"); do
             if grep -qx "$old" <<<"$(tr ' ' '\n' <<<"$named")"; then echo "kept: run $old (an index names it)"; continue; fi
