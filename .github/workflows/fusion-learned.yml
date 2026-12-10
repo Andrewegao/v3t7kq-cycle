@@ -38,6 +38,16 @@
 # staging-only Worker weatherx-fusion-learned-staging reads it. It runs after every per-run job and on a
 # task=serve dispatch, and does nothing when the copy already carries the newest build.
 #
+# Run folders and the live index (atmos docs/FUSION_LEARNED_CORRECTION.md, "The live mode"; live-home challenge
+# section 2.2, H1-lite, task M3): with the staging switch, serve also writes that run's tiles under
+# runs/<YYYYMMDD00>/ of the same staging prefix (shared by the staging and the live Worker), before any index that
+# names the run, and keeps the tiles of the newest 3 run folders, never those of a run either index names
+# (members/ is the members job's). Behind a second switch, FUSION_LEARNED_LIVE_SERVE (unset: off), after the
+# staging copy it checks that the run's shadow issue is stored and that the staging copy of that run is complete,
+# then writes live-index.json, a byte copy of the staging index, last: the only object the live Worker reads that
+# staging does not. With the live switch unset, each serve run removes live-index.json (the live Worker then
+# answers 404 for its index and the card falls back).
+#
 # No job names an environment (tests/lock-environment-invariant.mjs forbids a new lock holder behind a
 # reviewer-free environment), so ATMOS_DEPLOY_KEY and the two FUSION_LEARNED_R2_* keys must be repository
 # secrets. Each job checks that they are present (never their values) before any work. The R2 token is
@@ -537,6 +547,7 @@ jobs:
       FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
       FUSION_LEARNED_STAGING_SERVE: ${{ vars.FUSION_LEARNED_STAGING_SERVE }}
       FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
+      FUSION_LEARNED_LIVE_SERVE: ${{ vars.FUSION_LEARNED_LIVE_SERVE }}
       SERVED: weatherx:weatherx-data-staging/fusion-learned-staging/v1
       RCLONE_CONFIG_WEATHERX_TYPE: s3
       RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
@@ -639,8 +650,16 @@ jobs:
             echo "::notice::No tables in the private store yet; nothing to serve."
             echo "serve=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          served="$(rclone --s3-no-check-bucket cat "$SERVED/index.json" 2>/dev/null | jq -r '.buildId // "none"' 2>/dev/null || true)"
+          [[ "$RUN" =~ ^[0-9]{8}00$ ]] || { echo "::error::newest run '$RUN' is not a 00 UTC run id"; exit 1; }
+          staged="$(rclone --s3-no-check-bucket cat "$SERVED/index.json" 2>/dev/null || true)"
+          served="$(jq -r '.buildId // "none"' 2>/dev/null <<<"$staged" || true)"
+          # The same build counts as served only when its run folder also holds every tile the index lists (the
+          # first serve after run folders were added, or an interrupted one, writes them).
+          folder=none
           if [ "${served:-none}" = "$BUILD" ]; then
+            folder="$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' "$SERVED/runs/$RUN/" 2>/dev/null | grep -c . || true)"
+          fi
+          if [ "${served:-none}" = "$BUILD" ] && [ "$folder" = "$(jq -r '.tiles.count' <<<"$staged")" ]; then
             echo "::notice::Staging already has the tables of run $RUN; nothing to do."
             echo "serve=false" >> "$GITHUB_OUTPUT"
           else
@@ -702,16 +721,25 @@ jobs:
           test -z "$(find "$RUNNER_TEMP/learned/served" -type f ! -name index.json ! -name 'tile-*.bin.gz' -print -quit)"
           echo "Served copy: $(cat "$RUNNER_TEMP/learned/served.json")" >> "$GITHUB_STEP_SUMMARY"
       # Tiles first, the index last: a card that reads the old index with new tiles, or the reverse, finds a
-      # tile that does not carry its index's build and composes as with the switch off.
+      # tile that does not carry its index's build and composes as with the switch off. The run folder
+      # runs/<run>/ (what the M1 Worker and card read) comes before the flat tiles (what a Worker or card from
+      # before M1 reads; kept until the flat fallback is removed), and both before the index. While both are
+      # written, a new build costs about twice the tile writes above (about 1,200 class A, est.).
       - name: Put the copy where the staging Worker reads it
         if: ${{ steps.current.outputs.serve == 'true' }}
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RUN: ${{ steps.newest.outputs.run }}
         run: |
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
-          # runs/<run>/members/ belongs to the members job: excluded here; the next step removes it when its switch is off.
-          rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude 'runs/*/members/**' --checksum --transfers 8
+          [[ "$RUN" =~ ^[0-9]{8}00$ ]] || exit 1
+          test "$(jq -r .run "$RUNNER_TEMP/learned/served.json")" = "$RUN"
+          # Only the run folder's own tiles are compared and replaced; its members/ belongs to the members job.
+          rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED/runs/$RUN" --include '/tile-*.bin.gz' --checksum --transfers 8
+          # runs/ (run folders, members/ included) and live-index.json are kept out of the flat sync, so it deletes neither;
+          # the members withdrawal, the live steps and the retention below handle them.
+          rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude '/runs/**' --checksum --transfers 8
           rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"
           test "$(rclone --s3-no-check-bucket cat "$SERVED/index.json" | jq -r .id)" = "$(jq -r .indexId "$RUNNER_TEMP/learned/served.json")"
           echo "::notice::Staging now has the tables of run $(jq -r .run "$RUNNER_TEMP/learned/served.json") ($(jq -r .tiles "$RUNNER_TEMP/learned/served.json") tiles; opened: $(jq -c .opened "$RUNNER_TEMP/learned/served.json"))."
@@ -727,6 +755,120 @@ jobs:
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
           for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
             rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
+          done
+      # The live index (task M3; proposal 3.3 checks 1 to 3, H1-lite: a byte copy of the staging index, nothing
+      # else copied). Check 1 is the switch FUSION_LEARNED_LIVE_SERVE; check 2, here, reads one key of the private
+      # store the way the run job does (the store module's target check and monthly counter, one listing); check 3
+      # and the write are in the next step, which alone holds the staging key.
+      - name: Live check 2, the run's shadow issue is stored (live switch only; counted by the store module)
+        id: issued
+        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+          RUN: ${{ steps.newest.outputs.run }}
+        run: |
+          test "$FUSION_LEARNED_LIVE_SERVE" = 1
+          python3 -I - <<'PYCODE'
+          import json, os, re, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          run = os.environ["RUN"]
+          if not re.fullmatch(r"\d{8}00", run):
+              sys.exit(f"{run!r} is not a 00 UTC run id; nothing done")
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": 1, "classB": 0})
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          listing = subprocess.run([*store.RCLONE, "lsf", f"{target.url('shadow')}/issues/{run}.jsonl.gz"], text=True, capture_output=True)
+          ops.spent["classA"] += 1
+          month = ops.save()
+          if listing.returncode == 0:
+              exists = bool(listing.stdout.strip())
+          elif listing.returncode in store.MISSING:
+              exists = False
+          else:
+              sys.exit(f"the shadow issue list could not be read (rclone exit {listing.returncode}); nothing done")
+          print(json.dumps({"run": run, "issued": exists, "opsThisMonth": month}))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"exists={'true' if exists else 'false'}\n")
+          PYCODE
+      # Check 3, then the write, last: the staging index as served now must name this run and this build, and the
+      # run folder must hold every tile it lists. Any failed check stops the job before the write (the live index
+      # stays as it was). An unchanged live index is not written again.
+      - name: Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)
+        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RUN: ${{ steps.newest.outputs.run }}
+          BUILD: ${{ steps.newest.outputs.build }}
+          ISSUED: ${{ steps.issued.outputs.exists }}
+        run: |
+          test "$FUSION_LEARNED_LIVE_SERVE" = 1
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          [[ "$RUN" =~ ^[0-9]{8}00$ ]] || { echo "::error::newest run '$RUN' is not a 00 UTC run id; no live index"; exit 1; }
+          test "$ISSUED" = true || { echo "::error::Run $RUN has no stored shadow issue (live check 2); the live index is not written."; exit 1; }
+          live="$RUNNER_TEMP/learned/live"; mkdir -p "$live"
+          rclone --s3-no-check-bucket cat "$SERVED/index.json" > "$live/index.json"
+          test "$(jq -r '.runs.ecmwf_ifs' "$live/index.json")" = "$RUN" || { echo "::error::the staging index does not name run $RUN (live check 3); the live index is not written."; exit 1; }
+          test "$(jq -r '.buildId' "$live/index.json")" = "$BUILD" || { echo "::error::the staging index is not the newest build of run $RUN (live check 3); the live index is not written."; exit 1; }
+          tiles="$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' "$SERVED/runs/$RUN/" | grep -c . || true)"
+          test "$tiles" = "$(jq -r '.tiles.count' "$live/index.json")" || { echo "::error::runs/$RUN/ holds $tiles tiles, not the index's count (live check 3); the live index is not written."; exit 1; }
+          if rclone --s3-no-check-bucket cat "$SERVED/live-index.json" 2>/dev/null | cmp -s - "$live/index.json"; then
+            echo "::notice::The live index already names run $RUN with these bytes; nothing written."; exit 0
+          fi
+          rclone --s3-no-check-bucket copyto "$live/index.json" "$SERVED/live-index.json"
+          rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$live/index.json"
+          rclone --s3-no-check-bucket cat "$SERVED/index.json" | cmp - "$live/index.json"
+          echo "::notice::The live index now names run $RUN (a byte copy of the staging index, sha256 $(sha256sum "$live/index.json" | cut -c1-64))."
+      # Withdrawal (proposal 3.4 first row, M1 Worker: a missing live index answers 404 and the card shows the
+      # release's plain Fusion): with the live switch off, every serve run removes the live index, whatever
+      # happened before in this job. Run folders stay (staging reads them).
+      - name: Withdraw the live index (live switch off)
+        if: ${{ !cancelled() && vars.FUSION_LEARNED_LIVE_SERVE != '1' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_LEARNED_LIVE_SERVE" != 1
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          root="$(rclone --s3-no-check-bucket lsf --files-only --include /live-index.json "$SERVED/")"
+          if grep -qx live-index.json <<<"$root"; then
+            rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"
+            echo "::notice::withdrawn: the live index (FUSION_LEARNED_LIVE_SERVE is off)"
+          fi
+      # Retention (challenge 2.2): the tiles of the newest 3 run folders stay, and so do those of the run that
+      # index.json or live-index.json names now; older run folders lose their tiles only. members/ is never
+      # touched here (the members job keeps its two newest; the members withdrawal above removes them all).
+      - name: Keep the newest 3 run folders (never one either index names; tiles only)
+        if: ${{ steps.newest.outputs.run != 'none' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          root="$(rclone --s3-no-check-bucket lsf --files-only --include /index.json --include /live-index.json "$SERVED/")"
+          named=""
+          for name in index.json live-index.json; do
+            if grep -qx "$name" <<<"$root"; then
+              run="$(rclone --s3-no-check-bucket cat "$SERVED/$name" | jq -r '.runs.ecmwf_ifs')"
+              [[ "$run" =~ ^[0-9]{8}00$ ]] || { echo "::error::$name names no readable run; nothing removed"; exit 1; }
+              named="$named $run"
+            fi
+          done
+          folders="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/tile-*.bin.gz' "$SERVED/runs/" | cut -d/ -f1 | grep -E '^[0-9]{8}00$' | sort -u -r || true)"
+          echo "run folders with tiles: $(tr '\n' ' ' <<<"$folders"); named by an index: ${named:- none}"
+          for old in $(tail -n +4 <<<"$folders"); do
+            if grep -qx "$old" <<<"$(tr ' ' '\n' <<<"$named")"; then echo "kept: run $old (an index names it)"; continue; fi
+            rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include '/tile-*.bin.gz'
+            echo "removed: the tiles of run $old"
           done
 
   # Extra models at the pin (atmos data/fusion_members_daily.py, docs/FUSION_MEMBERS_LAYER.md "The daily members

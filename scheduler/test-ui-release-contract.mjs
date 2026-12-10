@@ -128,6 +128,129 @@ for (const workflowName of workflowNames) {
       assert.deepEqual([...new Set(serveJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
         ['weatherx:weatherx-data-staging/fusion-learned-staging/v1']);
       assert.match(serveJob, /^          test -z "\$\(find "\$RUNNER_TEMP\/learned\/served" -type f ! -name index\.json ! -name 'tile-\*\.bin\.gz' -print -quit\)"$/m);
+      // Run folders and the live index (task M3, live-home challenge 2.2 H1-lite; atmos docs/FUSION_LEARNED_CORRECTION.md
+      // "The live mode"). The serve job writes nothing to staging but: the run's tiles under runs/<run>/, the flat
+      // tiles, index.json and, behind its own switch FUSION_LEARNED_LIVE_SERVE, live-index.json; it removes nothing
+      // but the members folders (switch off), live-index.json (live switch off) and the tiles of run folders past the
+      // newest 3 that no index names. Every staging line is pinned below; a new one fails this test.
+      assert.match(serveJob, /^      FUSION_LEARNED_LIVE_SERVE: \$\{\{ vars\.FUSION_LEARNED_LIVE_SERVE \}\}$/m);
+      assert.match(serveJob, /^      SERVED: weatherx:weatherx-data-staging\/fusion-learned-staging\/v1$/m);
+      assert.equal((serveJob.match(/^      SERVED:/gm) || []).length, 1);
+      // one remote only: no rclone remote but the staging one is configured, named inline or as a connection string
+      assert.deepEqual([...new Set(serveJob.match(/RCLONE_CONFIG_[A-Z0-9_]+/g))].sort(), ['RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID',
+        'RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY', 'RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID', 'RCLONE_CONFIG_WEATHERX_ENDPOINT',
+        'RCLONE_CONFIG_WEATHERX_PROVIDER', 'RCLONE_CONFIG_WEATHERX_REGION', 'RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY',
+        'RCLONE_CONFIG_WEATHERX_TYPE']);
+      const remotes = [...serveJob.matchAll(/(?<![\w$.\/-])(:?[A-Za-z][\w-]*(?:,[^:\s"]*)?):(?!\/\/)(?=[A-Za-z0-9_.\/"$])/g)].map(match => match[1]);
+      assert.deepEqual([...new Set(remotes)], ['weatherx'], `serve names another rclone remote: ${remotes}`);
+      assert.doesNotMatch(serveJob, /(?<![\w])\.\.(?!\.)|weatherx-data-production|\$\{SERVED|\$SERVED(?![\/"])/);
+      // steps without their comment lines (a comment is not code, and the next job's header comment sits in the last chunk)
+      const serveSteps = serveJob.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1);
+      const stepNamed = name => serveSteps.findIndex(step => step.split('\n')[0] === `name: ${name}`);
+      const stagingSteps = serveSteps.filter(step => /RCLONE_CONFIG_WEATHERX_|secrets\.R2_/.test(step) && !step.startsWith('name: Require the switches'));
+      // the staging pair: named only as presence in the first step, else as step env of the staging steps below
+      assert.deepEqual(serveSteps[0].match(/^.*secrets\.R2_.*$/gm), ["          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}"]);
+      for (const step of stagingSteps) assert.deepEqual(step.match(/^.*secrets\.R2_.*$/gm), [
+        '          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}',
+        '          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}']);
+      assert.deepEqual(stagingSteps.map(step => step.split('\n')[0]), [
+        'name: Compare with the copy staging has now',
+        'name: Put the copy where the staging Worker reads it',
+        'name: Withdraw every members layer from staging (members publish switch off)',
+        'name: Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)',
+        'name: Withdraw the live index (live switch off)',
+        'name: Keep the newest 3 run folders (never one either index names; tiles only)']);
+      const [compareStep, putStep, , liveStep, withdrawLiveStep, retainStep] = stagingSteps;
+      for (const step of stagingSteps) {
+        assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE|\b(?:bash|sh|node|perl|ruby|source|eval)\b |\bxargs\b|\bcurl\b|\baws\b/);
+        assert.doesNotMatch(step.split(/^        run: \|\n/m)[0], /^\s+SERVED:/m);
+        assert.doesNotMatch(step, /^\s*(?:SERVED|RUN|old)=/m, 'a staging path variable is reassigned');
+      }
+      // every rclone call on staging is a read (cat, lsf) or one of these exact writes and removals
+      const stagingWrites = [
+        'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED/runs/$RUN" --include \'/tile-*.bin.gz\' --checksum --transfers 8',
+        'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude \'/runs/**\' --checksum --transfers 8',
+        'rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"',
+        'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
+        'rclone --s3-no-check-bucket copyto "$live/index.json" "$SERVED/live-index.json"',
+        'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
+        'rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include \'/tile-*.bin.gz\''];
+      const writesSeen = [];
+      for (const step of stagingSteps) for (const [line] of step.matchAll(/^.*\brclone\b.*$/gm)) {
+        const calls = [...line.matchAll(/\brclone\s+(?:--[\w-]+(?:=\S+)?\s+)*([a-z]+)/g)].map(match => match[1]);
+        assert.ok(calls.length >= 1, line);
+        if (calls.every(verb => verb === 'cat' || verb === 'lsf')) {
+          for (const [path] of line.matchAll(/"\$SERVED[^"]*"/g)) {
+            assert.match(path, /^"\$SERVED\/(?:|index\.json|live-index\.json|\$name|runs\/|runs\/\$RUN\/)"$/, path);
+          }
+          continue;
+        }
+        assert.ok(stagingWrites.includes(line.trim()), `unpinned staging write: ${line.trim()}`);
+        writesSeen.push(line.trim());
+      }
+      assert.deepEqual(writesSeen, stagingWrites, 'each pinned staging write once, in this order');
+      assert.equal(workflow.split(stagingWrites[4]).length - 1, 1, 'live-index.json is written once, in the live step');
+      assert.doesNotMatch(serveJob.split(/^    steps:\n/m)[0], /secrets\./);
+      assert.doesNotMatch(serveSteps.slice(1).filter(step => !stagingSteps.includes(step)).join(''), /\$SERVED|weatherx:|secrets\.R2_|RCLONE_CONFIG_WEATHERX_/);
+      // the bare root is only ever listed; every removal ends in a 10-digit run folder; the only object names
+      // outside run folders are index.json and live-index.json
+      for (const step of stagingSteps) for (const [line] of step.matchAll(/^.*"\$SERVED\/?".*$/gm)) {
+        assert.ok(line.trim() === 'test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1' || line.trim() === stagingWrites[1] || /\brclone --s3-no-check-bucket lsf --files-only --include \/(?:live-)?index\.json (?:--include \/live-index\.json )?"\$SERVED\/"\)"$/.test(line), line);
+      }
+      for (const [, target] of serveJob.matchAll(/\b(?:purge|delete|deletefile|rmdirs?)\s+(?:--[\w-]+\s+)*("[^"]*")/g)) {
+        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|live-index\.json)"$/, target);
+      }
+      assert.deepEqual([...new Set([...serveJob.matchAll(/"\$SERVED\/(?!runs\/)([^"$]+)"/g)].map(match => match[1]))].sort(),
+        ['index.json', 'live-index.json']);
+      // the members loop, the live check and the retention take run folders only from a 10-digit listing
+      assert.match(serveJob, /^          for run in \$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED\/runs\/" 2>\/dev\/null \| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$' \|\| true\); do$/m);
+      assert.match(retainStep, /^          folders="\$\(rclone --s3-no-check-bucket lsf -R --files-only --include '\/\*\/tile-\*\.bin\.gz' "\$SERVED\/runs\/" \| cut -d\/ -f1 \| grep -E '\^\[0-9\]\{8\}00\$' \| sort -u -r \|\| true\)"$/m);
+      assert.match(putStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| exit 1$/m);
+      assert.match(liveStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ /m);
+      assert.match(compareStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ /m);
+      // tiles before any index: the run folder, then the flat tiles, then index.json, all in the one put step,
+      // which comes before the live step
+      assert.ok(putStep.indexOf(stagingWrites[0]) < putStep.indexOf(stagingWrites[1]) && putStep.indexOf(stagingWrites[1]) < putStep.indexOf(stagingWrites[2]));
+      // retention: newest 3 kept, a run either index names is skipped before the removal, both indexes are read
+      assert.match(retainStep, /^          for name in index\.json live-index\.json; do$/m);
+      assert.match(retainStep, /^              run="\$\(rclone --s3-no-check-bucket cat "\$SERVED\/\$name" \| jq -r '\.runs\.ecmwf_ifs'\)"$/m);
+      assert.match(retainStep, /^              \[\[ "\$run" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ echo "::error::\$name names no readable run; nothing removed"; exit 1; \}$/m);
+      assert.match(retainStep, /^          for old in \$\(tail -n \+4 <<<"\$folders"\); do\n            if grep -qx "\$old" <<<"\$\(tr ' ' '\\n' <<<"\$named"\)"; then echo "kept: run \$old \(an index names it\)"; continue; fi\n            rclone --s3-no-check-bucket delete "\$SERVED\/runs\/\$old" --include '\/tile-\*\.bin\.gz'\n/m);
+      assert.match(retainStep, /^        if: \$\{\{ steps\.newest\.outputs\.run != 'none' \}\}$/m);
+      // the live switch: tested first in each switched step; live-index.json is written only in the live step,
+      // after checks 1 to 3, as a byte copy of the staging index, and only after the put step and check 2
+      const issuedStep = serveSteps[stepNamed('Live check 2, the run\'s shadow issue is stored (live switch only; counted by the store module)')];
+      assert.ok(issuedStep, 'live check 2 step');
+      assert.doesNotMatch(issuedStep, /secrets\.R2_|RCLONE_CONFIG_WEATHERX|\$SERVED|weatherx:/);
+      for (const step of [issuedStep, liveStep]) {
+        assert.match(step, /^        if: \$\{\{ vars\.FUSION_LEARNED_LIVE_SERVE == '1' && steps\.newest\.outputs\.run != 'none' \}\}$/m);
+        assert.match(step, /^        run: \|\n          test "\$FUSION_LEARNED_LIVE_SERVE" = 1\n/m);
+      }
+      assert.match(issuedStep, /target\.url\('shadow'\)\}\/issues\/\{run\}\.jsonl\.gz/);
+      assert.match(issuedStep, /^          import fusion_learned_store as store$/m);
+      assert.match(withdrawLiveStep, /^        if: \$\{\{ !cancelled\(\) && vars\.FUSION_LEARNED_LIVE_SERVE != '1' \}\}$/m);
+      assert.match(withdrawLiveStep, /^        run: \|\n          test "\$FUSION_LEARNED_LIVE_SERVE" != 1\n/m);
+      assert.ok(stepNamed('Put the copy where the staging Worker reads it') < stepNamed('Live check 2, the run\'s shadow issue is stored (live switch only; counted by the store module)'));
+      assert.ok(serveSteps.indexOf(issuedStep) < serveSteps.indexOf(liveStep) && serveSteps.indexOf(liveStep) < serveSteps.indexOf(withdrawLiveStep)
+        && serveSteps.indexOf(withdrawLiveStep) < serveSteps.indexOf(retainStep));
+      assert.match(liveStep, /^          ISSUED: \$\{\{ steps\.issued\.outputs\.exists \}\}$/m);
+      const liveRun = liveStep.split(/^        run: \|\n/m)[1];
+      const at = text => { const i = liveRun.indexOf(text); assert.ok(i >= 0, text); return i; };
+      const liveWrite = at(stagingWrites[4]);
+      for (const check of [
+        'test "$ISSUED" = true || { ',                                                              // check 2
+        'rclone --s3-no-check-bucket cat "$SERVED/index.json" > "$live/index.json"',                // the staging index, once
+        'test "$(jq -r \'.runs.ecmwf_ifs\' "$live/index.json")" = "$RUN" || { ',                     // check 3: it names the run
+        'test "$(jq -r \'.buildId\' "$live/index.json")" = "$BUILD" || { ',                          // and the newest build
+        'test "$tiles" = "$(jq -r \'.tiles.count\' "$live/index.json")" || { ']) {                  // and its run folder is complete
+        assert.ok(at(check) < liveWrite, check);
+      }
+      assert.match(liveRun, /^          tiles="\$\(rclone --s3-no-check-bucket lsf --files-only --include '\/tile-\*\.bin\.gz' "\$SERVED\/runs\/\$RUN\/" \| grep -c \. \|\| true\)"$/m);
+      assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$live/index.json"') > liveWrite);
+      assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/index.json" | cmp - "$live/index.json"') > liveWrite);
+      // the live index is the staging index's bytes: one download, never edited on the runner
+      assert.equal((liveRun.match(/>\s*"\$live\/index\.json"/g) || []).length, 1);
+      assert.doesNotMatch(liveRun, /\bsed\b|\btee\b|>>|\bmv\b|\bcp\b|\bprintf\b[^\n]*\$live|\bjq\b(?![^\n]*"\$live\/index\.json"\)")/);
       assert.doesNotMatch(workflow, /secrets:\s*inherit|^\s+environment:/m);
       assert.match(workflow, /^permissions: \{\}$/m);
       assert.doesNotMatch(workflow, /^\s+permissions:/m);
