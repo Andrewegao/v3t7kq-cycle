@@ -80,11 +80,39 @@ for (const workflowName of workflowNames) {
       // already a repository secret for other workflows (bake.yml), so this file adds no new exposure of
       // it. It is pinned to that one job, behind its own switch FUSION_LEARNED_STAGING_SERVE, and to the
       // one prefix it may write.
+      //
+      // A second exception of the same shape, the members job (owner 2026-12-09: the daily extra-models
+      // layer, served to staging only behind the owner's publish switch): it names the same staging pair,
+      // only in its three rclone-only steps (never in a step that runs atmos code), behind its own switches
+      // FUSION_MEMBERS_LAYER and FUSION_MEMBERS_LAYER_STAGING_SERVE, and only under runs/ of the same
+      // staging prefix, where it may write or remove nothing but runs/<run>/members/.
       assert.deepEqual([...new Set([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match => match[1]))].sort(),
         ['ATMOS_DEPLOY_KEY', 'FUSION_LEARNED_R2_ACCESS_KEY_ID', 'FUSION_LEARNED_R2_SECRET_ACCESS_KEY',
           'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']);
       const serveJob = workflow.split(/^  serve:\n/m)[1].split(/^  [a-z-]+:\n/m)[0];
-      assert.doesNotMatch(workflow.replace(serveJob, ''), /secrets\.R2_|weatherx-data-staging|RCLONE_CONFIG_WEATHERX/);
+      const membersJob = workflow.split(/^  members:\n/m)[1].split(/^  [a-z-]+:\n/m)[0];
+      assert.doesNotMatch(workflow.replace(serveJob, '').replace(membersJob, ''), /secrets\.R2_|weatherx-data-staging|RCLONE_CONFIG_WEATHERX/);
+      assert.match(membersJob, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && vars\.FUSION_MEMBERS_LAYER == '1' && /m);
+      assert.match(membersJob, /^          test "\$FUSION_MEMBERS_LAYER" = 1$/m);
+      assert.deepEqual([...new Set(membersJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
+        ['weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs']);
+      // the staging pair lives in step env only, in exactly three steps, none of which runs Python or atmos code
+      assert.doesNotMatch(membersJob.split(/^    steps:\n/m)[0], /secrets\.R2_/);
+      const membersStagingSteps = membersJob.split(/^    steps:\n/m)[1].split(/^      - /m).filter(step => /secrets\.R2_/.test(step));
+      assert.deepEqual(membersStagingSteps.map(step => step.split('\n')[0]), [
+        'name: Withdraw every members layer from staging (publish switch off)',
+        'name: Does staging already have this run\'s layer (only with the publish switch on)',
+        'name: Serve the members layer to staging (owner\'s publish switch only)']);
+      for (const step of membersStagingSteps) assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE/);
+      assert.match(membersStagingSteps[0], /^        if: \$\{\{ vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' \}\}$/m);
+      assert.match(membersStagingSteps[1], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
+      assert.match(membersStagingSteps[2], /^        if: \$\{\{ steps\.served\.outputs\.publish == 'true' && /m);
+      assert.match(membersStagingSteps[2], /^          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1$/m);
+      assert.match(membersStagingSteps[2], /^          test -z "\$\(find "\$RUNNER_TEMP\/members\/out" -type f ! -name members-index\.json ! -name 'layer-\*\.bin' -print -quit\)"$/m);
+      // every staging path the job touches ends in runs/<run>/members
+      for (const step of membersStagingSteps) for (const use of step.match(/"\$SERVED_RUNS\/[^"]*"/g) || []) {
+        assert.match(use, /^"\$SERVED_RUNS\/(?:"$|\$(?:run|old|RUN_ID)\/members(?:\/|"))/, use);
+      }
       assert.match(serveJob, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && vars\.FUSION_LEARNED_STAGING_SERVE == '1' && /m);
       assert.match(serveJob, /^          test "\$FUSION_LEARNED_STAGING_SERVE" = 1$/m);
       assert.deepEqual([...new Set(serveJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
@@ -96,7 +124,7 @@ for (const workflowName of workflowNames) {
       assert.match(workflow, /^concurrency:\n  group: fusion-learned-private-store\n  cancel-in-progress: false$/m);
       assert.doesNotMatch(workflow, /upload-artifact|actions\/cache|^\s+cache:/m);
       const jobs = workflow.split('\njobs:\n')[1].split(/^  [a-z-]+:\n/m).slice(1);
-      assert.equal(jobs.length, 8);
+      assert.equal(jobs.length, 10);
       for (const job of jobs) {
         assert.match(job, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && /m);
         assert.match(job, /^    env:\n      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: \$\{\{ vars\.FUSION_LEARNED_ACCOUNT_OTHER_BYTES \}\}\n/m);
