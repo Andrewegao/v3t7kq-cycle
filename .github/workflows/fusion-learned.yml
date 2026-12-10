@@ -46,6 +46,12 @@
 # FUSION_LEARNED_ACCOUNT_OTHER_BYTES, which every job passes to the store (unset: the jobs stop). On an
 # account that already pays for R2 (owner 2026-12-04: 1.52 TB in the data bucket, under $1 a month approved)
 # the owner sets FUSION_LEARNED_ACCOUNT_PAID=1 instead; the store's bucket and operations caps bound the spend.
+#
+# Extra models at the pin (atmos docs/FUSION_MEMBERS_LAYER.md, "The daily members job"): the members job runs
+# after run and serve in this workflow, under its own switch FUSION_MEMBERS_LAYER (unset: it never starts), with
+# its own private prefix private/fusion-learned/v1-members and its own staging switch
+# FUSION_MEMBERS_LAYER_STAGING_SERVE (unset: the layer never leaves the runner, and serve removes any members
+# layer from staging). task=members-backfill (dispatch) fills the members' history.
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -65,7 +71,7 @@ on:
         type: choice
         required: true
         default: run
-        options: [run, truth, report, train, backfill, replay, replay-score, serve]
+        options: [run, truth, report, train, backfill, replay, replay-score, serve, members, members-backfill]
       atmos_ref:
         description: Atmos source. master; feat/fusion-learned-bake only until the stage 1 PR merges
         type: choice
@@ -77,6 +83,11 @@ on:
         type: number
         required: false
         default: 60
+      members_backfill_runs:
+        description: 'members-backfill: how many 00 UTC runs back from today per member (1 to 90; ECCC keeps about 31, the bucket about 90); rerun to resume'
+        type: number
+        required: false
+        default: 25
       production_serves:
         description: 'report: the arm production serves now (fusion-current until production serves AIFS)'
         type: choice
@@ -525,6 +536,7 @@ jobs:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
       FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
       FUSION_LEARNED_STAGING_SERVE: ${{ vars.FUSION_LEARNED_STAGING_SERVE }}
+      FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
       SERVED: weatherx:weatherx-data-staging/fusion-learned-staging/v1
       RCLONE_CONFIG_WEATHERX_TYPE: s3
       RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
@@ -698,10 +710,423 @@ jobs:
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
-          rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --checksum --transfers 8
+          # runs/<run>/members/ belongs to the members job: excluded here; the next step removes it when its switch is off.
+          rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude 'runs/*/members/**' --checksum --transfers 8
           rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"
           test "$(rclone --s3-no-check-bucket cat "$SERVED/index.json" | jq -r .id)" = "$(jq -r .indexId "$RUNNER_TEMP/learned/served.json")"
           echo "::notice::Staging now has the tables of run $(jq -r .run "$RUNNER_TEMP/learned/served.json") ($(jq -r .tiles "$RUNNER_TEMP/learned/served.json") tiles; opened: $(jq -c .opened "$RUNNER_TEMP/learned/served.json"))."
+      # Extra models at the pin: with FUSION_MEMBERS_LAYER_STAGING_SERVE off, every members layer leaves staging at
+      # each serve run (so one task=serve withdraws it), whether or not the tables copy changed.
+      - name: Withdraw every members layer from staging (members publish switch off)
+        if: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
+          done
+
+  # Extra models at the pin (atmos data/fusion_members_daily.py, docs/FUSION_MEMBERS_LAYER.md "The daily members
+  # job"). Its own switch FUSION_MEMBERS_LAYER, its own private prefix private/fusion-learned/v1-members (state area
+  # only: the members' station history), its own staging switch FUSION_MEMBERS_LAYER_STAGING_SERVE. Placed after
+  # run and serve in this workflow, so it shares their one concurrency group and never adds a pending entry of its
+  # own that could displace a learned run. In the learned prefix it writes only the store's operations counter (its
+  # listings are counted there); the learned state is pulled read only and never pushed from here. It starts only
+  # when this run's shadow issue is stored, and skips early when the run's work is already stored.
+  # continue-on-error: a members failure never turns this workflow red, and run and serve have finished before it
+  # starts. The layer is built on the runner and leaves it only to staging, only with the publish switch on; it
+  # never sits in the private store. With the publish switch off, every members folder on staging is removed.
+  members:
+    name: extra models at the pin (members layer)
+    needs: [run, serve]
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && vars.FUSION_MEMBERS_LAYER == '1' && !cancelled() && (needs.run.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.task == 'members')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    continue-on-error: true
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
+      FUSION_MEMBERS_LAYER: ${{ vars.FUSION_MEMBERS_LAYER }}
+      FUSION_MEMBERS_LAYER_MODELS: ${{ vars.FUSION_MEMBERS_LAYER_MODELS }}
+      FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
+      MEMBERS_PREFIX: private/fusion-learned/v1-members
+      SERVED_RUNS: weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+      RCLONE_CONFIG_WEATHERX_TYPE: s3
+      RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
+      RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
+      RCLONE_CONFIG_WEATHERX_REGION: auto
+    steps:
+      - name: Require the switches, main and the credentials (presence only, values never printed)
+        env:
+          HAVE_DEPLOY_KEY: ${{ secrets.ATMOS_DEPLOY_KEY != '' }}
+          HAVE_R2_KEY: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID != '' && secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_LEARNED_BAKE" = 1
+          test "$FUSION_MEMBERS_LAYER" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
+          test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 or FUSION_LEARNED_ACCOUNT_OTHER_BYTES'; exit 1; }
+          test "$MEMBERS_PREFIX" != "$FUSION_LEARNED_R2_PREFIX"
+          echo "RUN_DATE=$(date -u +%F)" >> "$GITHUB_ENV"
+          echo "RUN_ID=$(date -u +%Y%m%d)00" >> "$GITHUB_ENV"
+      - name: Install rclone
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+      # Withdrawal: with the publish switch off, no members folder stays on staging (also done by the serve job).
+      - name: Withdraw every members layer from staging (publish switch off)
+        if: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: members folders on staging not checked"; exit 0; fi
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
+          done
+      - name: Checkout atmos (private, read-only deploy key)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify a clean atmos checkout that carries the members job
+        id: code
+        run: |
+          git diff --exit-code HEAD
+          if [ ! -f data/fusion_members_daily.py ]; then
+            echo "::notice::data/fusion_members_daily.py is not on $(git rev-parse HEAD); nothing to do."
+            echo "present=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+          echo "Atmos source: \`$(git rev-parse HEAD)\`, members run $RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+      # The day's shadow issue first (the design's order: members work only after the issue is stored). Counted
+      # by the store module on the LEARNED prefix's counter (its only write there), as the run job does.
+      - name: Go on only when this run's shadow issue is stored (counted by the store module)
+        id: issued
+        if: ${{ steps.code.outputs.present == 'true' }}
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          python3 -I - <<'PYCODE'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": 1, "classB": 0})
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          key = f"{target.url('shadow')}/issues/{os.environ['RUN_ID']}.jsonl.gz"
+          listing = subprocess.run([*store.RCLONE, "lsf", key], text=True, capture_output=True)
+          ops.spent["classA"] += 1
+          ops.save()
+          exists = listing.returncode == 0 and bool(listing.stdout.strip())
+          print(json.dumps({"issued": exists}))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"exists={'true' if exists else 'false'}\n")
+          PYCODE
+          if grep -qx 'exists=false' "$GITHUB_OUTPUT"; then echo "::notice::Run $RUN_ID has no stored shadow issue yet; the members job waits for a later slot."; fi
+      - name: Does staging already have this run's layer (only with the publish switch on)
+        id: served
+        if: ${{ steps.issued.outputs.exists == 'true' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          if [ "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; echo "has=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          test "$HAVE_STAGING_KEY" = true || { echo '::error::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (staging data bucket) are not set'; exit 1; }
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          if rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" 2>/dev/null | jq -e ".runId == \"$RUN_ID\"" >/dev/null 2>&1; then
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.issued.outputs.exists == 'true' }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: venv + python deps
+        if: ${{ steps.issued.outputs.exists == 'true' }}
+        run: |
+          python -m venv data/.venv
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/python -m eccodes selfcheck
+      # Skip early: one exact-key listing per scheduled member in the members prefix (counted on that prefix's own
+      # counter). ingest = some member's run file is not stored yet. layer = with publishing on, staging lacks the
+      # run's index; with publishing off, a member with region samples is not stored yet (so the layer, used only
+      # for the log, is built once per run and not again at later slots).
+      - name: What is left to do for this run (members prefix, counted)
+        id: todo
+        if: ${{ steps.issued.outputs.exists == 'true' }}
+        env:
+          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members
+          HAS: ${{ steps.served.outputs.has }}
+          PUBLISH: ${{ steps.served.outputs.publish }}
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
+          data/.venv/bin/python -I data/fusion_members_daily.py plan > "$RUNNER_TEMP/members-plan.json"
+          python3 -I - <<'PYCODE'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          plan = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "members-plan.json"), encoding="utf-8"))
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": len(plan["ingest"]), "classB": 0})
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          stored = []
+          for member in plan["ingest"]:
+              key = f"{target.url('state')}/points/{member}/run-{os.environ['RUN_ID']}.npz"
+              got = subprocess.run([*store.RCLONE, "lsf", key], text=True, capture_output=True)
+              ops.spent["classA"] += 1
+              if got.returncode == 0 and got.stdout.strip():
+                  stored.append(member)
+          ops.save()
+          ingest = any(m not in stored for m in plan["ingest"])
+          if os.environ.get("PUBLISH") == "true":
+              layer = os.environ.get("HAS") != "true"
+          else:
+              layer = any(m not in stored for m in plan["region"])
+          print(json.dumps({"stored": len(stored), "scheduled": len(plan["ingest"]), "ingest": ingest, "layer": layer}))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"ingest={'true' if ingest else 'false'}\nlayer={'true' if layer else 'false'}\n")
+              out.write(f"work={'true' if ingest or layer else 'false'}\n")
+          PYCODE
+          if grep -qx 'work=false' "$GITHUB_OUTPUT"; then echo "::notice::Run $RUN_ID: every member is stored and the layer needs no build; nothing to do."; fi
+      - name: Restore the learned bake state (read only, only when the layer is built; never pushed from this job)
+        id: pull
+        if: ${{ steps.todo.outputs.layer == 'true' }}
+        timeout-minutes: 20
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: data/.venv/bin/python -I data/fusion_learned_store.py pull --area state --local "$RUNNER_TEMP/learned/state"
+      - name: Restore the members state from its own prefix
+        id: pullm
+        if: ${{ steps.todo.outputs.work == 'true' }}
+        timeout-minutes: 10
+        env:
+          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
+          data/.venv/bin/python -I data/fusion_learned_store.py pull --area state --local "$RUNNER_TEMP/members/state"
+      # Exit 0 whatever the members did (a member that is missing or errors is skipped for the day); exit 2 only
+      # for a refused request (a place in or around the bake state). Counts only in the log. Capped at 40 minutes
+      # (ingest budget 25) so the store step after it always has room inside the job's 110.
+      - name: Ingest each scheduled member and build the layer when needed (on the runner)
+        id: daily
+        if: ${{ steps.pullm.outcome == 'success' && (steps.todo.outputs.layer != 'true' || steps.pull.outcome == 'success') }}
+        timeout-minutes: 40
+        env:
+          LAYER: ${{ steps.todo.outputs.layer }}
+        run: |
+          set -o pipefail
+          args=()
+          if [ "$LAYER" != true ]; then args+=(--no-layer); mkdir -p "$RUNNER_TEMP/learned/state"; fi
+          data/.venv/bin/python -I data/fusion_members_daily.py daily --run "$RUN_DATE" \
+            --state "$RUNNER_TEMP/learned/state" --members-state "$RUNNER_TEMP/members/state" \
+            --out "$RUNNER_TEMP/members/out" --work "$RUNNER_TEMP/members/work" --budget-minutes 25 "${args[@]}" \
+            | tee "$RUNNER_TEMP/members/daily.log"
+          grep -E '^members-weight .* model=all ' "$RUNNER_TEMP/members/daily.log" >> "$GITHUB_STEP_SUMMARY" || true
+          rm -rf "$RUNNER_TEMP/members/work"
+      - name: Store the members state in its own prefix (also after a failure or timeout above)
+        if: ${{ !cancelled() && steps.pullm.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
+          # Station values only: no layer, no samples, no parameters ever sit in the private store.
+          test -z "$(find "$RUNNER_TEMP/members/state" -type f ! -path '*/points/*/run-*.npz' -print -quit)" || { echo '::error::unexpected files in the members state; nothing stored'; exit 1; }
+          find "$RUNNER_TEMP/members/state" -name '*.part.npz' -delete
+          data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$RUNNER_TEMP/members/state"
+      # serve: the one path by which the layer leaves the runner. Only with the owner's publish switch on, only to
+      # the staging data bucket, the layer first and the index last (a card that reads the index finds its layer).
+      - name: Serve the members layer to staging (owner's publish switch only)
+        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' }}
+        timeout-minutes: 10
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          dir="$RUNNER_TEMP/members/out/$RUN_ID/members"
+          if [ ! -f "$dir/members-index.json" ]; then echo "::notice::No members layer was built for run $RUN_ID; nothing served."; exit 0; fi
+          test -z "$(find "$RUNNER_TEMP/members/out" -type f ! -name members-index.json ! -name 'layer-*.bin' -print -quit)"
+          test "$(jq -r .runId "$dir/members-index.json")" = "$RUN_ID"
+          for f in "$dir"/layer-*.bin; do
+            rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"
+          done
+          rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"
+          test "$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" | jq -r .buildId)" = "$(jq -r .buildId "$dir/members-index.json")"
+          # Keep this run and the one before; older members folders go (about 188 MB each).
+          for old in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" | tr -d / | grep -E '^[0-9]{10}$' | sort -r | tail -n +3); do
+            rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true
+          done
+          echo "::notice::Staging now has the members layer of run $RUN_ID ($(jq -c '.regions | keys' "$dir/members-index.json"))."
+
+  # Dispatch only: the members' history (station values), resumable; runs stored whole are skipped. Starts only when
+  # today's shadow issue is stored, like the members job. Holds the store's one concurrency group for at most the
+  # budget; dispatch it outside the learned slots (after the 21:47 truth job and before 04:17 UTC).
+  members-backfill:
+    name: extra models history (resumable)
+    if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && vars.FUSION_MEMBERS_LAYER == '1' && github.event_name == 'workflow_dispatch' && inputs.task == 'members-backfill' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
+      FUSION_LEARNED_ACCOUNT_PAID: ${{ vars.FUSION_LEARNED_ACCOUNT_PAID }}
+      FUSION_MEMBERS_LAYER: ${{ vars.FUSION_MEMBERS_LAYER }}
+      FUSION_MEMBERS_LAYER_MODELS: ${{ vars.FUSION_MEMBERS_LAYER_MODELS }}
+      MEMBERS_PREFIX: private/fusion-learned/v1-members
+    steps:
+      - name: Require the switches, main and the credentials (presence only, values never printed)
+        env:
+          HAVE_DEPLOY_KEY: ${{ secrets.ATMOS_DEPLOY_KEY != '' }}
+          HAVE_R2_KEY: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID != '' && secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY != '' }}
+          RUNS: ${{ inputs.members_backfill_runs }}
+        run: |
+          test "$FUSION_LEARNED_BAKE" = 1
+          test "$FUSION_MEMBERS_LAYER" = 1
+          test "$GITHUB_REF" = refs/heads/main
+          test "$MEMBERS_PREFIX" != "$FUSION_LEARNED_R2_PREFIX"
+          test "$HAVE_DEPLOY_KEY" = true || { echo '::error::ATMOS_DEPLOY_KEY is not available as a repository secret'; exit 1; }
+          test "$HAVE_R2_KEY" = true || { echo '::error::FUSION_LEARNED_R2_ACCESS_KEY_ID / FUSION_LEARNED_R2_SECRET_ACCESS_KEY are not set'; exit 1; }
+          [[ "$FUSION_LEARNED_ACCOUNT_PAID" == 1 || "$FUSION_LEARNED_ACCOUNT_OTHER_BYTES" =~ ^[0-9]+$ ]] || { echo '::error::set repository variable FUSION_LEARNED_ACCOUNT_PAID=1 or FUSION_LEARNED_ACCOUNT_OTHER_BYTES'; exit 1; }
+          [[ "$RUNS" =~ ^[0-9]+$ ]] && [ "$RUNS" -ge 1 ] && [ "$RUNS" -le 90 ] || { echo '::error::members_backfill_runs must be 1 to 90'; exit 1; }
+          echo "RUN_ID=$(date -u +%Y%m%d)00" >> "$GITHUB_ENV"
+      - name: Install rclone
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+      - name: Checkout atmos (private, read-only deploy key)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ inputs.atmos_ref }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify a clean atmos checkout that carries the members job
+        run: |
+          git diff --exit-code HEAD
+          test -f data/fusion_members_daily.py || { echo "::error::data/fusion_members_daily.py is not on $(git rev-parse HEAD)"; exit 1; }
+          echo "Atmos source: \`$(git rev-parse HEAD)\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Go on only when today's shadow issue is stored (learned prefix's counter, as the members job)
+        id: issued
+        env:
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          python3 -I - <<'PYCODE'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "data"))
+          import fusion_learned_store as store
+          target = store.target_from_env()
+          if target is None:
+              sys.exit("FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset")
+          try:
+              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())
+              ops.check({"classA": 1, "classB": 0})
+          except store.BudgetStop as stop:
+              print(json.dumps({"stopped": str(stop)}), file=sys.stderr)
+              sys.exit(3)
+          key = f"{target.url('shadow')}/issues/{os.environ['RUN_ID']}.jsonl.gz"
+          listing = subprocess.run([*store.RCLONE, "lsf", key], text=True, capture_output=True)
+          ops.spent["classA"] += 1
+          ops.save()
+          exists = listing.returncode == 0 and bool(listing.stdout.strip())
+          print(json.dumps({"issued": exists}))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"exists={'true' if exists else 'false'}\n")
+          PYCODE
+          if grep -qx 'exists=false' "$GITHUB_OUTPUT"; then echo "::notice::Run $RUN_ID has no stored shadow issue yet; dispatch the backfill after it is."; fi
+      - if: ${{ steps.issued.outputs.exists == 'true' }}
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with: { python-version: '3.12' }
+      - name: venv + python deps
+        if: ${{ steps.issued.outputs.exists == 'true' }}
+        run: |
+          python -m venv data/.venv
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/python -m eccodes selfcheck
+      - name: Restore the members state from its own prefix
+        id: pull
+        if: ${{ steps.issued.outputs.exists == 'true' }}
+        timeout-minutes: 15
+        env:
+          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
+          data/.venv/bin/python -I data/fusion_learned_store.py pull --area state --local "$RUNNER_TEMP/members/state"
+      # The learned bake state is not needed here; an empty sibling folder stands for it in the place check.
+      - name: Fill the history, oldest first, skipping runs stored whole (budget 100 minutes; dispatch again to resume)
+        if: ${{ steps.pull.outcome == 'success' }}
+        timeout-minutes: 110
+        env:
+          RUNS: ${{ inputs.members_backfill_runs }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/learned/state"
+          data/.venv/bin/python -I data/fusion_members_daily.py backfill --last "$(date -u +%F)" --runs "$RUNS" \
+            --state "$RUNNER_TEMP/learned/state" --members-state "$RUNNER_TEMP/members/state" --budget-minutes 100 \
+            | tee "$RUNNER_TEMP/members/backfill.log"
+          cat "$RUNNER_TEMP/members/backfill.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Store what was ingested in the members prefix (also after a timeout or failure above)
+        if: ${{ !cancelled() && steps.pull.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members
+          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
+          test -z "$(find "$RUNNER_TEMP/members/state" -type f ! -path '*/points/*/run-*.npz' -print -quit)" || { echo '::error::unexpected files in the members state; nothing stored'; exit 1; }
+          find "$RUNNER_TEMP/members/state" -name '*.part.npz' -delete
+          data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$RUNNER_TEMP/members/state"
 
   # Daily shadow truth: the held-out stations' METAR reports (48 h window, so one missed day is covered),
   # stored as a new file, then a join over everything stored as a check that every file still carries
