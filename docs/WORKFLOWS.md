@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `4185534cd8dbf9b4ac79a93374ec671d7c27429edf013a88397e1aecbdbb4341`.
+Source digest (registry and workflow bytes): `026048ec4ecc5fd4905652eb65bec07753669a36c012aed676e3c121998c3fb1`.
 
-81 workflows. Ordering and output are deterministic; no API request or clock is used.
+82 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ Source digest (registry and workflow bytes): `4185534cd8dbf9b4ac79a93374ec671d7c
 | [fusion-evaluate](#fusion-evaluate) | maintenance / Fusion evaluation | manual-supported | Evaluate retained fusion inputs through the existing guarded evaluation path. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-infra](#fusion-infra) | control-plane / Fusion infrastructure | manual-supported | Deploy the exact isolated Fusion archive or complete infrastructure pair through explicit scope guards. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-issue](#fusion-issue) | maintenance / Fusion issuance | recurring | Record source-bound Fusion forecasts with canary/full completeness, exact archive readback, and a complete-network archive manifest; dispatched by the scheduler Worker (caller=scheduler) every 6 h. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
+| [fusion-learned-early-start](#fusion-learned-early-start) | maintenance / Fusion learned correction | recurring | On each component bake run from 08 to 18 UTC, start the learned run (task=run) once a day when the site serves today's 00 UTC run, no learned run is unfinished and it is not issued yet (off until FUSION_LEARNED_EARLY_START is 1). | [guide](../docs/fusion-learned-early-start.md) |
 | [fusion-learned](#fusion-learned) | maintenance / Fusion learned correction | recurring | Fusion learned correction stage 1 (inert until FUSION_LEARNED_BAKE is 1): weekly training and report, per-run tables and shadow issue, daily shadow truth, resumable backfill, the registered walk-forward replay on past runs (dispatch only); private R2 prefix only, one serial lock. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-promote](#fusion-promote) | maintenance / Fusion promotion | manual-supported | Promote a qualified fusion candidate through the guarded controller. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [fusion-staging-evidence](#fusion-staging-evidence) | staging / Fusion evidence | manual-supported | Manually diagnose isolated staging forecast evidence without relying on an aging fixed catalog. | [guide](../docs/FUSION_STAGING_EVIDENCE.md) |
@@ -666,6 +667,34 @@ Checkout declarations (not a claim of approval or checkout success):
 | [record / step 4](../.github/workflows/fusion-issue.yml#L113) | <code>weatherx-hq/atmos</code> | <code>${{ env.ENGINE_SHA }}</code> |
 
 Variable references (declared names only; values and activation unknown): [FUSION_ENGINE_SHA](../.github/workflows/fusion-issue.yml#L86), [FUSION_ISSUANCE_ENABLED](../.github/workflows/fusion-issue.yml#L81).
+
+
+## fusion-learned-early-start
+
+[.github/workflows/fusion-learned-early-start.yml](../.github/workflows/fusion-learned-early-start.yml#L1) · <code>fusion learned early start</code>
+
+Declared triggers: [workflow_run](../.github/workflows/fusion-learned-early-start.yml#L20) <code>{"workflows":["WeatherX component bake"],"types":["requested"],"branches":["main"]}</code>.
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: <code>{"group":"weatherx-fusion-learned-early-start","cancel-in-progress":false}</code>.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [check](../.github/workflows/fusion-learned-early-start.yml#L32) ← no needs | <code>ubuntu-24.04</code> | not declared | <code>4</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"read"}</code> |
+| [start](../.github/workflows/fusion-learned-early-start.yml#L72) ← <code>check</code> | <code>ubuntu-24.04</code> | not declared | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"write"}</code> |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [check](../.github/workflows/fusion-learned-early-start.yml#L32): <code>${{ vars.FUSION_LEARNED_EARLY_START == '1' &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.run_attempt == 1 &amp;&amp; (github.event.workflow_run.event == 'workflow_dispatch' &#124;&#124; github.event.workflow_run.event == 'schedule') &amp;&amp; github.event.workflow_run.head_repository.full_name == github.repository &amp;&amp; github.event.workflow_run.head_branch == 'main' &amp;&amp; (contains(github.event.workflow_run.created_at, 'T08:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T09:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T10:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T11:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T12:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T13:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T14:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T15:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T16:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T17:') &#124;&#124; contains(github.event.workflow_run.created_at, 'T18:')) }}</code>
+- [start](../.github/workflows/fusion-learned-early-start.yml#L73): <code>${{ vars.FUSION_LEARNED_EARLY_START == '1' &amp;&amp; vars.FUSION_LEARNED_BAKE == '1' &amp;&amp; github.run_attempt == 1 &amp;&amp; needs.check.outputs.due == 'true' }}</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [check / step 1](../.github/workflows/fusion-learned-early-start.yml#L54) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [start / step 1](../.github/workflows/fusion-learned-early-start.yml#L80) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+
+Variable references (declared names only; values and activation unknown): [FUSION_LEARNED_BAKE](../.github/workflows/fusion-learned-early-start.yml#L33), [FUSION_LEARNED_EARLY_START](../.github/workflows/fusion-learned-early-start.yml#L33).
 
 
 ## fusion-learned
