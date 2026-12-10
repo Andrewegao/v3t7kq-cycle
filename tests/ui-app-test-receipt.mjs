@@ -240,7 +240,7 @@ test('evidence job has no candidate; app-tests runs one selected gate; qualify b
   assert.equal((app.match(/npm run gates/g)||[]).length,1);
   assert.doesNotMatch(app,/WX_CI_PROFILE=/,'no inline profile override');
   assert.equal((app.match(/^      WX_CI_PROFILE: /gm)||[]).length,1,'one job-level selection-derived profile');
-  assert.match(app,/^      WX_CI_PROFILE: \$\{\{ \(needs\.profile\.outputs\.model_selection_sha256 == 'production-account-ru-kk-beta-v1' \|\| needs\.profile\.outputs\.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2'\) && 'public-beta-ci-lab-road-security-v1' \|\| '' \}\}$/m);
+  assert.match(app,/^      WX_CI_PROFILE: \$\{\{ \(needs\.profile\.outputs\.model_selection_sha256 == 'production-account-ru-kk-beta-v1' \|\| needs\.profile\.outputs\.model_selection_sha256 == 'public-combined-learned-v1' \|\| needs\.profile\.outputs\.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2'\) && 'public-beta-ci-lab-road-security-v1' \|\| '' \}\}$/m);
   assert.doesNotMatch(evidence,/WX_CI_PROFILE/);
   assert.ok(app.indexOf('ui-app-test-receipt.mjs emit')>app.indexOf('npm test --prefix atmos/app'));
   assert.ok(app.indexOf('ui-app-test-receipt.mjs emit')>app.indexOf('npx playwright test'));

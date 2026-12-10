@@ -1,6 +1,7 @@
 // Task M4: public-combined-learned-v1 is the combined production Lab profile plus the four values that turn the
-// learned temperature correction on in the built site. It ships switched off: no workflow offers it, automatic
-// promotion cannot be armed with it, and while FUSION_LEARNED_LIVE_HOST is null every use stops before any build.
+// learned temperature correction on in the built site. Automatic promotion cannot be armed with it, and while
+// FUSION_LEARNED_LIVE_HOST is null every use stops before any build. tests/ui-release-learned-wiring.mjs covers the
+// two workflows that offer it.
 import assert from 'node:assert/strict';
 import test,{after} from 'node:test';
 import {createHash} from 'node:crypto';
@@ -345,13 +346,10 @@ test('automatic promotion can never be armed with the learned profile',()=>{
   for(const enabled of ['true','false',undefined])assert.equal(resolveDispatchSelection(LEARNED,enabled,PUBLIC_COMBINED_REQUEST),LEARNED);
 });
 
-test('no workflow offers, selects or feeds the learned profile yet',()=>{
-  const release=read('.github/workflows/ui-release.yml');
-  const choices=release.split('        options:\n')[1].split('\n  workflow_run:')[0].split('\n').map(line=>line.replace(/^ {10}- /,''));
-  assert.deepEqual(choices,[...RELEASE_PROFILES],'manual promotion offers exactly the four existing profiles');
+test('no workflow feeds the learned profile a value, and only the two release workflows offer it',()=>{
   for(const name of ['ui-staging.yml','ui-staging-tc.yml','ui-release.yml','ui-rebind-current.yml']){
     const workflow=read(`.github/workflows/${name}`);
-    assert.doesNotMatch(workflow,/public-combined-learned/,`${name} must not name the profile before its release wiring is reviewed`);
+    assert.equal(workflow.includes(LEARNED),['ui-staging.yml','ui-release.yml'].includes(name),name);
     // The origin and the switches come from the pinned constant only, never from a variable, secret or input.
     assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusionLearnedLiveHost/i,name);
   }
@@ -502,6 +500,34 @@ test('pinning the one host line opens the profile, under every approval and with
   assert.equal(eligible(qualified).name,'ui-candidate-123-1');
   const {publicJourneyProofSha256,...unbound}=qualified.qualification;
   assert.throws(()=>eligible({...qualified,qualification:unbound}),/public journey proof binding is missing/);
+  // Promotion takes exactly the bytes staging qualified: other bytes, another qualified digest, another ordered
+  // digest, a release policy (the host pin included) changed since, and a relabelled profile are each refused.
+  const other=candidate(profile,good,candidates.validateFiles);
+  other.files=other.files.map(f=>f.path==='_worker.js'?file('_worker.js','export default {changed:1};\n'):f);
+  assert.throws(()=>eligible({...other,qualification:qualified.qualification}),/inventory mismatch|source receipt shell hash mismatch/);
+  assert.throws(()=>eligible({...qualified,qualification:{...qualified.qualification,artifactDigest:'0'.repeat(64)}}));
+  const order=(c,change)=>()=>candidates.eligibleRun(run,artifacts,{runId:'123',sourceSha:PUBLIC_COMBINED_ATMOS_SHA,digest:c.artifactDigest,
+    pipelineDigest:'c'.repeat(64),candidate:c,...change},now);
+  assert.doesNotThrow(order(qualified,{}));
+  assert.throws(order(qualified,{digest:'0'.repeat(64)}));
+  // The whole chain naming one digest the bytes do not have is refused by the bytes themselves.
+  const renamed={...qualified,artifactDigest:'0'.repeat(64),qualification:{...qualified.qualification,artifactDigest:'0'.repeat(64)}};
+  assert.throws(()=>candidates.validateCandidate(renamed),/inventory mismatch/);
+  assert.throws(order(qualified,{pipelineDigest:'0'.repeat(64)}),/release policy changed: stage again/);
+  assert.throws(()=>eligible({...qualified,profile:models.PUBLIC_COMBINED_PROFILE}),/combined production Lab build receipt differs/);
+  // The sealed candidate carries those bytes to the promote job, and the deploy step re-reads them from disk.
+  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-learned-promote-'));
+  try{
+    const key='ab'.repeat(32),dist=resolve(temp,'ui-promote-dist'),opened=candidates.unseal(candidates.seal(qualified,key),key);
+    assert.deepEqual(opened,qualified);
+    candidates.restore(opened,dist);
+    writeFileSync(resolve(dist,'index.html'),'<title>changed</title>\n');
+    const saved=process.env.RUNNER_TEMP;process.env.RUNNER_TEMP=temp;
+    try{
+      await assert.rejects(release.uploadPreparedCandidate('production',opened,{snapshot:()=>assert.fail('reached the provider'),verificationCommand:[]}),
+        /deploy bytes differ from candidate/);
+    }finally{if(saved===undefined)delete process.env.RUNNER_TEMP;else process.env.RUNNER_TEMP=saved;}
+  }finally{rmSync(temp,{recursive:true,force:true});}
   // Arming stays refused after the pin.
   assert.equal(release.RELEASE_PROFILES.includes(LEARNED),false);
   assert.equal(release.releaseProfileName(profile),null);

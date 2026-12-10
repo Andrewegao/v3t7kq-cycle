@@ -75,6 +75,7 @@ const staging=read('.github/workflows/ui-staging.yml');
 const buildController=staging.split('      - name: checkout reviewed release controller\n')[1]
   .split('      - uses: actions/setup-node@')[0];
 const buildClosure=fixture.stagingBuild;
+const LEARNED='public-combined-learned-v1';
 const controllerRefs=[
   ['production-account-ru-kk-wind100-onboarding-v2','30eb94b3e08519c17108c0ba2f620b86ed50cd30'],
   ['production-account-ru-kk-beta-v1','b9db38dd22eed1da56c6c4dd4140480da7e89153'],
@@ -84,32 +85,35 @@ const controllerRefs=[
 const baselineController='4dafd26387d5917604deb7379a8d45a994fc5b67';
 function stageBuildContract(block){
   const ref=block.match(/^          ref: (.+)$/m)?.[1];
-  const expected='${{ '+controllerRefs.map(([selector,pin])=>
-    `needs.profile.outputs.model_selection_sha256 == '${selector}' && '${pin}'`).join(' || ')+
+  // The learned profile is served from the combined profile's own reviewed controller and closure: one literal pin.
+  const expected='${{ '+controllerRefs.map(([selector,pin])=>(selector===buildClosure.profile
+    ?`(needs.profile.outputs.model_selection_sha256 == '${LEARNED}' || needs.profile.outputs.model_selection_sha256 == '${selector}')`
+    :`needs.profile.outputs.model_selection_sha256 == '${selector}'`)+` && '${pin}'`).join(' || ')+
     ` || '${baselineController}' }}`;
   assert.equal(ref,expected,'literal controller ref mapping changed');
   const body=block.split('          sparse-checkout: |\n')[1]?.split('          sparse-checkout-cone-mode:')[0];
   assert.ok(body,'build sparse selection is missing');
   const expressions=body.trim().split('\n').map(line=>{
-    const match=line.trim().match(/^\$\{\{ needs\.profile\.outputs\.model_selection_sha256 == '([^']+)' && '(\/[^']+)' \|\| '' \}\}$/);
+    const match=line.trim().match(/^\$\{\{ \(needs\.profile\.outputs\.model_selection_sha256 == '([^']+)' \|\| needs\.profile\.outputs\.model_selection_sha256 == '([^']+)'\) && '(\/[^']+)' \|\| '' \}\}$/);
     assert.ok(match,'unexpected sparse condition');
-    assert.equal(match[1],buildClosure.profile,'unqualified sparse profile');
-    return {selector:match[1],path:match[2]};
+    assert.deepEqual([match[1],match[2]],[LEARNED,buildClosure.profile],'unqualified sparse profile');
+    return {selectors:[match[1],match[2]],path:match[3]};
   });
   assert.equal(buildClosure.pin,controllerRefs[0][1]);
   assert.deepEqual(expressions.map(row=>row.path),buildClosure.paths.map(path=>'/'+path));
   assert.match(block,/^          sparse-checkout-cone-mode: false$/m);
   assert.doesNotMatch(block,/^          (?:filter|fetch-depth):/m);
-  return {pathsFor:selector=>expressions.filter(row=>row.selector===selector).map(row=>row.path)};
+  return {pathsFor:selector=>expressions.filter(row=>row.selectors.includes(selector)).map(row=>row.path)};
 }
 
-test('only exact combined-Wind staging build gets the reviewed four-file noncone closure',()=>{
+test('only the combined-Wind staging build and its learned variant get the reviewed four-file noncone closure',()=>{
   assert.equal(buildClosure.profile,'production-account-ru-kk-wind100-onboarding-v2');
   assert.deepEqual(buildClosure.paths,['.gitignore','platform/edge/package.json',
     'platform/edge/package-lock.json','ops/release/build-release-receipt.mjs']);
   assert.equal(buildClosure.coneMode,false);
   const contract=stageBuildContract(buildController);
-  assert.deepEqual(contract.pathsFor(buildClosure.profile),buildClosure.paths.map(path=>'/'+path));
+  for(const profile of [buildClosure.profile,LEARNED])
+    assert.deepEqual(contract.pathsFor(profile),buildClosure.paths.map(path=>'/'+path));
   for(const profile of ['none','approved','release-roster-core-account-v1',
     'production-account-ru-kk-beta-v1','production-account-billing-v1','unknown'])
     assert.deepEqual(contract.pathsFor(profile),[],'other profiles must retain full checkout');
@@ -124,7 +128,7 @@ test('missing runtime input, unreviewed profile and changed controller pin are r
     assert.throws(()=>stageBuildContract(changed),/deep-equal|selection is missing|unexpected sparse/);
   }
   assert.throws(()=>stageBuildContract(buildController.replace(
-    `== '${buildClosure.profile}' && '/.gitignore'`,`== 'approved' && '/.gitignore'`)),/unqualified sparse profile/);
+    `== '${buildClosure.profile}') && '/.gitignore'`,`== 'approved') && '/.gitignore'`)),/unqualified sparse profile/);
   assert.throws(()=>stageBuildContract(buildController.replace(buildClosure.pin,'a'.repeat(40))),/literal controller ref mapping changed/);
 });
 

@@ -18,11 +18,11 @@ import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, creat
   readTree, validateFiles, seal, unseal, restore, eligibleRun } from './ui-candidate.mjs';
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
-import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
+import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
 import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
-import {FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment} from './ui-public-combined-learned.mjs';
+import {PUBLIC_COMBINED_LEARNED_REQUEST,FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment} from './ui-public-combined-learned.mjs';
 import {REQUIRED_DATA_PATH,requireStagingData} from './ui-required-data-preflight.mjs';
 import {assertCombinedSource} from './ui-combined-source-guard.mjs';
 
@@ -152,14 +152,19 @@ const RUN_NUMBER = /^[1-9][0-9]{0,19}$/;
 // Manual dispatch keeps the unchanged manual gate. The only other admitted event is the owner-armed
 // automatic promotion (decision C): exact armed profile, exact routed staging attempt, promote job.
 export function releaseGate(env, now = Date.now()) {
-  if (env.GITHUB_EVENT_NAME !== 'workflow_run') return gate(env, now);
+  // The learned profile keeps its own approval in both publishing jobs, so no other profile's approval promotes it.
+  const admit = (values) => {
+    if (env.MODEL_SELECTION_SHA256 === PUBLIC_COMBINED_LEARNED_REQUEST) requireLearnedApproval(env.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED);
+    return gate(values, now);
+  };
+  if (env.GITHUB_EVENT_NAME !== 'workflow_run') return admit(env);
   assert.equal(env.GITHUB_JOB, 'promote', 'an automatic run may only promote');
   assert.equal(env.UI_AUTO_PROMOTE_ENABLED, 'true', 'automatic promotion is not armed');
   assert.ok(RELEASE_PROFILES.includes(env.UI_AUTO_PROMOTE_PROFILE), 'automatic promotion profile is not armed');
   assert.equal(env.MODEL_SELECTION_SHA256, env.UI_AUTO_PROMOTE_PROFILE, 'routed profile differs from the armed profile');
   assert.match(env.STAGING_RUN_ID ?? '', RUN_NUMBER); assert.match(env.STAGING_RUN_ATTEMPT ?? '', RUN_NUMBER);
   // Every activation, isolation, hold, freeze, repository and protected-ref check is the manual gate's own.
-  return gate({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, now);
+  return admit({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' });
 }
 // Routing only (no authority): the automatic run must name the attempt that just succeeded.
 export function autoRouteRun(env, run, artifacts) {

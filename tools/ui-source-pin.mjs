@@ -39,8 +39,8 @@ export const LISTED_FILES = ['.github/workflows/ui-release.yml', '.github/workfl
 export const TEXT_SITES = [
   {path: 'tools/ui-combined-source-guard.mjs', label: 'UI_SOURCE', re: new RegExp(`^export const UI_SOURCE = '${H}';$`, 'gm'), count: 1},
   {path: 'tools/ui-public-combined.mjs', label: 'PUBLIC_COMBINED_ATMOS_SHA', re: new RegExp(`^export const PUBLIC_COMBINED_ATMOS_SHA = '${H}';$`, 'gm'), count: 1},
-  {path: '.github/workflows/ui-staging.yml', label: 'build and qualify controller refs', re: new RegExp(`== '${esc(PROFILE)}' && '${H}'`, 'g'), count: 2},
-  {path: '.github/workflows/ui-release.yml', label: 'promote controller ref', re: new RegExp(`== '${esc(PROFILE)}' && '${H}'`, 'g'), count: 1},
+  {path: '.github/workflows/ui-staging.yml', label: 'build and qualify controller refs', re: new RegExp(`== '${esc(PROFILE)}'\\) && '${H}'`, 'g'), count: 2},
+  {path: '.github/workflows/ui-release.yml', label: 'promote controller ref', re: new RegExp(`== '${esc(PROFILE)}'\\) && '${H}'`, 'g'), count: 1},
   {path: 'tests/ui-controller-checkout.mjs', label: 'combined inventory lookup', re: new RegExp(`row\\.pin==='${H}'`, 'g'), count: 1},
   {path: 'tests/ui-controller-checkout.mjs', label: 'controllerRefs entry', re: new RegExp(`\\['${esc(PROFILE)}','${H}'\\]`, 'g'), count: 1},
   {path: 'tests/ui-public-combined.mjs', label: 'PUBLIC_COMBINED_ATMOS_SHA assertion', re: new RegExp(`assert\\.equal\\(PUBLIC_COMBINED_ATMOS_SHA,'${H}'\\)`, 'g'), count: 1},
@@ -48,7 +48,7 @@ export const TEXT_SITES = [
   {path: DOC, label: 'current Pin line', re: new RegExp(`^Pin \\([^)\\n]*\\): Merged Atmos source ${H},`, 'gm'), count: 1, moved: true},
   {path: DOC, label: 'source guard paragraph', re: new RegExp(`requires a clean candidate checkout at the reviewed merged \`${H}\` commit`, 'g'), count: 1},
   // Generated from the workflows; --set regenerates it instead of editing it.
-  {path: 'docs/WORKFLOWS.md', label: 'generated checkout rows', re: new RegExp(`== '${esc(PROFILE)}' &amp;&amp; '${H}'`, 'g'), count: 3, generated: true},
+  {path: 'docs/WORKFLOWS.md', label: 'generated checkout rows', re: new RegExp(`== '${esc(PROFILE)}'\\) &amp;&amp; '${H}'`, 'g'), count: 3, generated: true},
 ];
 
 // Every pin site as [where, sha]; a site that cannot be found is reported with sha null.

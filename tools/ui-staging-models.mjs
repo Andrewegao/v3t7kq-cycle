@@ -97,11 +97,18 @@ export function resolveWind100BuildPin(profile,env={}){
   assert.ok(dynamic===''||dynamic==='true','protected staging Wind100 dynamic presentation approval must be exactly true or empty');
   return dynamic==='true'?Object.freeze({...pin,dynamic:true}):pin;
 }
-// The four exact profiles a production promotion may name (ui-release.yml choices). These are also the only
-// profiles automatic promotion may be armed with: public-combined-learned-v1 is deliberately not listed.
+// The four profiles automatic promotion may be armed with. Manual promotion (ui-release.yml choices) offers these
+// and public-combined-learned-v1, which is deliberately not listed here: it is only ever promoted by hand.
 export const RELEASE_PROFILES=Object.freeze(['none','production-account-billing-v1',
   'production-account-ru-kk-beta-v1','production-account-ru-kk-wind100-onboarding-v2']);
 export const DEFAULT_SELECTION_REQUEST='default';
+// The learned profile's own two conditions, asked by the staging selection, by staging admission and again by every
+// release gate, promotion included. The ui-staging and ui-production jobs each pass the protected variable.
+export function requireLearnedApproval(approved){
+  fusionLearnedLiveOrigin();
+  assert.equal(approved,PUBLIC_COMBINED_LEARNED_APPROVAL,'protected learned combined public profile approval required: '
+    +`UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED must be ${PUBLIC_COMBINED_LEARNED_APPROVAL}`);
+}
 // A dispatch that omits model_selection_sha256 sends the sentinel `default`: it qualifies the
 // armed auto-promotion profile while armed, otherwise the protected `approved` selection. An
 // armed but unrecognised profile fails closed instead of silently qualifying `approved`.
@@ -117,11 +124,10 @@ export function resolveSelectionRequest(requested='approved',approved,approvedCo
   assert.ok(requested==='approved'||requested==='none'||requested===CORE_RELEASE_REQUEST||requested===STATIC_COMPRESSION_REQUEST||requested===ACCOUNT_CORE_REQUEST||requested===TC_RELEASE_REQUEST||requested===PRODUCTION_ACCOUNT_REQUEST||requested===PUBLIC_LOCALE_BETA_REQUEST||requested===PUBLIC_COMBINED_REQUEST||requested===PUBLIC_COMBINED_LEARNED_REQUEST||HASH.test(requested??''),'invalid staging selection request');
   if(requested==='none')return 'none';
   if(requested===PUBLIC_COMBINED_LEARNED_REQUEST){
-    fusionLearnedLiveOrigin();
+    requireLearnedApproval(options.approvedPublicCombinedLearned);
     assert.equal(approvedProductionAccount,PRODUCTION_ACCOUNT_APPROVAL,'protected production account profile approval required');
     assert.equal(options.approvedPublicLocaleBeta,PUBLIC_LOCALE_BETA_APPROVAL,'protected public RU/KK beta profile approval required');
     assert.equal(options.approvedPublicCombined,PUBLIC_COMBINED_APPROVAL,'protected combined public profile approval required');
-    assert.equal(options.approvedPublicCombinedLearned,PUBLIC_COMBINED_LEARNED_APPROVAL,'protected learned combined public profile approval required');
     assertLaneBContractReady(options);
     assertPublicCombinedReady();
     return PUBLIC_COMBINED_LEARNED_REQUEST;
@@ -313,10 +319,7 @@ export function requireStagingApproval(candidate,env,now=Date.now(),options={}){
     assert.equal(env.UI_PRODUCTION_ACCOUNT_PROFILE_APPROVED,PRODUCTION_ACCOUNT_APPROVAL,'protected production account profile approval required');
     assertLaneBContractReady(options);
   }
-  if(publicCombinedLearnedProfile(expected)){
-    fusionLearnedLiveOrigin();
-    assert.equal(env.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,PUBLIC_COMBINED_LEARNED_APPROVAL,'protected learned combined public profile approval required');
-  }
+  if(publicCombinedLearnedProfile(expected))requireLearnedApproval(env.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED);
   if(publicCombinedProfile(expected)){
     assert.equal(env.UI_PUBLIC_COMBINED_PROFILE_APPROVED,PUBLIC_COMBINED_APPROVAL,'protected combined public profile approval required');
     assert.equal(env.UI_PUBLIC_LOCALE_BETA_PROFILE_APPROVED,PUBLIC_LOCALE_BETA_APPROVAL,'protected public RU/KK beta profile approval required');
