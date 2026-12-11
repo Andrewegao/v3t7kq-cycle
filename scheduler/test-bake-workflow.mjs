@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 const workflow = await readFile(new URL('../.github/workflows/bake.yml', import.meta.url), 'utf8');
@@ -38,6 +38,14 @@ assert.match(workflow, /fetch-depth: 32/,
   'reviewed source history stays bounded');
 assert.match(workflow, /persist-credentials: false/);
 const publishStep = workflow.split('      - name: bake → gate → publish immutable data release')[1]?.split('      - name:')[0];
+// The pinned bake skips its too-old, older-than-live and missing-variable checks when it cannot read
+// this site, and its own default is the Pages hostname, which stops answering /data/*.
+assert.deepEqual(publishStep.match(/^          LIVE: \S+/gm), ['          LIVE: https://weatherx.org'],
+  'the release checks must compare with the live site');
+for (const name of (await readdir(new URL('../.github/workflows/', import.meta.url))).filter(n => /\.ya?ml$/.test(n))) {
+  const source = await readFile(new URL('../.github/workflows/' + name, import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /atmos-platform-dnp\.pages\.dev/, `${name} must read live data from weatherx.org`);
+}
 assert.match(publishStep, /CATALOG_ENDPOINT: \$\{\{ secrets\.CATALOG_ENDPOINT_PRODUCTION \}\}/);
 assert.match(publishStep, /CATALOG_PROMOTION_KEY: \$\{\{ secrets\.CATALOG_PROMOTION_KEY_PRODUCTION \}\}/);
 const publicationPreflight = workflow.split('      - name: preflight conditional data publication credentials')[1]?.split('      - name:')[0];

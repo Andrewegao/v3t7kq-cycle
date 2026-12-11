@@ -369,7 +369,7 @@ jobs:
       - name: plan conservative no-change fast path
         id: bake_plan
         env:
-          LIVE: https://atmos-platform-dnp.pages.dev
+          LIVE: https://weatherx.org
           PLAN: ${{ runner.temp }}/weatherx-bake-plan.json
         run: |
           # This guard is deliberately fail-open. A missing script during a staggered rollout,
@@ -554,6 +554,7 @@ jobs:
           OPENAQ_API_KEY: ${{ secrets.OPENAQ_API_KEY }}
           WEATHERX_BAKE_LIVE_PROGRESS: '1'
           WEATHERX_LIVE_ORIGIN: https://weatherx.org
+          LIVE: https://weatherx.org # the freshness/superset check's live site; unreadable means unchecked
           REGIONAL_PACKS_DIR: ${{ runner.temp }}/regional-packs
           CORE_MODEL_PACKS_DIR: ${{ runner.temp }}/core-model-packs
           # The installer admits a missing HRRR/AIFS pack only when its collector result says failure.
