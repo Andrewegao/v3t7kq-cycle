@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "832d21351d4477a58ede1067d64da72a38881533",
+  "to": "8c2065743bce3846f69b5cd5abdd3da2e76813cc",
+  "files": {
+    "app/e2e/layer-switch-surface.mjs": {
+      "from": "457df71c732d1fc0bc45be807672242c7743b0a3",
+      "to": "c53c7216d624c28001c323d1645a60661d8f97b2",
+      "review": "Release layer harness, test only (weatherx-hq/atmos#1212); no app or build byte changes. windRenderedInputs and captureWindSnapshot now treat two states as pending and retry to the same 30 s deadline: Deck still drawing the manifest's declared coarse wind stand-in (wind.progressive grid, e.g. 360x181), and a native Wind owner still in loading-pair or paint-pending. Both new messages join the retryable list. A complete grid is still required: a stand-in that stays past the deadline still fails, and any other size still throws \"not the full-resolution wind image\" (first line unchanged, a second line now names the bound size). One layout is newly accepted: an unmasked two-channel wind image held as two bands (RG8, width x height x 2 bytes), which the GPU samples as (r, g, 0, 255); the proof expands it to exactly those RGBA bytes before hashing, so the hash still has to equal the published PNG decoded to RGBA, and any other byte length is refused. temperatureSurfaceProof, windSurfaceProof, assertWindRoundtrip and the compaction proofs are unchanged. Cycle's strict paint predicate and diagnostic error map still match (the stable first line is kept). Safe."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {},
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent: Merge pull request #1212 from weatherx-hq/fix/layer-guard-rg8-wind-1211. Only app/e2e/layer-switch-surface.mjs changed in the controller closure; no reviewed account, onboarding or intro digest moved."
+  ]
+}
