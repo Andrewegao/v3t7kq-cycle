@@ -46,7 +46,7 @@ jobs:
       - name: Mirror the current whole-release fallback
         working-directory: atmos
         env:
-          LIVE: https://atmos-platform-dnp.pages.dev
+          LIVE: https://weatherx.org
         run: bash ops/mirror-live-data.sh
       - name: Publish and byte-verify the immutable staging fallback
         working-directory: atmos
@@ -64,7 +64,7 @@ jobs:
         working-directory: atmos
         env:
           CONFIRM_SHADOW_BOOTSTRAP: '1'
-          BOOTSTRAP_LIVE: https://atmos-platform-dnp.pages.dev
+          BOOTSTRAP_LIVE: https://weatherx.org
           CATALOG_R2_REMOTE: weatherx:weatherx-data-staging
           COMPONENT_R2_REMOTE: weatherx:weatherx-components-staging
           RCLONE_CONFIG_WEATHERX_TYPE: s3
