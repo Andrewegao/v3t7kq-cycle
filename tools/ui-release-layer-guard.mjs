@@ -10,7 +10,7 @@ import {addDiagnostics,addStageDiagnostics,filterLine,diagnosticFailure} from '.
 // Current release admission is independent of the historical diagnostics target.
 export const RELEASE_LAYER_FILES=Object.freeze({
  'app/e2e/layer-switch-tint.mjs':'4782ceec6f86e6e61effcb6f17e60d78c7e6276e998bda467577fa1bec49bf4e',
- 'app/e2e/layer-switch-surface.mjs':'21c96c51f03fd8ad9eeb40c50acae97cc2148bd014ea310ebee5052c2bfdddaa',
+ 'app/e2e/layer-switch-surface.mjs':'5f670df2cf5d667eddd082148043c575ce4f256d56060b86b98645a5bed360dc',
 });
 const ORIGINS=Object.freeze({staging:'https://staging.weatherx.org',production:'https://weatherx.org'});
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
