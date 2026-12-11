@@ -91,7 +91,7 @@
       ]
     },
     {
-      "pin": "ad878910b42a50c35c5a6471d9aa29ba85ad8500",
+      "pin": "832d21351d4477a58ede1067d64da72a38881533",
       "files": [
         "app/e2e/layer-switch-surface.mjs",
         "app/e2e/layer-switch-tint.mjs",
@@ -133,7 +133,7 @@
   ],
   "stagingBuild": {
     "profile": "production-account-ru-kk-wind100-onboarding-v2",
-    "pin": "ad878910b42a50c35c5a6471d9aa29ba85ad8500",
+    "pin": "832d21351d4477a58ede1067d64da72a38881533",
     "paths": [
       ".gitignore",
       "platform/edge/package.json",
@@ -141,6 +141,6 @@
       "ops/release/build-release-receipt.mjs"
     ],
     "coneMode": false,
-    "provenance": "Merged Atmos source ad878910b42a50c35c5a6471d9aa29ba85ad8500, tree b1acf360a21f46c99ec8750215f2a5b24d689b3b, committed 2026-12-11T01:53:34Z; Merge pull request #1207 from weatherx-hq/fix/release-bundle-1210. Supersedes 30eb94b3e08519c17108c0ba2f620b86ed50cd30. Between pins, 151 commits and 177 files changed, 117 of them inside the UI closure. Brings the pricing page fix (#1191), the sign-in draft fix (#1193), limits on the learned temperature (#1196, compiled out of this profile), US warnings that only name zones (#1197), storm-ended wording (#1202), and the app fixes of #1203 and #1205; for this profile Lab Pro billing stays compiled off and every learned name stays unset. No migration, secret, variable, upstream host or Worker release is needed. It is an ancestor of Atmos refs/remotes/origin/master (ad878910b42a50c35c5a6471d9aa29ba85ad8500). Reviewed, not mechanical: 3 controller closure files changed, joined or left the closure (app/src/build/publicReleaseGuard.ts, ops/release/build-release-receipt.mjs, ops/release/test-build-release-receipt.mjs) and 1 reviewed source digests moved (PlatformAccount.tsx); ops/ui-source-reviews/30eb94b3e085-ad878910b42a.json reviews each one and records its old and new Git blob ids, which tools/ui-source-pin.mjs checked against Atmos Git, with every SHA-256 recomputed from the blobs. The controller inventory now lists 25 files and the release layer and public journey harness hashes are re-derived from the blobs at this commit; the intro digest and all 43 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
+    "provenance": "Merged Atmos source 832d21351d4477a58ede1067d64da72a38881533, tree bbb3ae95adad28c368967c37808330a03ff25e0e, committed 2026-12-11T17:19:58Z; Merge pull request #1211 from weatherx-hq/fix/fusion-feels-like-1211. Supersedes ad878910b42a50c35c5a6471d9aa29ba85ad8500. Between pins, 3 commits and 10 files changed, 10 of them inside the UI closure. Feels-like under Fusion fits the temperature shown beside it (#1211); Lab Pro billing stays compiled off and every learned name stays unset. It is an ancestor of Atmos refs/remotes/origin/master (832d21351d4477a58ede1067d64da72a38881533); all 25 controller inventory files and 4 sparse build paths are the same Git blobs as at the prior pin, and the intro digest and all 43 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
   }
 }
