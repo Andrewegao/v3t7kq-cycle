@@ -172,9 +172,15 @@ export function validateFiles(files, profile = PROFILE, allowSecurityContact = f
   return { inventory, digest: hash(JSON.stringify(inventory)) };
 }
 
+// Main-site candidates (weatherx.org and its staging) carry one reviewed dot path, the public contact at
+// .well-known/security.txt, as Road, Sea and Air do. Build, seal, unseal, restore, upload and promotion all read
+// through these two, so no later step refuses a candidate an earlier one accepted. Every other dot path stays refused.
+export const readSiteTree = (root, profile = PROFILE) => readTree(root, profile, true);
+export const validateSiteFiles = (files, profile = PROFILE) => validateFiles(files, profile, true);
+
 export function createCandidate(root, context) {
   const profile = context.profile ?? PROFILE;
-  const files = readTree(root, profile), { digest } = validateFiles(files, profile);
+  const files = readSiteTree(root, profile), { digest } = validateSiteFiles(files, profile);
   const candidate = { schemaVersion: 1, controlSha: controlShaFor(profile), profile,
     sourceSha: context.sourceSha, runId: context.runId, attempt: context.attempt,
     workflowSha: context.workflowSha, pipelineDigest: context.pipelineDigest, artifactDigest: digest, files };
@@ -189,7 +195,7 @@ export function validateCandidate(candidate) {
   assert.match(candidate.sourceSha, SHA); assert.match(candidate.workflowSha, SHA);
   assert.match(candidate.runId, ID); assert.match(candidate.attempt, ID);
   assert.match(candidate.pipelineDigest, DIGEST);
-  assert.equal(validateFiles(candidate.files, candidate.profile).digest, candidate.artifactDigest, 'inventory mismatch');
+  assert.equal(validateSiteFiles(candidate.files, candidate.profile).digest, candidate.artifactDigest, 'inventory mismatch');
   validateCandidateSelection(candidate);
   validateCandidateTcSelection(candidate);
   validateCompressionFiles(candidate.files,staticCompressionProfile(candidate.profile));
@@ -264,7 +270,7 @@ export function restore(candidate, root) {
     mkdirSync(dirname(full), { recursive: true, mode: 0o700 });
     writeFileSync(full, Buffer.from(file.base64,'base64'), { flag: 'wx', mode: 0o600 });
   }
-  assert.equal(validateFiles(readTree(root, candidate.profile), candidate.profile).digest, candidate.artifactDigest);
+  assert.equal(validateSiteFiles(readSiteTree(root, candidate.profile), candidate.profile).digest, candidate.artifactDigest);
 }
 
 export function eligibleRun(run, artifacts, { runId, sourceSha, digest, pipelineDigest, candidate }, now = Date.now()) {

@@ -3,10 +3,11 @@ import test from 'node:test';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { createCipheriv, createHash } from 'node:crypto';
+import { createCipheriv, createHash, generateKeyPairSync } from 'node:crypto';
 import { gate, FREEZE_UNTIL, REPOSITORY, hash, createCandidate, validateCandidate, readTree,
-  validateFiles, safePath, seal, unseal, restore, eligibleRun, MAX_GROUND_FILES } from '../tools/ui-candidate.mjs';
-import { configurationDigest, pipelineDigest, POLICY_FILES } from '../tools/ui-release.mjs';
+  validateFiles, safePath, seal, unseal, restore, eligibleRun, MAX_GROUND_FILES, readSiteTree, validateSiteFiles } from '../tools/ui-candidate.mjs';
+import { packBuild, unpackBuild } from '../tools/ui-build-transfer.mjs';
+import { configurationDigest, pipelineDigest, POLICY_FILES, uploadPreparedCandidate } from '../tools/ui-release.mjs';
 import { CORE_RELEASE_PROFILE } from '../tools/ui-staging-models.mjs';
 
 const key='ab'.repeat(32), sha='c'.repeat(40), workflow='d'.repeat(40), now=Date.parse('2026-09-01T12:00Z');
@@ -18,11 +19,11 @@ const uncheckedSeal=candidate=>{
 const fileRecord=(path,value)=>{
   const raw=Buffer.from(value);return {path,bytes:raw.length,sha256:hash(raw),base64:raw.toString('base64')};
 };
-function fixture({ ground = false } = {}) {
+function siteRoot({ ground = false, extra = {} } = {}) {
   const root=mkdtempSync(resolve(tmpdir(),'wx-ui-artifact-test-'));
   const content={'index.html':'<title>WeatherX</title><div id="root"></div>',
     '_worker.js':'export default {fetch: () => new Response("private function implementation")}',
-    '_routes.json':'{"version":1,"include":["/api/*"],"exclude":[]}', 'assets/app.js':'public app'};
+    '_routes.json':'{"version":1,"include":["/api/*"],"exclude":[]}', 'assets/app.js':'public app',...extra};
   const digest=createHash('sha256');
   for(const path of Object.keys(content).sort()){
     const raw=Buffer.from(content[path]);digest.update(path).update('\0').update(String(raw.length)).update('\0').update(raw).update('\0');
@@ -33,10 +34,14 @@ function fixture({ ground = false } = {}) {
     writeFileSync(resolve(root,'basemap-ground/0/0/0.jpg'),Buffer.from('reviewed-staging-ground'));
   }
   const receipt={schemaVersion:1,gitSha:sha,workflowRunId:'123',releaseId:`git-${sha.slice(0,12)}-run-123`,
-    shellSha256:digest.digest('hex'),indexSha256:hash(content['index.html']),shellFileCount:4,
+    shellSha256:digest.digest('hex'),indexSha256:hash(content['index.html']),shellFileCount:Object.keys(content).length,
     shellBytes:Object.values(content).reduce((n,v)=>n+Buffer.byteLength(v),0)};
   mkdirSync(resolve(root,'health'));writeFileSync(resolve(root,'health/release.json'),JSON.stringify(receipt));
-  const c=createCandidate(root,{sourceSha:sha,runId:'123',attempt:'1',workflowSha:workflow,pipelineDigest:pipelineDigest()});
+  return root;
+}
+const buildContext=()=>({sourceSha:sha,runId:'123',attempt:'1',workflowSha:workflow,pipelineDigest:pipelineDigest()});
+function fixture(options) {
+  const root=siteRoot(options),c=createCandidate(root,buildContext());
   c.qualification={origin:'https://staging.weatherx.org',artifactDigest:c.artifactDigest,
     qualifiedAt:new Date(now-60000).toISOString(),deploymentId:'12345678-1234-1234-1234-123456789abc',
     fullTests:true,weatherLab:true,builtRuntime:true,probes:3};
@@ -111,6 +116,69 @@ test('path policy excludes traversal, source, data, secrets and source maps',()=
     assert.throws(()=>safePath(path),path);
   for(const path of ['_worker.js','_routes.json','assets/app-1.js','assets/compiled_worker.js','health/release.json',
     'assets/compiled_worker.js.br','assets/app.css.gz',`__wx_encoded/${'a'.repeat(64)}.br`])assert.equal(safePath(path),path);
+});
+const CONTACT='.well-known/security.txt',CONTACT_TEXT='Contact: https://weatherx.org/security\nExpires: 2027-01-01T00:00:00.000Z\n';
+// Every other dot path, and every other spelling of that one. Case variants are their own names even where the
+// disk folds case, because a fresh tree holds only the one spelling written into it.
+const HIDDEN=['.well-known','.well-known/other','.well-known/security.txt.bak','.well-known/security.txt.br','.well-known/security.txt/x',
+  '.well-known/.security.txt','.well-known/Security.txt','.well-known/SECURITY.TXT','.Well-Known/security.txt','.WELL-KNOWN/security.txt',
+  '.well-known/x/security.txt','.well-known/assetlinks.json','x/.well-known/security.txt','assets/.well-known/security.txt',
+  '.security.txt','.env','.env.production','.git/x','.git/config','.github/x','.npmrc','assets/.hidden','.hidden/security.txt'];
+test('a main-site candidate carries the public security contact from build to upload',async()=>{
+  const keys=generateKeyPairSync('rsa',{modulusLength:3072,
+    publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
+  const root=siteRoot({extra:{[CONTACT]:CONTACT_TEXT}});
+  // Build and the build job's encrypted transfer.
+  const built=createCandidate(root,buildContext());
+  assert.deepEqual(built.files.filter(f=>f.path.startsWith('.')),[fileRecord(CONTACT,CONTACT_TEXT)]);
+  const moved=unpackBuild(packBuild(built,keys.publicKey),keys.privateKey);
+  assert.deepEqual(moved,built);
+  // Restore for the staging upload, and that upload's own byte check. The snapshot comes right after it.
+  const runnerTemp=mkdtempSync(resolve(tmpdir(),'wx-ui-contact-')),dist=resolve(runnerTemp,'ui-stage-dist');
+  restore(moved,dist);
+  assert.equal(readFileSync(resolve(dist,CONTACT),'utf8'),CONTACT_TEXT);
+  assert.equal(validateSiteFiles(readSiteTree(dist)).digest,built.artifactDigest);
+  // Seal, promotion's unseal and restore.
+  const qualified={...moved,qualification:fixture().c.qualification};
+  const promoted=unseal(seal({...qualified,qualification:{...qualified.qualification,artifactDigest:built.artifactDigest}},key),key);
+  check(promoted);
+  const promoteDist=resolve(runnerTemp,'ui-promote-dist');restore(promoted,promoteDist);
+  assert.deepEqual(readSiteTree(promoteDist),readSiteTree(root));
+  // The deploy step's own check of the bytes it is about to upload, up to the point where it would start the deploy.
+  const previous=process.env.RUNNER_TEMP;process.env.RUNNER_TEMP=runnerTemp;
+  try{
+    const upload=stage=>uploadPreparedCandidate(stage,promoted,{snapshot:()=>assert.fail('unused'),
+      verificationCommand:{[Symbol.iterator](){throw new Error('reached the deploy command');}}});
+    for(const stage of ['staging','production'])await assert.rejects(upload(stage),/^Error: reached the deploy command$/,stage);
+    writeFileSync(resolve(promoteDist,CONTACT),'Contact: https://evil.example/\n');
+    await assert.rejects(upload('production'),/deploy bytes differ from candidate/);
+    writeFileSync(resolve(dist,'.well-known/other'),'hidden');
+    await assert.rejects(upload('staging'),/hidden artifact path prohibited/);
+  }finally{if(previous===undefined)delete process.env.RUNNER_TEMP;else process.env.RUNNER_TEMP=previous;}
+  // The strict defaults are unchanged for every other reader.
+  assert.throws(()=>readTree(root),/hidden artifact path prohibited/);
+  assert.throws(()=>validateFiles(built.files),/hidden artifact path prohibited/);
+  assert.throws(()=>safePath(CONTACT),/hidden artifact path prohibited/);
+});
+test('a main-site candidate refuses every other hidden path, on disk and in a decoded candidate',()=>{
+  const {c}=fixture({extra:{[CONTACT]:CONTACT_TEXT}});
+  for(const path of HIDDEN){
+    const disk=siteRoot({extra:{[path]:'hidden'}});
+    assert.throws(()=>createCandidate(disk,buildContext()),/hidden artifact path prohibited/,`build accepted ${path}`);
+    assert.throws(()=>readSiteTree(disk),/hidden artifact path prohibited/,`readSiteTree accepted ${path}`);
+    // A packed candidate whose own digest covers the hidden file, so only the path rule can refuse it.
+    const packed=structuredClone(c);packed.files.push(fileRecord(path,'hidden'));
+    packed.files.sort((a,b)=>a.path<b.path?-1:1);
+    packed.artifactDigest=hash(JSON.stringify(packed.files.map(({path,bytes,sha256})=>({path,bytes,sha256}))));
+    packed.qualification.artifactDigest=packed.artifactDigest;
+    assert.throws(()=>validateSiteFiles(packed.files),/hidden artifact path prohibited/,`validateSiteFiles accepted ${path}`);
+    assert.throws(()=>validateCandidate(packed),/hidden artifact path prohibited/,`validateCandidate accepted ${path}`);
+    assert.throws(()=>unseal(uncheckedSeal(packed),key),/hidden artifact path prohibited/,`unseal accepted ${path}`);
+    assert.throws(()=>restore(packed,resolve(mkdtempSync(resolve(tmpdir(),'wx-ui-hidden-')),'dist')),/hidden artifact path prohibited/,`restore accepted ${path}`);
+  }
+  // A link is refused even under the admitted name.
+  const linked=siteRoot();mkdirSync(resolve(linked,'.well-known'));symlinkSync(resolve(linked,'index.html'),resolve(linked,CONTACT));
+  assert.throws(()=>createCandidate(linked,buildContext()),/symlink prohibited/);
 });
 test('disk collection and encrypted-candidate verification reject source-map references and credential signatures',()=>{
   const rejected=[

@@ -31,9 +31,13 @@ Checks apply before encryption and again when a candidate is decoded.
 Compiled Worker assets and verified JS/CSS compression sidecars remain allowed.
 These checks prevent specified accidental inclusions; they are not a universal
 secret detector and cannot make JavaScript delivered to a browser confidential.
-Hidden paths are denied, including `.well-known`; if a future native association
-file is needed, admit its exact reviewed public route with a compatibility test
-rather than exempting every hidden file.
+Hidden paths are denied, with one reviewed exception: the public security contact
+at exactly `.well-known/security.txt`, for the main site as for Road, Sea and Air.
+Every step that reads a candidate applies the same rule, from build to upload and
+promotion. Any other file under `.well-known`, any other spelling and any other dot
+path is still refused. If a future native association file is needed, admit its exact
+reviewed public route with a compatibility test rather than exempting every hidden
+file.
 
 `tools/ui-candidate.mjs` is bound into the release policy digest. After this change
 merges, a future promotion requires fresh staging qualification under the new
