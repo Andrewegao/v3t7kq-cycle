@@ -20,12 +20,13 @@ export function strictPaintReceipt(expected, temperatureProof, windProof) {
   const rendered = api.deckRenderedLayers?.()?.find(layer => layer.id === id);
   const authoritativeDeck = Boolean(rendered?.isLoaded && rendered.props?.visible !== false
     && rendered.props?.opacity > 0 && rendered.state?.imageTexture && rendered.state?.imageTexture2);
-  let owner = 'deck';
+  let owner = 'deck', temperatureDraw = null;
   if (expected.layer === 'temp') {
     const proof = temperatureProof({afterSequence:expected.beforeSequence,
       manifest:{model:expected.model,init:expected.run,base:expected.base},cursorMs:expected.cursorMs});
     if (!proof || proof.paintReceipt.sequence !== receipt.sequence) return false;
     owner = receipt.data.path === 'preview' ? 'native' : 'deck';
+    temperatureDraw = proof.drawProof;
   }
   if (expected.layer === 'wind') {
     const proof = windProof();
@@ -38,7 +39,25 @@ export function strictPaintReceipt(expected, temperatureProof, windProof) {
       && event.stage === 'receipt-flush' && event.data.accepted === true && event.data.renderedGeneration === generation);
     const draw = ledger.events.findLast(event => event.sequence < (flush?.sequence ?? 0) && same(event)
       && event.stage === 'deck-after' && event.data.renderedGeneration === generation);
-    if (!Number.isInteger(generation) || !flush || !draw || (owner === 'deck' && !authoritativeDeck)) return false;
+    // Temperature's native-to-Deck handoff settles and flushes inside the render callback, before that
+    // render records deck-after. Only when the pinned Atmos proof names that bracket, recheck all of it.
+    const handoffDrawn = () => {
+      if (temperatureDraw?.kind !== 'handoff-settled-in-render') return false;
+      const at = sequence => ledger.events.find(event => event.sequence === sequence);
+      const begin = at(temperatureDraw.begin), settled = at(temperatureDraw.settled), end = at(temperatureDraw.end);
+      // The render begins and settles under the swap hold, so these two cannot require swap idle.
+      const situation = event => event?.sequence > expected.beforeSequence && event.data.intentKey === expected.layer
+        && event.data.intentGeneration === targetGeneration && event.data.model === expected.model
+        && event.data.run === expected.run && event.data.base === expected.base && event.data.cursor === expected.cursorMs;
+      return begin?.stage === 'deck-before' && situation(begin) && begin.data.renderedGeneration === generation
+        && settled?.stage === 'temperature-authoritative' && settled.data.path === 'handoff-settled'
+        && situation(settled) && settled.data.overlayGeneration === generation
+        && end?.stage === 'deck-after' && same(end) && end.data.renderedGeneration === generation
+        && begin.sequence < settled.sequence && settled.sequence < flush.sequence && receipt.sequence < end.sequence
+        && !ledger.events.some(event => (event.stage === 'deck-before' || event.stage === 'deck-after')
+          && event.sequence > begin.sequence && event.sequence < end.sequence);
+    };
+    if (!Number.isInteger(generation) || !flush || !(draw || handoffDrawn()) || (owner === 'deck' && !authoritativeDeck)) return false;
   }
   return {layer:expected.layer,owner,authoritativeDeck,intentGeneration:targetGeneration,
     receiptSequence:receipt.sequence,overlayGeneration:receipt.data.overlayGeneration ?? null};
