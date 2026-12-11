@@ -334,10 +334,19 @@ jobs:
           npm run gates --prefix atmos/app
           npm run test:certify --prefix atmos/app
           cd atmos/app && npx playwright test
-      # full-local path: unchanged complete suite (token absent or evidence not proven).
+      # full-local path: unchanged complete suite (token absent or evidence not proven). A staging
+      # flag that is off is unset first, as in Atmos's own CI. Application code reads an off flag
+      # and an unset one alike, but Vite inlines every VITE_ name it finds, so even an off flag
+      # changes the bytes that Atmos's build-comparison tests pin. A flag that is on stays on.
       - name: full application test gate
         if: ${{ needs.atmos-evidence.outputs.path == 'full-local' }}
-        run: npm test --prefix atmos/app
+        run: |
+          for name in VITE_FUSION_CALIBRATION_ENABLED VITE_PLATFORM_ACCOUNT VITE_PRO_PROTO \
+            VITE_MODEL_EXPANSION_QUALIFICATION VITE_MODEL_LOCAL_BASE \
+            VITE_STAGING_MODEL_ADMISSION VITE_STAGING_MODEL_SELECTION_SHA256; do
+            case "${!name-}" in ''|0) unset "$name" ;; esac
+          done
+          npm test --prefix atmos/app
       - name: bind successful app test evidence to this source and attempt
         id: evidence
         env:
