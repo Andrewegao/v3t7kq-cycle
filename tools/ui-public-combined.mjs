@@ -9,10 +9,10 @@ export const PUBLIC_COMBINED_WIND100_RECEIPT = 'production-native-dynamic-v2';
 export const PUBLIC_COMBINED_LOCALE_RECEIPT = 'ru-kk-public-beta-v1';
 export const PUBLIC_COMBINED_INTRO_SOURCE_SHA256 = '8f9d8a33cc8b634a89025b02fd45fb7b75a23ff2a87bbd7439bfc60b945d15d7';
 export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
-  'client.ts': 'a06ec9e7d56551dae4fbf07ae552cf296365e5749d5c7e9f47b080f481588f1a',
+  'client.ts': '5e92d1ca5cc17937723cc680a49b3f49beb31573964b97e4d1779abaf1cc27d6',
   'pointSeriesContract.ts': '79ba3804276045cb20fa923559bcf7c702c598c573fa5100ee33639e7754da10',
-  'session.ts': '9896c3b9382f5a64e2bad0d43c298c2a4af670cb3e645874d08629caf343e6b3',
-  'PlatformAccount.tsx': 'e5ecfde7cddb409fdf6786c98eabf29227ea582e4e0a089bac5bbb2e529e993e',
+  'session.ts': '571f26de7db5783b848555639f9eb60e2aceed3c9effab040e378feb6025d9ba',
+  'PlatformAccount.tsx': 'a2f0c92093b4b7f77b04a42e9991e6d8e78166d1259fa9e8c59b547db4fefc64',
   'accountEntry.ts': '5e168d190409e503cf12ef3501893bf6a757c37fe3558d8e29e018fbbdab532c',
   'accountDoor.ts': '14acf20279baf760cbf5a6890dfcb66d7330b5a353a69f80e802ec34f3d22bcf',
   'PlatformAccountBoundary.tsx': '796337fb0db7a6bb0d9cbbc56b3820a26e263b9107b8f296f8fa0b0a8e9c9580',
@@ -32,9 +32,9 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/screens/Purpose.tsx': '57f03edc68f55ab25543ed6f7757a3fa1ac87fba5b2f17c8e6f1312d4cbb967b',
   'onboarding/screens/See.tsx': 'd5afb6b43d2b83483ff971ef8108f1d31614e14fe797d89404ce85ecf9e34654',
   'onboarding/screens/Start.tsx': '86d8904823966c1011e71231eda0f77583b593a956a3787cd199177d8252b9d2',
-  'onboarding/screens/Watch.tsx': '4892cf332475d388272ce54a11c886f0e11104f3aeed07c960dd1edf1c27beb2',
+  'onboarding/screens/Watch.tsx': '2c231126c924696f030977e26d09036accbd714d225bf5e8c88dad441b932cd9',
   'onboarding/screens/WeekChart.tsx': '124e673869bc0c699da011d085bbc8331477f39f544e30838cca5006d7452501',
-  'onboarding/screens/Windows.tsx': 'f6590d28b811adc7c5f660ac115e7d445b98e2259b77546087b134205ed87dfa',
+  'onboarding/screens/Windows.tsx': '2c8b06ab7c8e62fbafe32de675b320ec90c9e2e5cf76911090142ce7fe7bb009',
   'onboarding/screens/addPlace.css': 'b9c14fc05fd84f21d75e056ad13cad395de6b2df6d8928678aec164e07da877e',
   'onboarding/screens/addPlaceMessages.ts': 'c5f21f196dcdc4eb6764b306466050cb393dd940178a2cba46d9fd4f387c2c04',
   'onboarding/screens/stackWhenClipped.ts': 'b6ece818b52eb20562bdcb38d0f95c0ecf337af7d487a8e886e24e913757267b',
@@ -56,8 +56,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/useObData.ts': '84696745e68d6c2a5b927439183751e53a3cd65604b619833899e1741ee936b3',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #686 from weatherx-hq/feat/hrrr-native-points; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = '43a451dfa423600c1bbe376ce3c0f26ce491a769';
+// Reviewed merged source: Merge pull request #1211 from weatherx-hq/fix/fusion-feels-like-1211; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = '832d21351d4477a58ede1067d64da72a38881533';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);
