@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       model_selection_sha256:
-        description: default (omitted) qualifies the armed UI_AUTO_PROMOTE_PROFILE while UI_AUTO_PROMOTE_ENABLED is true, otherwise approved; approved/hash uses a pinned selection; production-account-billing-v1 selects the reviewed production account UI; production-account-ru-kk-beta-v1 adds the exact RU/KK public locale beta; production-account-ru-kk-wind100-onboarding-v2 adds native production Wind100 and onboarding with billing UI off; release-roster-core-v1 enables reviewed core expansion plus release roster; release-roster-core-br11-v1 adds separately approved staging-only static compression; release-roster-core-account-v1 preserves separately approved staging accounts with standard compression; none selects baseline
+        description: default (omitted) qualifies the armed UI_AUTO_PROMOTE_PROFILE while UI_AUTO_PROMOTE_ENABLED is true, otherwise approved; approved/hash uses a pinned selection; production-account-billing-v1 selects the reviewed production account UI; production-account-ru-kk-beta-v1 adds the exact RU/KK public locale beta; production-account-ru-kk-wind100-onboarding-v2 adds native production Wind100 and onboarding with billing UI off; public-combined-learned-v1 is that same UI with the learned temperature blend, separately approved; release-roster-core-v1 enables reviewed core expansion plus release roster; release-roster-core-br11-v1 adds separately approved staging-only static compression; release-roster-core-account-v1 preserves separately approved staging accounts with standard compression; none selects baseline
         required: false
         default: default
         type: string
@@ -55,6 +55,7 @@ jobs:
           APPROVED_PRODUCTION_ACCOUNT_PROFILE: ${{ vars.UI_PRODUCTION_ACCOUNT_PROFILE_APPROVED }}
           APPROVED_PUBLIC_LOCALE_BETA: ${{ vars.UI_PUBLIC_LOCALE_BETA_PROFILE_APPROVED }}
           APPROVED_PUBLIC_COMBINED: ${{ vars.UI_PUBLIC_COMBINED_PROFILE_APPROVED }}
+          APPROVED_PUBLIC_COMBINED_LEARNED: ${{ vars.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED }}
           STAGING_WIND100_UI_ENABLED: ${{ vars.STAGING_WIND100_UI_ENABLED }}
           STAGING_WIND100_UI_CATALOG_ID: ${{ vars.STAGING_WIND100_UI_CATALOG_ID }}
           STAGING_WIND100_UI_RUN_ID: ${{ vars.STAGING_WIND100_UI_RUN_ID }}
@@ -66,11 +67,11 @@ jobs:
           import { profileFor, resolveDispatchSelection, resolveSelectionRequest, resolveWind100BuildPin } from './cycle/tools/ui-staging-models.mjs';
           const requested = resolveDispatchSelection(process.env.REQUESTED_SELECTION,process.env.UI_AUTO_PROMOTE_ENABLED,process.env.UI_AUTO_PROMOTE_PROFILE);
           console.log(`Staging selection request: ${process.env.REQUESTED_SELECTION} -> ${requested}`);
-          const selection = resolveSelectionRequest(requested,process.env.APPROVED_SELECTION,process.env.APPROVED_CORE_PROFILE,process.env.APPROVED_STATIC_COMPRESSION,process.env.APPROVED_ACCOUNT_PROFILE,undefined,process.env.APPROVED_PRODUCTION_ACCOUNT_PROFILE,{approvedPublicLocaleBeta:process.env.APPROVED_PUBLIC_LOCALE_BETA,approvedPublicCombined:process.env.APPROVED_PUBLIC_COMBINED});
+          const selection = resolveSelectionRequest(requested,process.env.APPROVED_SELECTION,process.env.APPROVED_CORE_PROFILE,process.env.APPROVED_STATIC_COMPRESSION,process.env.APPROVED_ACCOUNT_PROFILE,undefined,process.env.APPROVED_PRODUCTION_ACCOUNT_PROFILE,{approvedPublicLocaleBeta:process.env.APPROVED_PUBLIC_LOCALE_BETA,approvedPublicCombined:process.env.APPROVED_PUBLIC_COMBINED,approvedPublicCombinedLearned:process.env.APPROVED_PUBLIC_COMBINED_LEARNED});
           // Wind100 approval belongs only to the staging account profile. Protected
           // environment variables may remain enabled while a production-account
           // candidate is built, so remove them before resolving that distinct profile.
-          const windEnvironment = ['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2'].includes(selection)
+          const windEnvironment = ['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1'].includes(selection)
             ? {
                 ...process.env,
                 STAGING_WIND100_UI_ENABLED: '',
@@ -157,17 +158,17 @@ jobs:
           repository: weatherx-hq/atmos
           # Baseline artifacts keep the production-compatible controller; staging-only
           # profiles use a separately reviewed literal pin. Never accept an input SHA here.
-          ref: ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' && 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
+          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
           ssh-key: ${{ secrets.ATMOS_READONLY_KEY }}
           persist-credentials: false
           path: control
           # Only this literal controller/profile has a reviewed build-only closure.
           # Empty lines keep every other profile's existing full checkout.
           sparse-checkout: |
-            ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' && '/.gitignore' || '' }}
-            ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' && '/platform/edge/package.json' || '' }}
-            ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' && '/platform/edge/package-lock.json' || '' }}
-            ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' && '/ops/release/build-release-receipt.mjs' || '' }}
+            ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '/.gitignore' || '' }}
+            ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '/platform/edge/package.json' || '' }}
+            ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '/platform/edge/package-lock.json' || '' }}
+            ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '/ops/release/build-release-receipt.mjs' || '' }}
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
@@ -196,13 +197,13 @@ jobs:
         run: |
           [[ "$ATMOS_SHA" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$ATMOS_SHA"
-          if [ "$MODEL_SELECTION_SHA256" = production-account-ru-kk-wind100-onboarding-v2 ]; then
+          if [ "$MODEL_SELECTION_SHA256" = production-account-ru-kk-wind100-onboarding-v2 ] || [ "$MODEL_SELECTION_SHA256" = public-combined-learned-v1 ]; then
             node ../cycle/tools/ui-combined-source-guard.mjs . "$ATMOS_SHA"
           else
             test "$ATMOS_SHA" = "$(git rev-parse origin/master)"
           fi
       - name: verify combined-profile layer harness source before dependency install
-        if: ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' }}
+        if: ${{ needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' }}
         run: node cycle/tools/ui-release-layer-guard.mjs source "${{ github.workspace }}/atmos" "$ATMOS_SHA"
       # Candidate-domain npm tarball cache under its own key prefix: only build/app-tests ever
       # restore it (never setup-node's generic key shared with publisher workflows). Only the
@@ -275,7 +276,7 @@ jobs:
       # The retained ground package is approved only for this staging qualification lane.
       # Production workflows never receive this scope.
       WX_GROUND_QUALIFICATION_SCOPE: staging-qualification-only
-      WX_CI_PROFILE: ${{ (needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && 'public-beta-ci-lab-road-security-v1' || '' }}
+      WX_CI_PROFILE: ${{ (needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' || needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && 'public-beta-ci-lab-road-security-v1' || '' }}
     steps:
       - name: require isolated source key without legacy fallback
         env:
@@ -303,7 +304,7 @@ jobs:
         run: |
           [[ "$ATMOS_SHA" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$ATMOS_SHA"
-          if [ "$MODEL_SELECTION_SHA256" = production-account-ru-kk-wind100-onboarding-v2 ]; then
+          if [ "$MODEL_SELECTION_SHA256" = production-account-ru-kk-wind100-onboarding-v2 ] || [ "$MODEL_SELECTION_SHA256" = public-combined-learned-v1 ]; then
             node ../cycle/tools/ui-combined-source-guard.mjs . "$ATMOS_SHA"
           else
             test "$ATMOS_SHA" = "$(git rev-parse origin/master)"
@@ -381,6 +382,7 @@ jobs:
       UI_PRODUCTION_ACCOUNT_PROFILE_APPROVED: ${{ vars.UI_PRODUCTION_ACCOUNT_PROFILE_APPROVED }}
       UI_PUBLIC_LOCALE_BETA_PROFILE_APPROVED: ${{ vars.UI_PUBLIC_LOCALE_BETA_PROFILE_APPROVED }}
       UI_PUBLIC_COMBINED_PROFILE_APPROVED: ${{ vars.UI_PUBLIC_COMBINED_PROFILE_APPROVED }}
+      UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED: ${{ vars.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED }}
       STAGING_WIND100_UI_ENABLED: ${{ needs.profile.outputs.wind100_enabled }}
       STAGING_WIND100_UI_CATALOG_ID: ${{ needs.profile.outputs.wind100_catalog_id }}
       STAGING_WIND100_UI_RUN_ID: ${{ needs.profile.outputs.wind100_run_id }}
@@ -393,7 +395,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' && 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
+          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           persist-credentials: false
           path: control

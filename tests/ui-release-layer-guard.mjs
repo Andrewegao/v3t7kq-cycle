@@ -36,7 +36,7 @@ test('combined staging admits actual candidate harness bytes before installing d
  const workflow=readFileSync(new URL('../.github/workflows/ui-staging.yml',import.meta.url),'utf8');
  const preflight=workflow.split('      - name: verify combined-profile layer harness source before dependency install\n')[1];
  assert.ok(preflight,'early release harness admission missing');
- assert.match(preflight.split('      - name: install locked dependencies and browsers')[0],/if: \$\{\{ needs\.profile\.outputs\.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' \}\}/);
+ assert.match(preflight.split('      - name: install locked dependencies and browsers')[0],/if: \$\{\{ needs\.profile\.outputs\.model_selection_sha256 == 'public-combined-learned-v1' \|\| needs\.profile\.outputs\.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2' \}\}/);
  assert.match(preflight,/run: node cycle\/tools\/ui-release-layer-guard\.mjs source "\$\{\{ github\.workspace \}\}\/atmos" "\$ATMOS_SHA"/);
  assert.ok(workflow.indexOf('checkout exact candidate Atmos source')<workflow.indexOf('verify combined-profile layer harness source before dependency install'));
  assert.ok(workflow.indexOf('verify combined-profile layer harness source before dependency install')<workflow.indexOf('      - name: Weather Lab release gate'));

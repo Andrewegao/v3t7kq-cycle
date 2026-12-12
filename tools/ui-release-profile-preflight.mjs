@@ -9,7 +9,9 @@ import {
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { receiptVerificationEnvironment, validateWind100BuildReceipt } from './ui-release.mjs';
-import { profileFor, accountServingProductionProfile } from './ui-staging-models.mjs';
+import { profileFor, accountServingProductionProfile, publicCombinedLearnedProfile } from './ui-staging-models.mjs';
+import { fusionLearnedLiveOrigin } from './ui-public-combined-learned.mjs';
+import { PUBLIC_COMBINED_ATMOS_SHA } from './ui-public-combined.mjs';
 
 const ROOT=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const CONTROL=resolve(ROOT,'../control');
@@ -32,6 +34,17 @@ function childEnvironment(env,profile) {
   return child;
 }
 
+// The learned profile's build is refused by Atmos unless the pinned commit's own receipt writer holds this
+// repository's live host. Say so here, in seconds, rather than after the whole build.
+export function requireLearnedHostAdmitted(receiptWriter) {
+  const origin=fusionLearnedLiveOrigin();
+  const lines=[...receiptWriter.matchAll(/^const FUSION_LEARNED_LIVE_HOST\s*=\s*(null|'[^'\n]*'|"[^"\n]*");$/gm)].map(match=>match[1]);
+  const held=lines.length===1?lines[0].replace(/^['"]|['"]$/g,''):'not one readable line';
+  if(`https://${held}`===origin)return origin;
+  throw new Error(`the pinned Atmos commit ${PUBLIC_COMBINED_ATMOS_SHA} does not admit ${origin}: FUSION_LEARNED_LIVE_HOST in its `
+    +`ops/release/build-release-receipt.mjs is ${held}; move the combined source pin to the Atmos master commit that holds this host`);
+}
+
 export function runProfileCompatibilityPreflight({controllerRoot=CONTROL,runnerTemp,env=process.env}={}) {
   assert.ok(typeof runnerTemp==='string'&&runnerTemp!=='','RUNNER_TEMP is required');
   const tempRoot=realpathSync(runnerTemp),script=resolve(controllerRoot,'ops/release/build-release-receipt.mjs');
@@ -43,6 +56,7 @@ export function runProfileCompatibilityPreflight({controllerRoot=CONTROL,runnerT
     mkdirSync(resolve(dist,'health'),{recursive:true,mode:0o700});
     writeFileSync(resolve(dist,'index.html'),'<title>WeatherX profile preflight</title>\n',{flag:'wx',mode:0o600});
     const profile=profileFor(env.MODEL_SELECTION_SHA256);
+    if(publicCombinedLearnedProfile(profile))requireLearnedHostAdmitted(readFileSync(script,'utf8'));
     // The production account receipt is intentionally inseparable from Vite-emitted chunk
     // evidence. A synthetic preflight artifact must not forge that evidence; the exact pinned
     // controller is exercised by its CI and the real build verifies it before encryption.

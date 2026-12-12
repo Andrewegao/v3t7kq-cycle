@@ -32,6 +32,7 @@ on:
           - production-account-billing-v1
           - production-account-ru-kk-beta-v1
           - production-account-ru-kk-wind100-onboarding-v2
+          - public-combined-learned-v1
   workflow_run:
     # Matched by name; resolve re-checks the run's workflow path, event, branch and attempt.
     workflows: [WeatherX UI staging qualification]
@@ -91,6 +92,7 @@ jobs:
       UI_DEPLOYMENT_HOLD_UNTIL: ${{ vars.UI_DEPLOYMENT_HOLD_UNTIL }}
       UI_AUTO_PROMOTE_ENABLED: ${{ vars.UI_AUTO_PROMOTE_ENABLED }}
       UI_AUTO_PROMOTE_PROFILE: ${{ vars.UI_AUTO_PROMOTE_PROFILE }}
+      UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED: ${{ vars.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED }}
       ATMOS_SHA: ${{ github.event_name == 'workflow_run' && needs.resolve.outputs.atmos_sha || inputs.atmos_sha }}
       STAGING_RUN_ID: ${{ github.event_name == 'workflow_run' && needs.resolve.outputs.staging_run_id || inputs.staging_run_id }}
       STAGING_RUN_ATTEMPT: ${{ github.event_name == 'workflow_run' && needs.resolve.outputs.staging_run_attempt || '' }}
@@ -103,7 +105,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ env.MODEL_SELECTION_SHA256 == 'production-account-ru-kk-wind100-onboarding-v2' && 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3' || env.MODEL_SELECTION_SHA256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || env.MODEL_SELECTION_SHA256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || '25c402db5149daa018e349a34a4beeba1f2dca45' }}
+          ref: ${{ (env.MODEL_SELECTION_SHA256 == 'public-combined-learned-v1' || env.MODEL_SELECTION_SHA256 == 'production-account-ru-kk-wind100-onboarding-v2') && 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3' || env.MODEL_SELECTION_SHA256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || env.MODEL_SELECTION_SHA256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || '25c402db5149daa018e349a34a4beeba1f2dca45' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           persist-credentials: false
           path: control

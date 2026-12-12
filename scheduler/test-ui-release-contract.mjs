@@ -538,19 +538,19 @@ assert.match(ui, /actions\/upload-artifact@[a-f0-9]{40}[\s\S]*?ui-incidents/,
 assert.doesNotMatch(ui, /uses:\s+[^\n#]+@v[0-9]/,
   'production workflows must pin every action to an immutable commit SHA');
 // The learned correction release input (task M4; atmos docs/FUSION_LEARNED_CORRECTION.md, "The release input").
-// The profile public-combined-learned-v1 lives in the release tools, switched off. Neither UI workflow offers it,
-// and neither carries a learned switch or a learned tables origin: those come only from the host pinned in
+// Both UI workflows offer the profile public-combined-learned-v1, behind its own protected approval. Neither carries
+// a learned switch or a learned tables origin: those come only from the host pinned in
 // tools/ui-public-combined-learned.mjs, never from a variable, a secret or a dispatch input.
 for (const [name, workflow] of [['ui-release.yml', ui], ['ui-staging.yml', staging]]) {
   assert.doesNotMatch(workflow, /FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusionLearnedLiveHost/i,
     `${name} must not carry a learned switch, origin or host`);
-  assert.doesNotMatch(workflow, /public-combined-learned/,
-    `${name} must not offer the learned profile before its release wiring is reviewed`);
+  assert.match(workflow, /^ +UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED: \$\{\{ vars\.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED \}\}$/m,
+    `${name} must ask the learned profile's own approval in its publishing job`);
 }
 assert.deepEqual(ui.split('        options:\n')[1].split('\n  workflow_run:')[0].split('\n'),
   ['none', 'production-account-billing-v1', 'production-account-ru-kk-beta-v1',
-    'production-account-ru-kk-wind100-onboarding-v2'].map((profile) => `          - ${profile}`),
-  'manual promotion offers exactly the four existing profiles');
+    'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1'].map((profile) => `          - ${profile}`),
+  'manual promotion offers exactly the four existing profiles and the learned one');
 {
   const learned = await readFile(new URL('../tools/ui-public-combined-learned.mjs', import.meta.url), 'utf8');
   assert.equal((learned.match(/^export const FUSION_LEARNED_LIVE_HOST = (?:null|'[a-z0-9.-]+');$/gm) ?? []).length, 1,

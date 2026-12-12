@@ -1,6 +1,6 @@
 // The combined production Lab profile plus the learned temperature correction on the live site (task M4).
-// Switched off: no workflow offers this profile, it is never the armed auto-promotion profile, and while
-// FUSION_LEARNED_LIVE_HOST below is null every use of it stops before any build.
+// Promoted only by hand: ui-staging.yml and ui-release.yml offer it behind UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,
+// it is never the armed auto-promotion profile, and while FUSION_LEARNED_LIVE_HOST below is null every use stops.
 import assert from 'node:assert/strict';
 
 export const PUBLIC_COMBINED_LEARNED_REQUEST = 'public-combined-learned-v1';
