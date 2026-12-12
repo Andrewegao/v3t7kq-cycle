@@ -134,3 +134,34 @@ The workflow checks out the exact `FUSION_ENGINE_SHA`, requires a clean tree, di
 Activation order is strict: merge both source repositories, set the exact reviewed engine SHA, deploy only the archive component, inspect its read-only smoke receipt, run the one-station canary, run the 64-station full gate in the next UTC issue hour, wait until that full run's UTC issue hour has ended, then set the repository Actions variable `FUSION_ISSUANCE_ENABLED=true`. The hour separation preserves the archive's one canonical claim per station/hour rule; retrying a different issuance inside the canary hour must fail closed, and enabling before the full hour ends could make the first scheduled run collide. A failed or cancelled stage records a bounded gap and leaves the recurring schedule disabled. Neither this workflow nor its archive-only infrastructure deployment changes map layers, customer responses, calibration, evaluation, or model publishing.
 
 `fusion-infra.yml` defaults to the `archive` component. That scope deploys and reads only the archive Worker; it does not provision or rotate secrets and does not deploy the calibration controller. The broader `all` scope retains separate confirmation and must be used only for an explicitly reviewed complete-pair operation.
+
+## Learned temperature tables and the extra models: the publishing switches
+
+`fusion-learned.yml` publishes to the staging bucket only, behind these repository variables. Each is on only when it is exactly `1`; unset, `0` and `true` are all off.
+
+| Variable | What `1` does | What happens when it is off |
+| --- | --- | --- |
+| `FUSION_LEARNED_STAGING_SERVE` | The `serve` job copies the newest learned tables for the staging site. | The `serve` job does not run. |
+| `FUSION_LEARNED_LIVE_SERVE` | The `serve` job also writes `live-index.json`, the run the live site may read. | The next `serve` run removes `live-index.json` and every `live-members-index.json`. |
+| `FUSION_MEMBERS_LAYER` | The `members` job runs: it keeps the extra models' history and builds their layer on the runner. | The `members` job does not run. The next `serve` run removes every `live-members-index.json`; the staging layers stay. |
+| `FUSION_MEMBERS_LAYER_STAGING_SERVE` | The `members` job publishes the extra-models layer for the staging site. | The next `serve` or `members` run removes every `runs/<run>/members/` folder, copies for the live site included: the live site loses the extra models too. |
+| `FUSION_MEMBERS_LAYER_LIVE_SERVE` | The `members` job also writes `runs/<run>/members/live-members-index.json`, which lets the live site read that run's extra models. | The next `serve` or `members` run removes that file from every run folder. Nothing else changes. |
+
+The last one is the separate yes for the extra models on the live site. It also needs `FUSION_LEARNED_LIVE_SERVE`, `FUSION_MEMBERS_LAYER` and `FUSION_MEMBERS_LAYER_STAGING_SERVE` at `1`; if one of them is off, the step writes nothing and says which, and the next `serve` or `members` run removes every copy made before.
+
+**The live copies share the run folders with staging.** This is an accepted decision for now, not an oversight, and it has two consequences:
+
+- Unsetting the staging switch `FUSION_MEMBERS_LAYER_STAGING_SERVE` also takes the extra models off the live site, because it removes the whole members folders.
+- Turning `FUSION_MEMBERS_LAYER_STAGING_SERVE` on while `FUSION_MEMBERS_LAYER_LIVE_SERVE` is still `1` puts the next build straight on the live site, with no look at it on staging first. To look first, unset the live switch before turning staging on.
+
+Before it writes the file, the step checks that `live-index.json` names the day's run, that the staging members index names the same run, that this index is one the live Worker serves and the card reads (at most 8 KiB, the right kind and schema version), and that the layers beside it are exactly the listed ones, each with the listed size and a header of that region, run and build id. Before a new copy it also reads each layer whole, about 188 MB a region, and checks that its body hashes to the listed build id; once the copy is there, later slots do not read the bodies again. The file is a byte copy of the staging members index and is read back; a copy that reads back differently is removed again. A failed check writes nothing. A run without this file has no extra models on the live site: the card shows the learned temperature alone.
+
+The step runs at the end of every `members` job, also when the layer was published at an earlier slot and there is nothing left to build. So when `live-index.json` moves to the day's run at a later slot, the file follows in the same workflow run. A `task=serve` dispatch moves `live-index.json` without a `members` job: the file then follows at the next slot, or at once with a `task=members` dispatch on the same UTC day.
+
+Retention keeps the members folders of the two newest runs and of the run `live-index.json` names. To take the extra models off the live site, unset `FUSION_MEMBERS_LAYER_LIVE_SERVE` and dispatch `task=serve` (or wait for the next slot), then read the log as below; browsers may keep an old answer for about five minutes, and a page that is already open keeps what it has read until it is loaded again. If neither the `serve` nor the `members` job can run (`FUSION_LEARNED_BAKE` off, or both `FUSION_LEARNED_STAGING_SERVE` and `FUSION_MEMBERS_LAYER` off), nothing is withdrawn; and with only `FUSION_LEARNED_STAGING_SERVE` off, the copies stay unless another switch they need is off. Switch off the live tables Worker instead.
+
+After unsetting a switch, look for the withdrawal in the log; do not take the dispatch for done. GitHub keeps one pending run per concurrency group: a newer pending run of this workflow displaces an older one, which then never starts. The line to find is the notice `withdrawn: the live members index of run <run>`, one per run, at the end of the `serve` or the `members` job. With `FUSION_MEMBERS_LAYER_STAGING_SERVE` off, the folders go earlier in the job and the line there is `withdrawn: members layer of run <run>`. If neither line is there and no later run shows one, dispatch `task=serve` again.
+
+The withdrawal starts with the newest run and tries every copy. One that cannot be deleted is named in an error, the others still go, and the step fails; every later run tries again. A `runs/` folder that cannot be listed is an error too, also when the live members switch was never on, because the step cannot then tell whether a copy is still there.
+
+Not verified (待考): whether the staging write key may write a file with this name. The steps were run against a fake store and against local folders, never against the real bucket.
