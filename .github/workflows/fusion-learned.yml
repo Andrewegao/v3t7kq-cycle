@@ -1237,6 +1237,19 @@ jobs:
           if [ ! -f "$dir/members-index.json" ]; then echo "::notice::No members layer was built for run $RUN_ID; nothing served."; exit 0; fi
           test -z "$(find "$RUNNER_TEMP/members/out" -type f ! -name members-index.json ! -name 'layer-*.bin' -print -quit)"
           test "$(jq -r .runId "$dir/members-index.json")" = "$RUN_ID"
+          # A build that gained nothing is the published one byte for byte: it is left alone, so a failed upload cannot cost
+          # what is already there. Only if its layers are still the index's (names, sizes, and each header with its build id).
+          same=true
+          rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" 2>/dev/null | cmp -s - "$dir/members-index.json" || same=false
+          if [ "$same" = true ]; then
+            want="$(jq -r '.regions[] | "\(.bytes);\(.key)"' "$dir/members-index.json" | sort)"
+            have="$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/" | sort)"
+            [ "$have" = "$want" ] || same=false
+            for f in "$dir"/layer-*.bin; do
+              rclone --s3-no-check-bucket cat --count 80 "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" 2>/dev/null | cmp -s - <(head -c 80 "$f") || same=false
+            done
+          fi
+          if [ "$same" = true ]; then echo "::notice::Staging already has exactly this members layer of run $RUN_ID (same index, its layers in place); nothing is removed or uploaded."; exit 0; fi
           # The published index goes first and the new one comes last, so an index never describes layers that are gone: a
           # stop anywhere in between leaves none, and the next slot builds the run again with nothing false to compare with.
           # Layers the new index does not list go too (the live step wants exactly the listed ones). One retry per upload.

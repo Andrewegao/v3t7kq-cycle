@@ -573,6 +573,34 @@ test('killed at any point of the publishing, staging never has an index of layer
   }
 });
 
+test('a rebuild that gained nothing writes nothing, so a failed upload cannot cost the layer that is there', t => {
+  const store = first(t, PART), before = store.snapshot(), again = slot(store, PART, {serve: {fail: 'copyto|deletefile'}});
+  assert.equal(again.built, true); assert.equal(again.fuller.outputs.publish, 'true'); assert.equal(again.serve.ran, true); assert.equal(again.serve.code, 0, again.serve.log);
+  assert.deepEqual(again.serve.writes, []); assert.match(again.serve.log, /::notice::Staging already has exactly this members layer of run 2026121200/);
+  assert.deepEqual(again.live.writes, []); assert.deepEqual(store.snapshot(), before);
+  // the live step still runs after it, and makes its copy when that is missing
+  rmSync(store.path(copyOf(RUN)));
+  const copied = slot(store, PART);
+  assert.deepEqual(copied.serve.writes, []); assert.equal(copied.live.writes.length, 1); assert.deepEqual(store.snapshot(), before);
+});
+
+test('an equal index whose layers are not all in place is repaired, and one differing byte is served as usual', t => {
+  const both = {na: {body: 'north america', members: []}, eu: WHOLE.eu}, bin = region => `runs/${RUN}/members/layer-${region}.bin`;      // na lacks its member: incomplete
+  const foreign = layer('EUROPE', 'eu').bytes;
+  for (const [why, spoil] of [['missing', store => rmSync(store.path(bin('eu')))], ['another build', store => store.put(bin('eu'), foreign)],
+    ['another size', store => store.put(bin('na'), Buffer.concat([readFileSync(store.path(bin('na'))), Buffer.from('x')]))], ['one too many', store => store.put(bin('as'), layer('asia', 'as').bytes)]]) {
+    const store = first(t, both), before = store.snapshot(); spoil(store);
+    assert.notDeepEqual(store.snapshot(), before);
+    const done = slot(store, both);
+    assert.equal(done.serve.code, 0, done.serve.log); assert.doesNotMatch(done.serve.log, /already has exactly/, why);
+    assert.match(done.serve.writes[0], /^deletefile .*members-index\.json$/, why); assert.deepEqual(store.snapshot(), before, why); assert.equal(done.live.code, 0, why);
+  }
+  const store = first(t, both), old = store.get(indexName); store.put(indexName, `${old} `);
+  const done = slot(store, both);
+  assert.deepEqual(done.serve.writes.map(line => line.replace(/ .*\//, ' ')), ['deletefile members-index.json', 'copyto layer-eu.bin', 'copyto layer-na.bin', 'copyto members-index.json']);
+  assert.equal(store.get(indexName), old); assert.equal(store.get(copyOf(RUN)), old);
+});
+
 test('one failed upload is tried once more; an index that cannot be removed stops the step before a layer is touched', t => {
   for (const once of ['copyto .*layer-na', 'copyto .*layer-eu', 'copyto .*members-index']) {
     const store = first(t, PART), done = slot(store, NEWER, {serve: {once}});
