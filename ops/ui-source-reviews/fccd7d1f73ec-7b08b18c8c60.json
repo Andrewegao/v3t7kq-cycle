@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "fccd7d1f73ece1b314b440ea2b535a0037a4ceb5",
+  "to": "7b08b18c8c604464f98eccaf0351f8d9ffb2d8a3",
+  "files": {
+    "app/e2e/public-release-journeys.mjs": {
+      "from": "d33f7a002e9f7f55c170118c225e9d99b3c7fcd8",
+      "to": "3dee2450f1cf636a1956aa0a70f4dd7c27ce3516",
+      "review": "The release walk of the built app (weatherx-hq/atmos#1230). One line: after the see step it goes on to windows, watch and complete; the accuracy check between see and windows is gone from the product. The controller's required step list drops onboarding-check in this same pull request, so the walk and its strict proof agree. No change to the origins it reads, the mocked sign-in, the refusal of outbound writes, the Wind checks or the receipt identity. Safe."
+    },
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "12d67337bd2a1017acddd26b5e4d7ab9d2a30349",
+      "to": "1fcb21ffae3bb10f26861d430e19b411202d9c78",
+      "review": "The Atmos build guard (weatherx-hq/atmos#1230). Data only: PRODUCTION_INTRO_SOURCE_SHA256 moves, and PRODUCTION_ONBOARDING_SOURCE_SHA256 goes from 35 to 32 entries: 15 digests move (see digests), screens/Check.tsx, shared/checkPhase.ts, shared/score.ts and shared/scoreMotion.ts leave with their files, and stepGate.ts joins. Comment lines follow. No check, refusal, flag rule, pinned host or account digest changes. Safe."
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "480da671d4564923a870f1aebebebcd57c372f38",
+      "to": "ed084b04e3aed326cc860044c18a8f90157fed4c",
+      "review": "Sparse build path and controller inventory (weatherx-hq/atmos#1230). The same intro digest and the same 32-entry onboarding map as the build guard, with comment lines, so the receipt and the guard keep agreeing. Same receipt fields, same refusals. Safe."
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "0b943f9fa1e2c6375bbe44ee27bcd96a96d02307",
+      "to": "9bba29397f88257cd55b380bb916049e95c1ba11",
+      "review": "Controller fixture suite (weatherx-hq/atmos#1230). The expected onboarding map and intro digest follow the receipt: 15 moved, 4 gone, 1 new. Test only. Safe."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {
+    "PRODUCTION_ONBOARDING_SOURCE_SHA256": {
+      "onboarding/ProductionAccountIntro.tsx": {
+        "path": "app/src/onboarding/ProductionAccountIntro.tsx",
+        "from": "e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f",
+        "to": "727d639dd16b3969df385fb3b41ec99141feb8d8ded460aa5e4366723fc265ff",
+        "fromBlob": "32d7abcab5c1df86c94a444ce41d3433faa1dfaf",
+        "toBlob": "e131ba25e1394436c80fe728b64ffaaac4b7c782",
+        "review": "Production account intro shell (weatherx-hq/atmos#1230). The accuracy check step leaves the step list, with its import, its label helper and its case; saved progress that names it resumes at see. The shell puts useStepGuard (stepGate.ts) on the sheet, so a second press within 400 ms of a step change is dropped, and passes the forecast state, the permission to go on and the retry to See, and the forecast state to Windows. The learned-correction block changes by one comment. No new call, endpoint, storage key, auth or billing path. Safe."
+      },
+      "onboarding/data.ts": {
+        "path": "app/src/onboarding/data.ts",
+        "from": "2a54b7bd7bfaa939c289653467bca4431ff3c6b6aa9bfb2116f1527b4a4c5f72",
+        "to": "9037005518a20361fe89cd0215eb999faacd97e4c8ef06047903bc0d4637bf5e",
+        "fromBlob": "5ea2a99f58743ea8fc00f014076579b0419fd9bc",
+        "toBlob": "875e7f3bf02a06cfc7a92cf0935a1611cae79b7b",
+        "review": "Place list and clock of the intro (weatherx-hq/atmos#1230). One comment word, about the removed score. No code change. Safe."
+      },
+      "onboarding/extraReads.ts": {
+        "path": "app/src/onboarding/extraReads.ts",
+        "from": "725da8ef3634be80d0bd3ec4605e44acefb5984bfaa60a29dc74bd5ef772929e",
+        "to": "7307de75003f07c367e7e9d73c958f65a40b1934e6f34e7d9664344b7caf6c61",
+        "fromBlob": "ce3db98cbd97f86a1690b885575b413e6026b2c3",
+        "toBlob": "a92da9172c550ac0de371f02bc5137dfbbc02446",
+        "review": "Wave and tide reads of the intro (weatherx-hq/atmos#1230). The wave read keeps its source (the marine manifest and its point reader) but picks frames that cover each day from 05 to 17 by the place's own clock with no step over six hours, at most 16 frames; it keeps frames already read, tries again by itself after 2 and 6 seconds, stops saying it is loading after 15 seconds, and reports ready, loading or failed with a retry. A failed read is now an empty series, so the wave limit stays unjudged instead of being left out. Same public files, no new endpoint, no storage, auth or billing path. Safe."
+      },
+      "onboarding/onboarding.css": {
+        "path": "app/src/onboarding/onboarding.css",
+        "from": "2ecb6cdbf33bb5d6c03ff70227f7993b4e7d1af2e79711a8f90a1d8c19f1290c",
+        "to": "7d682daa0fb21ebb9ef3a0f0351b7c9daa1a6edd26b02e3bb243f181a50ff46c",
+        "fromBlob": "7de52793ad5ff4bac70e1b10fd08202c31784d51",
+        "toBlob": "06157555772e20fcb78b7616bd04a38c241a1f68",
+        "review": "Intro styles (weatherx-hq/atmos#1230). Drops the rules of the accuracy step; adds the waiting line above the button, the neutral tone of an answer without data, the base line of the rain chart, the focus rule of the see heading, and pointer-events: none on the sheet's children while the step guard holds. Style only. Safe."
+      },
+      "onboarding/screens/See.tsx": {
+        "path": "app/src/onboarding/screens/See.tsx",
+        "from": "d5afb6b43d2b83483ff971ef8108f1d31614e14fe797d89404ce85ecf9e34654",
+        "to": "2ea5bf1f6e1062a9b86435c379919285244e26582384484da588ceb046f1265f",
+        "fromBlob": "7303fd5823941049e470ebf2b828748fc6f63fec",
+        "toBlob": "0957b30c8af1865dc955fe3dd01df23b78bcfbc0",
+        "review": "Forecast preview step (weatherx-hq/atmos#1230). The button reads Continue and is disabled until the place's forecast is there or has been reported unavailable once; a status line says what is loading or failed, with a Try again button that calls the hook's retry. New imports: stepGate.ts (reviewed here) and a type. No call of its own, no endpoint, storage, auth or billing path. Safe."
+      },
+      "onboarding/screens/WeekChart.tsx": {
+        "path": "app/src/onboarding/screens/WeekChart.tsx",
+        "from": "124e673869bc0c699da011d085bbc8331477f39f544e30838cca5006d7452501",
+        "to": "06e543b28c1161005b57af66a786ef3900bbe23df36dad26ccbc577ea8dcf037",
+        "fromBlob": "54d6055b030731399c9be17bcbe8c29e4147546c",
+        "toBlob": "41d99f8cb6ea9a737233ae33a1798691a59479ff",
+        "review": "Seven-day chart (weatherx-hq/atmos#1230). The line breaks where an hour has no value instead of falling to zero, and the rain chart draws a base line only where rain is known. Drawing only. Safe."
+      },
+      "onboarding/screens/Windows.tsx": {
+        "path": "app/src/onboarding/screens/Windows.tsx",
+        "from": "2c8b06ab7c8e62fbafe32de675b320ec90c9e2e5cf76911090142ce7fe7bb009",
+        "to": "c37d19c11caecf722b6516a802aff1e0f3589441246599ba0c00b8edef69bf8b",
+        "fromBlob": "77a5b4557b75db44027d1c8337ba9d3e000bb722",
+        "toBlob": "38ec8bbd6155f6a59ec9a9eabc29ead76ef5e1b5",
+        "review": "Weather windows step (weatherx-hq/atmos#1230). Without the place's own forecast there is no chart and no Adjust my limit button; the answer text and its tone come from stepGate.ts windowsAnswer, which says loading, waves failed or not enough data. No call, endpoint, storage, auth or billing path. Safe."
+      },
+      "onboarding/shared/chart.ts": {
+        "path": "app/src/onboarding/shared/chart.ts",
+        "from": "b87fd82b98e7e7759bc47288ee25a3b5086a39e28559954cf1dfad3278c569b2",
+        "to": "77e5a7697e565fb0fb1c3c464c6c66ae8ac9d10b85e962aa5943d02ede26b069",
+        "fromBlob": "81bc76f9ec9649a402c530cec607fba9ff0c3075",
+        "toBlob": "1792be694738b7f1d8eb9fa374a2d1c975b60125",
+        "review": "Chart helpers (weatherx-hq/atmos#1230). Two new pure functions, dryLine and linePath, which leave a gap where a value is missing. chartSeries is unchanged. Safe."
+      },
+      "onboarding/shared/grid.ts": {
+        "path": "app/src/onboarding/shared/grid.ts",
+        "from": "934c90545721675f2f5da95d61b3533737c99acae2ad012aa777c530438ffe12",
+        "to": "794f9eac9e5069b9c6cb4082d4aebfab13d2d87bf457d0a56c6a6c38088f222e",
+        "fromBlob": "4d7f8fed0060d764fe34bb1ac86c4323125b809f",
+        "toBlob": "a38317852988d0ea77365f16aa0e288d1927919b",
+        "review": "The seven-day grid (weatherx-hq/atmos#1230). The reference wind is gone: without a full forecast the wind is empty and nothing is judged. Every series is filled by one rule: straight lines between real samples at most six hours apart by true time, nothing beyond the first and last sample. New pure helpers give the judged daytime (05 to 18) and whether a series covers it. One import less (pro/charts/windows). No I/O. Safe."
+      },
+      "onboarding/shared/personas.ts": {
+        "path": "app/src/onboarding/shared/personas.ts",
+        "from": "e67a18eb4c88a6a271aa4b43c0d0e76c657ec6a4df3376618a3c7ed502c2085b",
+        "to": "641c3a2b6e899e047f05bf8d588e1374d298ee2d22539fa56b0dd79d2bd8e476",
+        "fromBlob": "cd16e1aab6893d4cfc0e9f8628250ad30db7e91d",
+        "toBlob": "dbd4cb52693bed89eba3332e8fa05120437d6de5",
+        "review": "Activity list (weatherx-hq/atmos#1230). Drops the field that named the second metric of the removed score table. Limits, readings and alerts are unchanged. Safe."
+      },
+      "onboarding/shared/reads.ts": {
+        "path": "app/src/onboarding/shared/reads.ts",
+        "from": "d5d2778e24f25c263e78bac76315e723b3ea14b6547815057eb9820adad06ea6",
+        "to": "48caeb3e4b4e3474417fc4a866c73d5f290e576e293bd88ac67a3cd6b73ad63e",
+        "fromBlob": "645ba90a7797ca2037e9ff56df6e638198210538",
+        "toBlob": "feb59543736b64bbeabaffb3f5e121bbf30eb7a9",
+        "review": "Readings (weatherx-hq/atmos#1230). Today's rain total, today's temperature range and a day's high show only when no hour of that span is missing. Pure. Safe."
+      },
+      "onboarding/shared/units.ts": {
+        "path": "app/src/onboarding/shared/units.ts",
+        "from": "6826907c816ed1bd1c6a82e0a66845911b751c9e186f4265ff3eb25de2818f8c",
+        "to": "f16081fab4ca464f9ec6da8f5df2b4dad27f7f5d549522ec1773af3ed29491e3",
+        "fromBlob": "17bdf40484a7016c5372e16e79e30b8d86b8eff8",
+        "toBlob": "1361953f4ee71927f6302038f8ef105e0505e445",
+        "review": "Number formats (weatherx-hq/atmos#1230). Drops two formatters that only the removed score table used. Safe."
+      },
+      "onboarding/shared/verdict.ts": {
+        "path": "app/src/onboarding/shared/verdict.ts",
+        "from": "9c7523fff3573bd31944bb246d30285af33189120ff96027219396790bf11e25",
+        "to": "d7e018024198b8734f3acb95d5fcb6be4b7a1a5df6048c0fd0f70368d9ffdafc",
+        "fromBlob": "77e861692d6230dba3da0231d26db2ddcc557640",
+        "toBlob": "51d122deaee65ec931af2c2107a95aaa2ff69743",
+        "review": "Day verdicts (weatherx-hq/atmos#1230). A day is judged only when every series its limits use covers its daytime; a missing required series leaves the whole verdict unjudged, a known breach still says no, and the no-heavy-rain limit reads past day seven and stays unjudged on a gap. Pure, no new outside import. Safe."
+      },
+      "onboarding/shared/watch.ts": {
+        "path": "app/src/onboarding/shared/watch.ts",
+        "from": "35c46bbfe0ef39e58445cf964bf138bcad26c47de504043e4b1a2b29218e9078",
+        "to": "8f51001660af482319286c14aabb515c350c0d2d3bf1a759626405f8f73143b6",
+        "fromBlob": "9f3b57040d7140b1acaf360201f0110066a4f31f",
+        "toBlob": "d226389c87f523edc32d39375cbec05f0135639d",
+        "review": "Alert rows and the sample alert (weatherx-hq/atmos#1230). An example is shown only when its series covers at least one day and is dated to a covered day; a gust alert never uses wind values. Without a forecast the person's own wind row stays. Pure. Safe."
+      },
+      "onboarding/useObData.ts": {
+        "path": "app/src/onboarding/useObData.ts",
+        "from": "84696745e68d6c2a5b927439183751e53a3cd65604b619833899e1741ee936b3",
+        "to": "bc108586a6933e9ff655d08bf3db3e0c0945173ccb37dba26ebbfe7184b16a66",
+        "fromBlob": "a46d1d74326a0e64a49590da68a58dedf2b6f7fd",
+        "toBlob": "fd7560614f26905db0fd4b1da014b4f30cc80725",
+        "review": "Intro data hook (weatherx-hq/atmos#1230). Ignores a forecast result that belongs to another place (placeCell from mobile/placeCache.ts, an existing module), reports ready, loading, unavailable, or waves loading or failed, gives up waiting after 15 seconds, and offers one retry for the forecast and the waves. The same fusion and point reads as before; no new endpoint, storage, auth or billing path. Safe."
+      }
+    },
+    "PRODUCTION_INTRO_SOURCE_SHA256": {
+      "onboarding/ProductionAccountIntro.tsx": {
+        "path": "app/src/onboarding/ProductionAccountIntro.tsx",
+        "from": "e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f",
+        "to": "727d639dd16b3969df385fb3b41ec99141feb8d8ded460aa5e4366723fc265ff",
+        "fromBlob": "32d7abcab5c1df86c94a444ce41d3433faa1dfaf",
+        "toBlob": "e131ba25e1394436c80fe728b64ffaaac4b7c782",
+        "review": "Production account intro shell (weatherx-hq/atmos#1230). The accuracy check step leaves the step list, with its import, its label helper and its case; saved progress that names it resumes at see. The shell puts useStepGuard (stepGate.ts) on the sheet, so a second press within 400 ms of a step change is dropped, and passes the forecast state, the permission to go on and the retry to See, and the forecast state to Windows. The learned-correction block changes by one comment. No new call, endpoint, storage key, auth or billing path. Safe."
+      }
+    }
+  },
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent: Merge pull request #1235 from weatherx-hq/claude/land-1212-cards; Merge pull request #1230 from weatherx-hq/feat/hide-accuracy-score-1212; Merge pull request #1233 from weatherx-hq/claude/hunt-1211-source-health; Merge pull request #1229 from weatherx-hq/feat/members-region-grids-1212; Merge pull request #1232 from weatherx-hq/claude/hunt-1211-edge-portal; Merge pull request #1231 from weatherx-hq/feat/members-live-region-limit-1212; Merge pull request #1226 from weatherx-hq/feat/members-pooled-credit-producer-1212; Merge pull request #1219 from weatherx-hq/docs/fusion-decisions-1211; Merge pull request #1228 from weatherx-hq/fix/ghcnh-credit-when-members-1212; Merge pull request #1210 from weatherx-hq/claude/bugbash-1210-journal. Besides the files above: #1210 changes two documents only; #1228 cites the station archive also where an extra model moved the value, in the desktop card and every surface that prints the card's credits, behind the learned switch this profile leaves off; one comment, tests and a document follow; #1219 changes the same two documents; #1226 makes the members layer file name every member that went into a value, and makes the layer and the daily schedule refuse a member the card has no credit line for, with tests and two documents; #1231 lets the learned tables Worker serve a live members layer only for a region its live index lists, with its test and two documents; #1232 corrects the commercial API console (a malformed address, date checks, dates in the organization's time zone) and its error page texts, and lets the trial mail ledger set a held receipt back by one hour so that held receipts cannot block other mail, with tests and two documents; #1229 gives the members data jobs a second region and limits at its edge and end, adds an optional deadline to the shared download helper of the learned data job (off by default, so that job is unchanged), and updates tests, the test registration and a document; #1233 changes how two monitoring endpoints (source health, analytics) read the age of observation feeds and page load times, and lets the account journey of the test harness accept, once per page, an availability read that the page itself ended at its own five second limit; tests and two documents follow; #1230 also takes the accuracy score out of the phone intro, the prototype intro shell (saved progress at that step resumes one step earlier), the point card, the native bridge, the Copilot (its skill tool, chart, wording and server prompt), the message catalogs and the iOS source; both intros go on only when the place's forecast is there or has been reported as unavailable, and the native bridge sends loading instead of the last place's forecast and an error when every source failed; the forecast engine loses one helper file and changes comments; an example wind series that only the intro used is gone; tests, probes, test registrations and documents follow; #1235 fixes the web app outside the intro's own files: point, route, kite and storm cards (the Copilot's kite reading with them), the peak colour of the chart, the order of map bubbles, the title of the run difference legend, the archive footprints, recent searches, names and longitudes of saved places and routes, assistant storage, the card view of a pasted link (the free-tier limit now holds there too), one reused text and one chunk rule of the build; the forecast hook it shares with the intro drops the old model run while a new one loads, so the intro shows unblended numbers for that moment; no endpoint, sign-in or billing change; tests follow. None of these is in the controller closure or a reviewed digest.",
+    "Entries that join or leave the onboarding map (weatherx-hq/atmos#1230), changed by hand in the commit before this record because the pin tool only moves digests. Gone with their files: onboarding/screens/Check.tsx, onboarding/shared/checkPhase.ts, onboarding/shared/score.ts and onboarding/shared/scoreMotion.ts; nothing under app/src or ops imports them any more. New: onboarding/stepGate.ts, SHA-256 a34dfb236b659083b7fbe9b8b81392c6e3c76888e3c322976137184a433488ae, Git blob bf6d210526093eeebcecf346c3e783335a9b25d8: a 400 ms guard after each step change that drops clicks and held Enter, the loading, failure and retry texts of the see step, focus after a retry, and the answer line of the windows step. It uses timers, focus and one attribute on the sheet; no call, endpoint, storage, auth or billing path. Safe."
+  ]
+}
