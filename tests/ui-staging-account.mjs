@@ -408,7 +408,7 @@ test('base mode compatibility remains checked before upload and during rollback'
   assert.match(preflight,/await publicModes\(ORIGINS\[stage\],c\.profile,'preflight'\)/);
   const upload=source.slice(source.indexOf('export async function uploadPreparedCandidate('),source.indexOf('async function deploy(stage)'));
   assert.match(deploy,/await preflight\(stage\)[\s\S]*await uploadPreparedCandidate\(stage,/);
-  assert.match(upload,/validateFiles\(readTree\(dist,c\.profile\)[\s\S]*guard-pages-deploy\.sh/);
+  assert.match(upload,/validateSiteFiles\(readSiteTree\(dist,c\.profile\)[\s\S]*guard-pages-deploy\.sh/);
   assert.match(upload,/assert.equal\(previousDeploymentId, requiredPrevious[\s\S]*guardTransactionArguments[\s\S]*guard-pages-deploy\.sh/);
   assert.match(verify,/await verifyPreparedSite\(stage,c,phase\)/);
   assert.doesNotMatch(preflight,/catch\s*\(/);

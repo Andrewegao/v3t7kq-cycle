@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { appTestReceipt, verifyAppTestReceipt, receiptForEnvironment, appTestEvidence, appTestEvidenceFromEnvironment,
   boundedJson, selectAtmosCiRun, requireAtmosVerdict, atmosCiEvidence, decideEvidence,
-  APP_TEST_STEP, EVIDENCE_STEP, EVIDENCE_JOB, LOCAL_GATE_STEP, ATMOS_API_MAX_BYTES,
+  APP_TEST_COMMAND, APP_TEST_STEP, EVIDENCE_STEP, EVIDENCE_JOB, LOCAL_GATE_STEP, ATMOS_API_MAX_BYTES,
   localGateCommands, ciProfileFor, requireAppTestQualification, BETA_CI_PROFILE, FULL_CI_PROFILE } from '../tools/ui-app-test-receipt.mjs';
 import { profileFor } from '../tools/ui-staging-models.mjs';
 
@@ -261,6 +264,44 @@ test('evidence job has no candidate; app-tests runs one selected gate; qualify b
   assert.match(source,/fullTests:appTestEvidence\.path==='full-local',\n\s+weatherLab:true,builtRuntime:true,probes:3,appTestEvidence\};/);
   const policy=source.split('const POLICY_FILES')[1].split(';')[0];
   assert.ok(policy.includes('tools/ui-app-test-receipt.mjs')); assert.ok(!policy.includes('ui-ci-cache'));
+});
+
+test('the full-local gate runs the complete suite with every off staging flag unset and every on flag kept',()=>{
+  const app=readFileSync(new URL('../.github/workflows/ui-staging.yml',import.meta.url),'utf8').split('\n  app-tests:\n')[1].split('\n  qualify:\n')[0];
+  const step=app.split(`      - name: ${APP_TEST_STEP}\n`)[1].split('\n      - ')[0];
+  const script=step.split('        run: |\n')[1].split('\n').map(line=>line.replace(/^ {10}/,'')).join('\n');
+  // Nothing but the loop and the one command the receipt records: no filter, no second run, no ignored failure.
+  assert.match(script,/^for name in [A-Z0-9_ \\\n]+; do\n  case "\$\{!name-\}" in ''\|0\) unset "\$name" ;; esac\ndone\nnpm test --prefix atmos\/app\n?$/);
+  assert.equal(script.trimEnd().split('\n').at(-1),APP_TEST_COMMAND);
+  // Every VITE_ name the job sets is in the loop, and no other name is.
+  const jobEnv=[...app.split('\n    steps:\n')[0].matchAll(/^ {6}([A-Z0-9_]+):/gm)].map(match=>match[1]);
+  const flags=jobEnv.filter(name=>name.startsWith('VITE_'));
+  assert.equal(flags.length,7);
+  assert.deepEqual(script.split('; do')[0].match(/\b(?:VITE|WX|UI|ATMOS|MODEL|STAGING)_[A-Z0-9_]+/g).sort(),[...flags].sort());
+  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-full-gate-'));
+  try{
+    const npm=resolve(temp,'npm'),log=resolve(temp,'calls');
+    writeFileSync(npm,'#!/bin/bash\n{ printf "%s\\n" "$*"; env | grep -E "^(VITE|WX|ATMOS|MODEL)_" | sort; echo --; } >> "$LOG"\nexit "${NPM_EXIT:-0}"\n',{mode:0o755});
+    const gateRun=(values,exit=0)=>{
+      rmSync(log,{force:true});
+      const result=spawnSync('bash',['-e','-c',script],{encoding:'utf8',
+        env:{PATH:`${temp}:${process.env.PATH}`,LOG:log,NPM_EXIT:String(exit),WX_CI_PROFILE:BETA_CI_PROFILE,
+          WX_GROUND_QUALIFICATION_SCOPE:'staging-qualification-only',...values}});
+      return {status:result.status,calls:readFileSync(log,'utf8').split('--\n').filter(Boolean).map(call=>call.trimEnd().split('\n'))};
+    };
+    const kept=[`WX_CI_PROFILE=${BETA_CI_PROFILE}`,'WX_GROUND_QUALIFICATION_SCOPE=staging-qualification-only'];
+    // This job's values for the combined profile: all off.
+    const off={VITE_FUSION_CALIBRATION_ENABLED:'0',VITE_PLATFORM_ACCOUNT:'0',VITE_PRO_PROTO:'0',VITE_MODEL_EXPANSION_QUALIFICATION:'0',
+      VITE_MODEL_LOCAL_BASE:'',VITE_STAGING_MODEL_ADMISSION:'0',VITE_STAGING_MODEL_SELECTION_SHA256:''};
+    assert.deepEqual(Object.keys(off).sort(),[...flags].sort());
+    assert.deepEqual(gateRun(off),{status:0,calls:[['test --prefix atmos/app',...kept]]});
+    assert.deepEqual(gateRun({}),{status:0,calls:[['test --prefix atmos/app',...kept]]});
+    // A flag that is on reaches the suite unchanged, whichever it is.
+    for(const name of flags)
+      assert.deepEqual(gateRun({...off,[name]:'1'}).calls,[['test --prefix atmos/app',...[`${name}=1`,...kept].sort()]],name);
+    // A failing suite fails the step.
+    assert.equal(gateRun(off,1).status,1);
+  }finally{rmSync(temp,{recursive:true,force:true});}
 });
 
 test('real GitHub attempt metadata carries workflow SHA, numeric attempt and complete gate status',()=>{

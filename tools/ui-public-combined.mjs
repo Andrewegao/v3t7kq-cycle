@@ -12,7 +12,7 @@ export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
   'client.ts': '5e92d1ca5cc17937723cc680a49b3f49beb31573964b97e4d1779abaf1cc27d6',
   'pointSeriesContract.ts': '79ba3804276045cb20fa923559bcf7c702c598c573fa5100ee33639e7754da10',
   'session.ts': '571f26de7db5783b848555639f9eb60e2aceed3c9effab040e378feb6025d9ba',
-  'PlatformAccount.tsx': '7f2f1f8e6b46887ef8a1d99b35e9d375b2b246e163da790364fd9b12cb13f6ed',
+  'PlatformAccount.tsx': 'a2f0c92093b4b7f77b04a42e9991e6d8e78166d1259fa9e8c59b547db4fefc64',
   'accountEntry.ts': '5e168d190409e503cf12ef3501893bf6a757c37fe3558d8e29e018fbbdab532c',
   'accountDoor.ts': '14acf20279baf760cbf5a6890dfcb66d7330b5a353a69f80e802ec34f3d22bcf',
   'PlatformAccountBoundary.tsx': '796337fb0db7a6bb0d9cbbc56b3820a26e263b9107b8f296f8fa0b0a8e9c9580',
@@ -56,8 +56,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/useObData.ts': '84696745e68d6c2a5b927439183751e53a3cd65604b619833899e1741ee936b3',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #1188 from weatherx-hq/claude/bugbash-1210-api-plain; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = '30eb94b3e08519c17108c0ba2f620b86ed50cd30';
+// Reviewed merged source: Merge pull request #1212 from weatherx-hq/fix/layer-guard-rg8-wind-1211; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = '8c2065743bce3846f69b5cd5abdd3da2e76813cc';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);

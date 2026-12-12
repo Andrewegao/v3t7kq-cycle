@@ -15,7 +15,7 @@ import {accountQualificationRequired,runAccountQualification,readAccountProof,ac
 import {PUBLIC_JOURNEY_PROOF_MAX_BYTES,runPublicReleaseJourneys,readPublicJourneyProof,
   validatePublicJourneyProofBytes,publicJourneyBinding,requirePublicJourneyBinding} from './ui-public-release-journeys.mjs';
 import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, createCandidate, validateCandidate,
-  readTree, validateFiles, seal, unseal, restore, eligibleRun } from './ui-candidate.mjs';
+  readSiteTree, validateSiteFiles, seal, unseal, restore, eligibleRun } from './ui-candidate.mjs';
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
 import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
@@ -638,6 +638,19 @@ export function installPagesWorker(workerOut,dist) {
   try { run(process.execPath,['--check',syntaxProbe]); } finally { unlinkSync(syntaxProbe); }
   writeFileSync(target,source,{flag:'wx',mode:0o600});
 }
+// The reviewed Lab Pages routes, Atmos app/pages-routes.lab.json: only the API and the proxies reach the Worker.
+// Wrangler's own list is not usable: since Atmos 652e22d89c the functions tree has a root middleware, for which
+// Wrangler writes "/*" and every page and asset request would run the Worker. Atmos's Lab deploy scripts install
+// this same file; a candidate whose copy differs is refused here until it is reviewed.
+export const LAB_PAGES_ROUTES = Object.freeze({version:1,
+  include:Object.freeze(['/api/*','/cdn/*']),exclude:Object.freeze(['/data/*','/data-atmos/*'])});
+export function installPagesRoutes(app,dist) {
+  const source=resolve(app,'pages-routes.lab.json'),stat=lstatSync(source);
+  assert.ok(stat.isFile()&&stat.size<=4096,'reviewed Lab Pages routes must be one small regular file');
+  const bytes=readFileSync(source);
+  assert.deepEqual(JSON.parse(bytes),LAB_PAGES_ROUTES,'Lab Pages routes differ from the reviewed routes');
+  writeFileSync(resolve(dist,'_routes.json'),bytes,{flag:'wx',mode:0o600});
+}
 export async function packagePagesWorker(profile,{app,dist,workerOut,overlay}) {
   validateProfile(profile);
   if (!staticCompressionProfile(profile)) { installPagesWorker(workerOut,dist); return; }
@@ -701,8 +714,9 @@ async function build() {
   // advanced mode expects as dist/_worker.js.
   const workerOut=resolve(process.env.RUNNER_TEMP,'ui-pages-worker');mkdirSync(workerOut,{mode:0o700});
   run(resolve(CONTROL,'platform/edge/node_modules/.bin/wrangler'), ['pages','functions','build',resolve(app,'functions'),
-    '--project-directory',app,'--outdir',workerOut,'--output-routes-path',resolve(dist,'_routes.json'),
+    '--project-directory',app,'--outdir',workerOut,'--output-routes-path',resolve(process.env.RUNNER_TEMP,'ui-pages-generated-routes.json'),
     '--compatibility-date','2026-06-23','--minify','--sourcemap=false'], {cwd:app});
+  installPagesRoutes(app,dist);
   await packagePagesWorker(profile,{app,dist,workerOut,overlay:resolve(process.env.RUNNER_TEMP,'ui-static-compression-overlay')});
   const receiptPath=resolve(dist,'health/release.json');
   run('node',[resolve(CONTROL,'ops/release/build-release-receipt.mjs'),dist,receiptPath],{env:buildEnv});
@@ -799,7 +813,7 @@ async function exactStaging(c) {
 // Both callers authenticate the candidate and validate their deployment-specific baseline first.
 export async function uploadPreparedCandidate(stage, c, {snapshot, verificationCommand, requiredPrevious}) {
   const dist = stage === 'staging' ? resolve(process.env.RUNNER_TEMP,'ui-stage-dist') : resolve(process.env.RUNNER_TEMP,'ui-promote-dist');
-  assert.equal(validateFiles(readTree(dist,c.profile),c.profile).digest,c.artifactDigest, 'deploy bytes differ from candidate');
+  assert.equal(validateSiteFiles(readSiteTree(dist,c.profile),c.profile).digest,c.artifactDigest, 'deploy bytes differ from candidate');
   const env = environment(c);
   const strictTransaction=publicCombinedProfile(c.profile);
   let previousDeploymentId,transactionPath,guardSuccessPath,transaction;
@@ -819,7 +833,7 @@ export async function uploadPreparedCandidate(stage, c, {snapshot, verificationC
     '--branch','main','--dir',dist,'--receipt',resolve(dist,'health/release.json'),
     ...transactionArgs,'--',
     ...verificationCommand], {cwd:uploadCwd,env});
-  assert.equal(validateFiles(readTree(dist,c.profile),c.profile).digest,c.artifactDigest, 'deployment modified artifact');
+  assert.equal(validateSiteFiles(readSiteTree(dist,c.profile),c.profile).digest,c.artifactDigest, 'deployment modified artifact');
   let guardSuccess,p;
   if(strictTransaction){
     const release=validateCandidate(c),indexSha256=c.files.find(file=>file.path==='index.html').sha256;

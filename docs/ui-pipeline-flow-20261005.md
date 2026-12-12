@@ -38,7 +38,10 @@ evidence for the exact source** selects one path and publishes it as job outputs
   re-run with the staging flags.
 - **full-local**: the unchanged complete `npm test --prefix atmos/app`. Chosen whenever
   `ATMOS_CI_READ_TOKEN` is absent or any evidence check fails. The log prints which path ran
-  and why.
+  and why. The step first unsets each of the job's seven `VITE_` staging flags whose value is off
+  (empty or `0`), as in Atmos's own CI: application code reads an off flag and an unset one alike,
+  but Vite inlines every `VITE_` name it finds, and some Atmos tests compare built bytes. A flag
+  that is on stays on, so no test runs with less than the selection asked for.
 
 **Static-gate (i18n) profile follows the selection, not the evidence path.** Both paths use the
 same job-level `WX_CI_PROFILE`: `public-beta-ci-lab-road-security-v1` for the two RU/KK selections

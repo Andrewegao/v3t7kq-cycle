@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "30eb94b3e08519c17108c0ba2f620b86ed50cd30",
+  "to": "ad878910b42a50c35c5a6471d9aa29ba85ad8500",
+  "files": {
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "abfcd42cde3d19096c015aca2e2164c8c7ca10ee",
+      "to": "7c9bd18ddf411d88afebf9af1ca48239b86f581e",
+      "review": "The Atmos build guard. One value moves, the reviewed PlatformAccount.tsx digest (see digests), with three comment lines above it. No check, module list, flag rule or pinned host changes. Safe."
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "7824530c0bdc25c3ab40aab516a96a0322ceb099",
+      "to": "72452b9bf6150f15d6e1cb5ffd64f35628335142",
+      "review": "Sparse build path and controller inventory. The same PlatformAccount.tsx digest, one line, so the receipt and the build guard keep agreeing. Nothing else changes: same receipt fields, same refusals. Safe."
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "735ab278244921c61c6cfbfa7d500b5e03196919",
+      "to": "dfd2472803d7d8a74ed8c479d1b48bee39aaa55b",
+      "review": "Controller fixture suite. The same PlatformAccount.tsx digest in the expected values, one line. Test only. Safe."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {
+    "STAGING_ACCOUNT_SOURCE_SHA256": {
+      "PlatformAccount.tsx": {
+        "path": "app/src/platform/PlatformAccount.tsx",
+        "from": "7f2f1f8e6b46887ef8a1d99b35e9d375b2b246e163da790364fd9b12cb13f6ed",
+        "to": "a2f0c92093b4b7f77b04a42e9991e6d8e78166d1259fa9e8c59b547db4fefc64",
+        "fromBlob": "de581f4a3a27ac848b952fa83bcb58296b3c3d78",
+        "toBlob": "104bed0c151162d058aeff6f3ce0e7c0da465c5b",
+        "review": "Account panel (#1193), state of the sign-in form only. A session check that is running or has failed no longer clears the typed email and code, and no longer cancels a signed-out reader's code request; a code being verified outlives a failed check but not a running one, which can be another tab signing in. The draft is still cleared at the next settled identity change (sign-in, sign-out, account switch), and the panel keeps no copy of a cleared draft to fade from. An operation started by a signed-in user is still cancelled as soon as the session stops naming that user. Same session and client calls, no new import, endpoint, storage or billing path. Safe."
+      }
+    }
+  },
+  "mustResolve": [],
+  "resolved": [
+    "Pricing page: the one open point of the 43a451dfa423-30eb94b3e085 record. This commit contains weatherx-hq/atmos#1191. The combined profile builds with ATMOS_PUBLIC_RELEASE=1 and VITE_PRO_BILLING=0, and for that pair app/src/build/pricingPage.ts writes app/scripts/pricing/page.pro-off.html to /pricing. That file is Git blob 74c1296f844809dad3e3a48ad95939b057b470ef, the same blob as app/public/pricing/index.html at 43a451df, so the page keeps its current bytes.",
+    "What merged between the pins, 151 commits in five merges: #1186 (documents); #1203 (true daily highs and lows in the forecast table #1144, billing builds only #1141, account, saved-place and alert-rule fixes, phone gust fix); #1205 (point card: a gale under way is named, Open-Meteo values keep their source name, the gust caption skips past hours); #1192 (commercial API only, #1110 #1117 #1118 #1119 #1147 #1148 #1179; no file of it is in the main site); #1207 (#1191 pricing page, #1193 sign-in draft, #1196 limits on the learned temperature, #1197 US warnings that name zones without a polygon, #1202 a storm reads as ended only when its end is confirmed).",
+    "What the move needs, from Git: no migration, no new secret, binding or variable, no new upstream host (app/public/_headers and the proxy allow-list are unchanged; the US zone boundaries are existing same-origin files), no dependency change, and no Worker release for the site to work. #1196 runs only in a learned build, and this profile compiles it out; #1141 and the alert-rule and saved-place changes of #1203 run only with billing on.",
+    "What waits for a Worker release: on the production host /api/hazards is served by the platform Worker, not by the Pages Function in this candidate. So the document carries no 30-day list of past storms yet, and the app/functions/api/_stormRecent.ts part of #1202 (the peak class of a past storm) reaches that list only with a later Worker release. The app already treats the list as optional: until then it shows only past storms it sees end itself, with the corrected class. The rest of #1202 reads nowAt, which the Worker already sends."
+  ]
+}

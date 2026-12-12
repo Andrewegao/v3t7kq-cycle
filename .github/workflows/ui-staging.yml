@@ -158,7 +158,7 @@ jobs:
           repository: weatherx-hq/atmos
           # Baseline artifacts keep the production-compatible controller; staging-only
           # profiles use a separately reviewed literal pin. Never accept an input SHA here.
-          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '30eb94b3e08519c17108c0ba2f620b86ed50cd30' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
+          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '8c2065743bce3846f69b5cd5abdd3da2e76813cc' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
           ssh-key: ${{ secrets.ATMOS_READONLY_KEY }}
           persist-credentials: false
           path: control
@@ -335,10 +335,19 @@ jobs:
           npm run gates --prefix atmos/app
           npm run test:certify --prefix atmos/app
           cd atmos/app && npx playwright test
-      # full-local path: unchanged complete suite (token absent or evidence not proven).
+      # full-local path: unchanged complete suite (token absent or evidence not proven). A staging
+      # flag that is off is unset first, as in Atmos's own CI. Application code reads an off flag
+      # and an unset one alike, but Vite inlines every VITE_ name it finds, so even an off flag
+      # changes the bytes that Atmos's build-comparison tests pin. A flag that is on stays on.
       - name: full application test gate
         if: ${{ needs.atmos-evidence.outputs.path == 'full-local' }}
-        run: npm test --prefix atmos/app
+        run: |
+          for name in VITE_FUSION_CALIBRATION_ENABLED VITE_PLATFORM_ACCOUNT VITE_PRO_PROTO \
+            VITE_MODEL_EXPANSION_QUALIFICATION VITE_MODEL_LOCAL_BASE \
+            VITE_STAGING_MODEL_ADMISSION VITE_STAGING_MODEL_SELECTION_SHA256; do
+            case "${!name-}" in ''|0) unset "$name" ;; esac
+          done
+          npm test --prefix atmos/app
       - name: bind successful app test evidence to this source and attempt
         id: evidence
         env:
@@ -386,7 +395,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '30eb94b3e08519c17108c0ba2f620b86ed50cd30' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
+          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '8c2065743bce3846f69b5cd5abdd3da2e76813cc' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           persist-credentials: false
           path: control

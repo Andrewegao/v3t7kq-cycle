@@ -91,7 +91,7 @@
       ]
     },
     {
-      "pin": "30eb94b3e08519c17108c0ba2f620b86ed50cd30",
+      "pin": "8c2065743bce3846f69b5cd5abdd3da2e76813cc",
       "files": [
         "app/e2e/layer-switch-surface.mjs",
         "app/e2e/layer-switch-tint.mjs",
@@ -126,14 +126,14 @@
       ],
       "releaseLayerFiles": {
         "app/e2e/layer-switch-tint.mjs": "4782ceec6f86e6e61effcb6f17e60d78c7e6276e998bda467577fa1bec49bf4e",
-        "app/e2e/layer-switch-surface.mjs": "21c96c51f03fd8ad9eeb40c50acae97cc2148bd014ea310ebee5052c2bfdddaa"
+        "app/e2e/layer-switch-surface.mjs": "5f670df2cf5d667eddd082148043c575ce4f256d56060b86b98645a5bed360dc"
       },
       "publicJourneyHarnessSha256": "f8df341d660feb3e38d0ec03bac5931aa17385eed83c264c3450013ca209bb54"
     }
   ],
   "stagingBuild": {
     "profile": "production-account-ru-kk-wind100-onboarding-v2",
-    "pin": "30eb94b3e08519c17108c0ba2f620b86ed50cd30",
+    "pin": "8c2065743bce3846f69b5cd5abdd3da2e76813cc",
     "paths": [
       ".gitignore",
       "platform/edge/package.json",
@@ -141,6 +141,6 @@
       "ops/release/build-release-receipt.mjs"
     ],
     "coneMode": false,
-    "provenance": "Merged Atmos source 30eb94b3e08519c17108c0ba2f620b86ed50cd30, tree 6b599232c1646fe89c312c9e046135af36384bf0, committed 2026-12-10T18:03:51Z; Merge pull request #1188 from weatherx-hq/claude/bugbash-1210-api-plain. Supersedes 43a451dfa423600c1bbe376ce3c0f26ce491a769. Between pins, 3915 commits and 3055 files changed, 2393 of them inside the UI closure. Brings Atmos #1178 (learned production guard and receipt, M2), #1180 (members pull, N2) and #1181 (live mode of the learned tables, M1) into the main-site source; for this profile Lab Pro billing stays compiled off and every learned name stays unset. It is an ancestor of Atmos refs/remotes/origin/master (30eb94b3e08519c17108c0ba2f620b86ed50cd30). Reviewed, not mechanical: 14 controller closure files changed, joined or left the closure (.gitignore, app/e2e/layer-switch-surface.mjs, app/e2e/staging-account-qualification.mjs, app/package-lock.json, app/package.json, app/src/build/publicReleaseGuard.ts, ops/release/build-release-receipt.mjs, ops/release/edition-production.mjs, ops/release/edition-staging-receipt.mjs, ops/release/test-build-release-receipt.mjs, ops/release/test-production-verifiers.mjs, ops/release/verify-platform-production.sh, platform/edge/package-lock.json, platform/edge/package.json) and 5 reviewed source digests moved (client.ts, session.ts, PlatformAccount.tsx, onboarding/screens/Watch.tsx, onboarding/screens/Windows.tsx); ops/ui-source-reviews/43a451dfa423-30eb94b3e085.json reviews each one and records its old and new Git blob ids, which tools/ui-source-pin.mjs checked against Atmos Git, with every SHA-256 recomputed from the blobs. The controller inventory now lists 25 files and the release layer and public journey harness hashes are re-derived from the blobs at this commit; the intro digest and all 43 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
+    "provenance": "Merged Atmos source 8c2065743bce3846f69b5cd5abdd3da2e76813cc, tree 4467af6b8fb7ab3526c09f1d7eaecd4acf986ceb, committed 2026-12-11T19:16:59Z; Merge pull request #1212 from weatherx-hq/fix/layer-guard-rg8-wind-1211. Supersedes 832d21351d4477a58ede1067d64da72a38881533. Between pins, 2 commits and 2 files changed, 2 of them inside the UI closure. It is an ancestor of Atmos refs/remotes/origin/master (8c2065743bce3846f69b5cd5abdd3da2e76813cc). Reviewed, not mechanical: 1 controller closure files changed, joined or left the closure (app/e2e/layer-switch-surface.mjs) and 0 reviewed source digests moved (none); ops/ui-source-reviews/832d21351d44-8c2065743bce.json reviews each one and records its old and new Git blob ids, which tools/ui-source-pin.mjs checked against Atmos Git, with every SHA-256 recomputed from the blobs. The controller inventory now lists 25 files and the release layer and public journey harness hashes are re-derived from the blobs at this commit; the intro digest and all 43 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
   }
 }
