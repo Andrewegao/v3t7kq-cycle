@@ -7,7 +7,7 @@ export const PUBLIC_COMBINED_REQUEST = 'production-account-ru-kk-wind100-onboard
 export const PUBLIC_COMBINED_APPROVAL = PUBLIC_COMBINED_REQUEST;
 export const PUBLIC_COMBINED_WIND100_RECEIPT = 'production-native-dynamic-v2';
 export const PUBLIC_COMBINED_LOCALE_RECEIPT = 'ru-kk-public-beta-v1';
-export const PUBLIC_COMBINED_INTRO_SOURCE_SHA256 = '8f9d8a33cc8b634a89025b02fd45fb7b75a23ff2a87bbd7439bfc60b945d15d7';
+export const PUBLIC_COMBINED_INTRO_SOURCE_SHA256 = 'e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f';
 export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
   'client.ts': '5e92d1ca5cc17937723cc680a49b3f49beb31573964b97e4d1779abaf1cc27d6',
   'pointSeriesContract.ts': '79ba3804276045cb20fa923559bcf7c702c598c573fa5100ee33639e7754da10',
@@ -20,7 +20,7 @@ export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
 });
 export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/Icon.tsx': '5eeaba1dae9c441527fa778ed46629c7aeed3f0248bb846095101fbe7a30b1c0',
-  'onboarding/ProductionAccountIntro.tsx': '8f9d8a33cc8b634a89025b02fd45fb7b75a23ff2a87bbd7439bfc60b945d15d7',
+  'onboarding/ProductionAccountIntro.tsx': 'e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f',
   'onboarding/arriveOnce.ts': 'b6d00ed02c7cca6f1dc97703d4a1198f6aa7aa7c1a86cd1692c8705f5f9e7674',
   'onboarding/data.ts': '2a54b7bd7bfaa939c289653467bca4431ff3c6b6aa9bfb2116f1527b4a4c5f72',
   'onboarding/extraReads.ts': '725da8ef3634be80d0bd3ec4605e44acefb5984bfaa60a29dc74bd5ef772929e',
@@ -56,8 +56,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/useObData.ts': '84696745e68d6c2a5b927439183751e53a3cd65604b619833899e1741ee936b3',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #1218 from weatherx-hq/fix/intro-score-guard-1211; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3';
+// Reviewed merged source: Merge pull request #1194 from weatherx-hq/fix/fusion-learned-agree-1210; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = 'fccd7d1f73ece1b314b440ea2b535a0037a4ceb5';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);

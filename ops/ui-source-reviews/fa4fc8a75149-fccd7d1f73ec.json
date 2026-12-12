@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "fa4fc8a75149d727754bdf38952f3736ba5a8ac3",
+  "to": "fccd7d1f73ece1b314b440ea2b535a0037a4ceb5",
+  "files": {
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "aebb3fd0981d2b8d3865d6d9ba896bfabf91a43e",
+      "to": "12d67337bd2a1017acddd26b5e4d7ab9d2a30349",
+      "review": "The Atmos build guard (weatherx-hq/atmos#1222). Three changes. PRODUCTION_INTRO_SOURCE_SHA256 and the ProductionAccountIntro.tsx entry of PRODUCTION_ONBOARDING_SOURCE_SHA256 move to the same new intro digest (see digests), with comment lines. FUSION_LEARNED_LIVE_HOST goes from null to one exact host of the existing FUSION_LEARNED_LIVE_HOST_SHAPE (the live tables Worker on the account's workers.dev subdomain, not yet confirmed by a deploy); it is read only by the production learned build branch, which still also needs ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE, VITE_FUSION_LEARNED, the AIFS member switch and an exact https origin equal to that host, so a build without those flags (this profile) takes none of it. One comment line is reworded. No module list, refusal, flag rule or other digest changes. Safe for this profile."
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "1a60f1a86f1dcc2560a946e49fbac35a50517895",
+      "to": "480da671d4564923a870f1aebebebcd57c372f38",
+      "review": "Sparse build path and controller inventory (weatherx-hq/atmos#1222). The same intro digest move in PRODUCTION_INTRO_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256, and the same FUSION_LEARNED_LIVE_HOST pin as the build guard, so the receipt and the guard keep agreeing. The host is used only to issue or verify a production-live-v1 learned receipt; a receipt without the learned flags gains no key and keeps the same fields and refusals. Safe for this profile."
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "ca8c9b972bb0a4e403b72f034f523e79dacc7bf8",
+      "to": "0b943f9fa1e2c6375bbe44ee27bcd96a96d02307",
+      "review": "Controller fixture suite (weatherx-hq/atmos#1222). Follows the pin: the guard and receipt must now both hold the same pinned live host; the learned case runs the shipped (pinned) receipt and a copy with the pin set to null, which must refuse every learned build and verify; the switch-off cases run both copies; the staging test origin moves to the same subdomain; the expected intro digests move. Test only. Safe."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {
+    "PRODUCTION_ONBOARDING_SOURCE_SHA256": {
+      "onboarding/ProductionAccountIntro.tsx": {
+        "path": "app/src/onboarding/ProductionAccountIntro.tsx",
+        "from": "8f9d8a33cc8b634a89025b02fd45fb7b75a23ff2a87bbd7439bfc60b945d15d7",
+        "to": "e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f",
+        "fromBlob": "cc8a862697bfbd9e2277cccd5f76d48b59fb1531",
+        "toBlob": "32d7abcab5c1df86c94a444ce41d3433faa1dfaf",
+        "review": "Production account intro shell (weatherx-hq/atmos#1222). Adds, between learned-correction markers, an import of learnedCreditLines from chrome/probe/learnedCredits.ts (new, pure: builds credit strings with the existing sourceLine, returns nothing with the switch off) and a constant step set (see, windows, watch); the pane renders the credit lines under the step body only when the literal __WX_FUSION_LEARNED__ is true, the step is in that set, a result exists and lines exist, else the same body as before. vite.config.ts marks learnedCredits.ts side-effect free, so with the switch off (this profile) the import and module leave the build; Atmos fusionLearnedBundle.test.ts asserts that build is byte for byte the previous one. No call, endpoint, storage, auth or billing path. Safe."
+      }
+    },
+    "PRODUCTION_INTRO_SOURCE_SHA256": {
+      "onboarding/ProductionAccountIntro.tsx": {
+        "path": "app/src/onboarding/ProductionAccountIntro.tsx",
+        "from": "8f9d8a33cc8b634a89025b02fd45fb7b75a23ff2a87bbd7439bfc60b945d15d7",
+        "to": "e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f",
+        "fromBlob": "cc8a862697bfbd9e2277cccd5f76d48b59fb1531",
+        "toBlob": "32d7abcab5c1df86c94a444ce41d3433faa1dfaf",
+        "review": "Production account intro shell (weatherx-hq/atmos#1222). Adds, between learned-correction markers, an import of learnedCreditLines from chrome/probe/learnedCredits.ts (new, pure: builds credit strings with the existing sourceLine, returns nothing with the switch off) and a constant step set (see, windows, watch); the pane renders the credit lines under the step body only when the literal __WX_FUSION_LEARNED__ is true, the step is in that set, a result exists and lines exist, else the same body as before. vite.config.ts marks learnedCredits.ts side-effect free, so with the switch off (this profile) the import and module leave the build; Atmos fusionLearnedBundle.test.ts asserts that build is byte for byte the previous one. No call, endpoint, storage, auth or billing path. Safe."
+      }
+    }
+  },
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent: Merge pull request #1194 from weatherx-hq/fix/fusion-learned-agree-1210; Merge pull request #1224 from weatherx-hq/fix/fusion-learned-live-staging-origin; Merge pull request #1222 from weatherx-hq/feat/fusion-learned-phone-credits; Merge pull request #1223 from weatherx-hq/fix/fusion-live-members-gate-1212. Besides the files above: #1222 adds the learned credits on the phone, native bridge, kite, paywall and prototype onboarding surfaces, the credit line and its catalog entry in four locales (catalogSplit drops that entry and refuses any leak of it from a build with the switch off), learned limits and tests, and iOS files; #1194 makes the Copilot and route card read the card's own corrected value (copilot tools, data/fusionCardReader.ts, data/fusionCardMemory.ts, the route card), each behind the same literal learned switch, with tests and testing/suites.json; #1223 and #1224 change only the learned tables Worker (platform/edge) and documents. The learned code sits behind that switch, which this profile leaves off; none of these files is in the controller closure or a reviewed digest."
+  ]
+}
