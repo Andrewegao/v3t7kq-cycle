@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "8c2065743bce3846f69b5cd5abdd3da2e76813cc",
+  "to": "fa4fc8a75149d727754bdf38952f3736ba5a8ac3",
+  "files": {
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "7c9bd18ddf411d88afebf9af1ca48239b86f581e",
+      "to": "aebb3fd0981d2b8d3865d6d9ba896bfabf91a43e",
+      "review": "The Atmos build guard (weatherx-hq/atmos#1218). Two values in PRODUCTION_ONBOARDING_SOURCE_SHA256 move, Check.tsx and score.ts (see digests), each with its comment lines above it. No check, module list, flag rule or pinned host changes. Safe."
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "72452b9bf6150f15d6e1cb5ffd64f35628335142",
+      "to": "1a60f1a86f1dcc2560a946e49fbac35a50517895",
+      "review": "Sparse build path and controller inventory (weatherx-hq/atmos#1218). The same two onboarding digests, Check.tsx and score.ts, each with one comment line, so the receipt and the build guard keep agreeing. Same receipt fields, same refusals. Safe."
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "dfd2472803d7d8a74ed8c479d1b48bee39aaa55b",
+      "to": "ca8c9b972bb0a4e403b72f034f523e79dacc7bf8",
+      "review": "Controller fixture suite (weatherx-hq/atmos#1218). The same two onboarding digests in the expected values, each with one comment line. Test only. Safe."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {
+    "PRODUCTION_ONBOARDING_SOURCE_SHA256": {
+      "onboarding/screens/Check.tsx": {
+        "path": "app/src/onboarding/screens/Check.tsx",
+        "from": "aa7b46764382dbc2885e8bf1ba63bcf362d2d94f7415e00b42ca37f175c21c10",
+        "to": "eebdb5ccc74c55957c45ff13856168a89a445e799b679cce5d09036c696cdc28",
+        "fromBlob": "f21b3fa65a9a5a72fd4d198a68c85296cee29822",
+        "toBlob": "bed4920962e8ed33c74d7fdeb451282ae76aa285",
+        "review": "Intro accuracy step, web (weatherx-hq/atmos#1218). One call changes: the heading day count becomes scoredDays(histories, result.nowMs), so it counts only scored instants inside the 30-day score window, and the memo now depends on the result too; two comment lines. Same scoreTable call, same three states (checking, scorecard, unavailable), no new import, call, endpoint, storage, auth or billing path. Safe."
+      },
+      "onboarding/shared/score.ts": {
+        "path": "app/src/onboarding/shared/score.ts",
+        "from": "817c68de1d151d97feabba1c3992c64bdf34307b8ad1a57c061059012fd69a6b",
+        "to": "f9a55c2e57a3b9de1085699dc9b51458016682220e5bec156cbe0bc724d2ede9",
+        "fromBlob": "9233f87b2570508b68588eb64bc58758678ff8bf",
+        "toBlob": "05474922b240befdbc8e66d8a4f8b239f9fa1b8a",
+        "review": "Intro scorecard maths, shared by web and phone (weatherx-hq/atmos#1218). scoreTable now takes its numbers only from fusion/scoreGuard guardedScores (FP-1: Fusion needs at least 8 scored instants on one ruler, and each source row its own minimum); a city that fails gets null, which the step already shows as its unavailable state, so no unguarded number is printed. scoredDays gains a required nowMs and counts only instants inside SCORE_WINDOW_MS before it (null when nowMs is unknown). New imports: SCORE_WINDOW_MS from fusion/backtest and guardedScores from fusion/scoreGuard (already in Atmos at the prior pin, pure, no I/O). No call, endpoint, storage, auth or billing path. Safe."
+      }
+    }
+  },
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent: Merge pull request #1218 from weatherx-hq/fix/intro-score-guard-1211; Merge pull request #1220 from weatherx-hq/claude/hunt-1211-haz-titles; Merge pull request #1187 from weatherx-hq/docs/fusion-live-index-1210. Besides the files above: #1218 also changes app/src/mobile/onboarding/ObPro.tsx (the phone intro, same scoredDays call), app/src/onboarding/shared/index.ts (a comment) and app/src/fusion/backtest.ts (the primary truth kind is now chosen from pairs inside the 30-day score window, the only ones the board scores), with tests, a 3-byte Lab hazards budget, and the three recorded switch-off engine bundle digests in app/src/data/fusionLearnedBundle.test.ts that follow backtest.ts; #1220 changes only app/src/hazards/pages/familyroster.css and a test; #1187 is documents only. None of these is in the controller closure or a reviewed digest."
+  ]
+}
