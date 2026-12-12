@@ -69,6 +69,150 @@ function validateLearnedOrderAndShell(workflow) {
     assert.throws(() => validateLearnedOrderAndShell(learned.replace(from, () => to)), why, `${JSON.stringify(to)} must not pass`);
   }
 }
+// fusion-learned.yml, the members job: a run whose published index says it is incomplete is built again at a later slot,
+// and a poorer build never replaces a fuller one. The three steps that decide it are pinned whole (comment lines aside);
+// the step that compares runs atmos code, so it holds no key, and the step that publishes asks for its answer.
+function validateMembersCompleteness(workflow) {
+  const job = workflow.split(/^  members:\n/m)[1].split(/^  [a-z-]+:\n/m)[0].replace(/^\s*#.*\n/gm, '');
+  const steps = job.split(/^    steps:\n/m)[1].split(/^      - /m).slice(1), names = steps.map(step => step.split('\n')[0]);
+  const pinned = {
+    "Does staging already have this run's layer (only with the publish switch on)": [
+      "        id: served",
+      "        if: ${{ steps.issued.outputs.exists == 'true' }}",
+      "        env:",
+      "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+      "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+      "          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}",
+      "        run: |",
+      "          if [ \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1 ]; then echo \"publish=false\" >> \"$GITHUB_OUTPUT\"; echo \"has=false\" >> \"$GITHUB_OUTPUT\"; exit 0; fi",
+      "          test \"$HAVE_STAGING_KEY\" = true || { echo '::error::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (staging data bucket) are not set'; exit 1; }",
+      "          echo \"publish=true\" >> \"$GITHUB_OUTPUT\"",
+      "          published=\"$RUNNER_TEMP/members-published.json\"",
+      "          code=0; rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" > \"$published\" || code=$?",
+      "          if [ -s \"$published\" ] && [ \"$code\" = 0 ]; then",
+      "            if jq -e \".runId == \\\"$RUN_ID\\\"\" \"$published\" >/dev/null 2>&1; then echo \"has=true\" >> \"$GITHUB_OUTPUT\"; else echo \"has=false\" >> \"$GITHUB_OUTPUT\"; fi",
+      "          elif [ ! -s \"$published\" ] && [[ \"$code\" =~ ^(0|3|4)$ ]]; then",
+      "            echo \"has=false\" >> \"$GITHUB_OUTPUT\"",
+      "          else",
+      "            echo \"::warning::the published members index of run $RUN_ID could not be read (rclone exit $code); this slot builds and publishes no layer, a later slot asks again.\"",
+      "            : > \"$published\"; echo \"has=true\" >> \"$GITHUB_OUTPUT\"",
+      "          fi",],
+    "What is left to do for this run (members prefix, counted)": [
+      "        id: todo",
+      "        if: ${{ steps.issued.outputs.exists == 'true' }}",
+      "        env:",
+      "          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members",
+      "          HAS: ${{ steps.served.outputs.has }}",
+      "          PUBLISH: ${{ steps.served.outputs.publish }}",
+      "          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}",
+      "          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}",
+      "        run: |",
+      "          test \"$FUSION_LEARNED_R2_PREFIX\" = \"$MEMBERS_PREFIX\"",
+      "          data/.venv/bin/python -I data/fusion_members_daily.py plan > \"$RUNNER_TEMP/members-plan.json\"",
+      "          AGAIN=false",
+      "          if [ \"$HAS\" = true ] && [ -s \"$RUNNER_TEMP/members-published.json\" ] \\",
+      "            && data/.venv/bin/python -I data/fusion_members_daily.py needs-build --help >/dev/null 2>&1; then",
+      "            if said=\"$(data/.venv/bin/python -I data/fusion_members_daily.py needs-build --run \"$RUN_DATE\" --published \"$RUNNER_TEMP/members-published.json\")\"; then",
+      "              echo \"$said\"; AGAIN=\"$(jq -r .build <<<\"$said\")\"",
+      "            else",
+      "              echo \"::warning::needs-build failed; the published layer of run $RUN_ID stays as it is at this slot.\"",
+      "            fi",
+      "            if [ \"$AGAIN\" = true ]; then echo \"::notice::The published members layer of run $RUN_ID is incomplete; it is built again.\"; fi",
+      "          fi",
+      "          export AGAIN",
+      "          python3 -I - <<'PYCODE'",
+      "          import json, os, subprocess, sys",
+      "          from datetime import datetime, timezone",
+      "          sys.path.insert(0, os.path.join(os.environ[\"GITHUB_WORKSPACE\"], \"data\"))",
+      "          import fusion_learned_store as store",
+      "          plan = json.load(open(os.path.join(os.environ[\"RUNNER_TEMP\"], \"members-plan.json\"), encoding=\"utf-8\"))",
+      "          target = store.target_from_env()",
+      "          if target is None:",
+      "              sys.exit(\"FUSION_LEARNED_BAKE, FUSION_LEARNED_R2_REMOTE or FUSION_LEARNED_R2_BUCKET unset\")",
+      "          try:",
+      "              ops = store.OpsCounter(target, datetime.now(timezone.utc).date())",
+      "              ops.check({\"classA\": len(plan[\"ingest\"]), \"classB\": 0})",
+      "          except store.BudgetStop as stop:",
+      "              print(json.dumps({\"stopped\": str(stop)}), file=sys.stderr)",
+      "              sys.exit(3)",
+      "          stored = []",
+      "          for member in plan[\"ingest\"]:",
+      "              key = f\"{target.url('state')}/points/{member}/run-{os.environ['RUN_ID']}.npz\"",
+      "              got = subprocess.run([*store.RCLONE, \"lsf\", key], text=True, capture_output=True)",
+      "              ops.spent[\"classA\"] += 1",
+      "              if got.returncode == 0 and got.stdout.strip():",
+      "                  stored.append(member)",
+      "          ops.save()",
+      "          ingest = any(m not in stored for m in plan[\"ingest\"])",
+      "          if os.environ.get(\"PUBLISH\") == \"true\":",
+      "              layer = os.environ.get(\"HAS\") != \"true\" or os.environ.get(\"AGAIN\") == \"true\"",
+      "          else:",
+      "              layer = any(m not in stored for m in plan[\"region\"])",
+      "          print(json.dumps({\"stored\": len(stored), \"scheduled\": len(plan[\"ingest\"]), \"ingest\": ingest, \"layer\": layer}))",
+      "          with open(os.environ[\"GITHUB_OUTPUT\"], \"a\", encoding=\"utf-8\") as out:",
+      "              out.write(f\"ingest={'true' if ingest else 'false'}\\nlayer={'true' if layer else 'false'}\\n\")",
+      "              out.write(f\"work={'true' if ingest or layer else 'false'}\\n\")",
+      "          PYCODE",
+      "          if grep -qx 'work=false' \"$GITHUB_OUTPUT\"; then echo \"::notice::Run $RUN_ID: every member is stored and the layer needs no build; nothing to do.\"; fi",],
+    "May the new layer replace the published one (no key here)": [
+      "        id: fuller",
+      "        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' }}",
+      "        run: |",
+      "          new=\"$RUNNER_TEMP/members/out/$RUN_ID/members/members-index.json\"",
+      "          if [ ! -f \"$new\" ] || ! data/.venv/bin/python -I data/fusion_members_daily.py may-publish --help >/dev/null 2>&1; then",
+      "            echo \"publish=true\" >> \"$GITHUB_OUTPUT\"; exit 0   # no layer (the next step says so), or an atmos without the command: as before",
+      "          fi",
+      "          code=0; data/.venv/bin/python -I data/fusion_members_daily.py may-publish --run \"$RUN_DATE\" --new \"$new\" --published \"$RUNNER_TEMP/members-published.json\" || code=$?",
+      "          if [ \"$code\" = 0 ]; then echo \"publish=true\" >> \"$GITHUB_OUTPUT\"",
+      "          elif [ \"$code\" = 3 ]; then",
+      "            echo \"publish=false\" >> \"$GITHUB_OUTPUT\"",
+      "            echo \"::notice::The new members layer of run $RUN_ID lacks something the published one has (the line above); the published one stays.\"",
+      "          else echo \"::error::may-publish failed (exit $code); nothing is published.\"; exit 1; fi",],
+  };
+  for (const [name, lines] of Object.entries(pinned)) {
+    assert.equal(steps.filter(step => step.startsWith(`name: ${name}\n`)).map(step => step.replace(/\n+$/, '')).join('\n'), [`name: ${name}`, ...lines].join('\n'), `members step not as pinned: ${name}`);
+  }
+  const compare = names.indexOf(`name: ${Object.keys(pinned)[2]}`), serve = names.indexOf("name: Serve the members layer to staging (owner's publish switch only)");
+  assert.equal(serve, compare + 1, 'the comparison is the step right before the layer is served');
+  assert.ok(names.findIndex(name => name.startsWith('name: Ingest each scheduled member')) < compare, 'the comparison comes after the build');
+  assert.match(steps[serve], /^        if: \$\{\{ [^\n]* && steps\.fuller\.outputs\.publish == 'true' \}\}$/m, 'the layer is served only after the comparison said so');
+  // the published index goes before any layer changes and the new one comes after every layer is right
+  const order = ['deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json"', 'copyto "$f"', 'deletefile "$SERVED_RUNS/$RUN_ID/members/$name"', 'copyto "$dir/members-index.json"'].map(call => steps[serve].indexOf(call));
+  assert.ok(order[0] > 0 && order.every((at, k) => k === 0 || at > order[k - 1]), 'the published index goes first, the new one comes last');
+  // an equal build is left alone, only after its index, its list of layers and each header were compared
+  const skip = steps[serve].indexOf('if [ "$same" = true ]; then echo "::notice::Staging already has exactly this members layer');
+  assert.ok(skip > 0 && skip < order[0] && steps[serve].slice(0, skip).split('|| same=false\n').length === 4, 'serve leaves an equal layer alone only after three comparisons');
+  // a learned state that cannot be restored costs the layer of this slot, not the members' station values
+  const pull = steps.find(step => /^        id: pull$/m.test(step)), ingest = steps.find(step => step.startsWith('name: Ingest each scheduled member'));
+  assert.match(pull, /^        continue-on-error: true$/m, 'the job goes on without the learned state');
+  assert.match(ingest, /^        if: \$\{\{ steps\.pullm\.outcome == 'success' \}\}$/m, 'the members are ingested without the learned state');
+  assert.match(ingest, /^          LAYER: \$\{\{ steps\.todo\.outputs\.layer == 'true' && steps\.pull\.outcome == 'success' \}\}$/m, 'no layer without the learned state');
+  assert.equal((job.match(/^        id: fuller$/gm) || []).length, 1, 'one step answers as fuller');
+}
+{
+  const learned = await readWorkflow('fusion-learned.yml');
+  validateMembersCompleteness(learned);
+  const dropIndex = learned.match(/^          code=0; rclone --s3-no-check-bucket deletefile "\$SERVED_RUNS\/\$RUN_ID\/members\/members-index\.json".*\n/m)[0];
+  const compare = learned.match(/^      - name: May the new layer replace the published one[^]*?(?=^      # serve: )/m)[0];
+  for (const [from, to, why] of [
+    [" && steps.fuller.outputs.publish == 'true' }}", ' }}', /served only after the comparison/],
+    ['          elif [ "$code" = 3 ]; then\n            echo "publish=false"', '          elif [ "$code" = 3 ]; then\n            echo "publish=true"', /not as pinned: May the new layer/],
+    [' or os.environ.get("AGAIN") == "true"', '', /not as pinned: What is left/],
+    ['            : > "$published"; echo "has=true"', '            : > "$published"; echo "has=false"', /not as pinned: Does staging/],
+    ['        id: fuller\n', '        id: fuller\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n', /not as pinned: May the new layer/],
+    ['        id: daily\n', '        id: fuller\n', /one step answers as fuller/],
+    [compare, '', /not as pinned: May the new layer/],
+    [dropIndex, '', /the published index goes first/],
+    ['  [ "$(sort <<<"$have")" = "$want" ] || same=false\n', '  true\n', /leaves an equal layer alone only after/],
+    ['"$RUNNER_TEMP/members-header" || same=false\n', '"$RUNNER_TEMP/members-header" || true\n', /leaves an equal layer alone only after/],
+    ['        id: pull\n        continue-on-error: true\n', '        id: pull\n', /goes on without the learned state/],
+    ["          LAYER: ${{ steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}\n", "          LAYER: ${{ steps.todo.outputs.layer == 'true' }}\n", /no layer without the learned state/],
+    [compare, `${compare}      - name: Another step\n        run: touch "$RUNNER_TEMP/members/out/x"\n`, /right before the layer is served/],
+  ]) {
+    assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from}`);
+    assert.throws(() => validateMembersCompleteness(learned.replace(from, () => to)), why, `fault not caught: ${from.slice(0, 80)}`);
+  }
+}
 for (const workflowName of workflowNames) {
   const workflow = await readWorkflow(workflowName);
   for (const line of workflow.split('\n').filter((candidate) => /\buses:/.test(candidate))) {
@@ -178,8 +322,10 @@ for (const workflowName of workflowNames) {
       // live-index.json is only read; live-members-index.json is written once, from the bytes the step checked
       const membersWrites = [
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
-        'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
-        'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
+        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
+        'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
+        'if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi',
+        'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true',
         'rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
@@ -205,7 +351,7 @@ for (const workflowName of workflowNames) {
       // lines aside), as the serve steps below: a change to one of them changes this list in the same commit.
       const pinnedMembersSteps = {
         "Serve the members layer to staging (owner's publish switch only)": [
-          "        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' }}",
+          "        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.fuller.outputs.publish == 'true' }}",
           "        timeout-minutes: 10",
           "        env:",
           "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
@@ -217,10 +363,30 @@ for (const workflowName of workflowNames) {
           "          if [ ! -f \"$dir/members-index.json\" ]; then echo \"::notice::No members layer was built for run $RUN_ID; nothing served.\"; exit 0; fi",
           "          test -z \"$(find \"$RUNNER_TEMP/members/out\" -type f ! -name members-index.json ! -name 'layer-*.bin' -print -quit)\"",
           "          test \"$(jq -r .runId \"$dir/members-index.json\")\" = \"$RUN_ID\"",
+          "          same=true",
+          "          rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" 2>/dev/null | cmp -s - \"$dir/members-index.json\" || same=false",
+          "          if [ \"$same\" = true ]; then",
+          "            want=\"$(jq -r '.regions[] | \"\\(.bytes);\\(.key)\"' \"$dir/members-index.json\" | sort)\"",
+          "            have=\"$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\")\" || { echo \"::error::the index of run $RUN_ID is unchanged, but the list of its layers on staging could not be read; nothing is removed or uploaded.\"; exit 1; }",
+          "            [ \"$(sort <<<\"$have\")\" = \"$want\" ] || same=false",
+          "          fi",
+          "          if [ \"$same\" = true ]; then",
+          "            for f in \"$dir\"/layer-*.bin; do",
+          "              rclone --s3-no-check-bucket cat --count 80 \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\" > \"$RUNNER_TEMP/members-header\" || { echo \"::error::the index of run $RUN_ID is unchanged, but the header of ${f##*/} on staging could not be read; nothing is removed or uploaded.\"; exit 1; }",
+          "              head -c 80 \"$f\" | cmp -s - \"$RUNNER_TEMP/members-header\" || same=false",
+          "            done",
+          "          fi",
+          "          if [ \"$same\" = true ]; then echo \"::notice::Staging already has exactly this members layer of run $RUN_ID (same index, its layers in place); nothing is removed or uploaded.\"; exit 0; fi",
+          "          code=0; rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || code=$?",
+          "          [[ \"$code\" =~ ^(0|3|4)$ ]] || { echo \"::error::the published members index of run $RUN_ID could not be removed (rclone exit $code); its layers stay as they are.\"; exit 1; }",
           "          for f in \"$dir\"/layer-*.bin; do",
-          "            rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\"",
+          "            rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\" || rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\"",
           "          done",
-          "          rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\"",
+          "          there=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\")\"",
+          "          for name in $(grep -E '^layer-[a-z0-9]{1,8}\\.bin$' <<<\"$there\" || true); do",
+          "            if [ ! -f \"$dir/$name\" ]; then rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/$name\"; echo \"removed: $name, which the new index does not list\"; fi",
+          "          done",
+          "          rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\"",
           "          test \"$(rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" | jq -r .buildId)\" = \"$(jq -r .buildId \"$dir/members-index.json\")\"",
           "          code=0; named=none",
           "          live=\"$(rclone --s3-no-check-bucket cat \"$LIVE_INDEX\")\" || code=$?",
