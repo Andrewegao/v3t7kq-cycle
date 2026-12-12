@@ -28,7 +28,7 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/intent.ts': '0111ac4a418eb8a77ffa856e0de499e6943c311529f6622b9e1a562c1f1045fa',
   'onboarding/onboarding.css': '2ecb6cdbf33bb5d6c03ff70227f7993b4e7d1af2e79711a8f90a1d8c19f1290c',
   'onboarding/screens/AddPlace.tsx': '0c0cbb7ee3374fd0130c0e7de9d51957246a7a23b37def011584114b1ab317f8',
-  'onboarding/screens/Check.tsx': 'aa7b46764382dbc2885e8bf1ba63bcf362d2d94f7415e00b42ca37f175c21c10',
+  'onboarding/screens/Check.tsx': 'eebdb5ccc74c55957c45ff13856168a89a445e799b679cce5d09036c696cdc28',
   'onboarding/screens/Purpose.tsx': '57f03edc68f55ab25543ed6f7757a3fa1ac87fba5b2f17c8e6f1312d4cbb967b',
   'onboarding/screens/See.tsx': 'd5afb6b43d2b83483ff971ef8108f1d31614e14fe797d89404ce85ecf9e34654',
   'onboarding/screens/Start.tsx': '86d8904823966c1011e71231eda0f77583b593a956a3787cd199177d8252b9d2',
@@ -44,7 +44,7 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/shared/grid.ts': '934c90545721675f2f5da95d61b3533737c99acae2ad012aa777c530438ffe12',
   'onboarding/shared/personas.ts': 'e67a18eb4c88a6a271aa4b43c0d0e76c657ec6a4df3376618a3c7ed502c2085b',
   'onboarding/shared/reads.ts': 'd5d2778e24f25c263e78bac76315e723b3ea14b6547815057eb9820adad06ea6',
-  'onboarding/shared/score.ts': '817c68de1d151d97feabba1c3992c64bdf34307b8ad1a57c061059012fd69a6b',
+  'onboarding/shared/score.ts': 'f9a55c2e57a3b9de1085699dc9b51458016682220e5bec156cbe0bc724d2ede9',
   'onboarding/shared/scoreMotion.ts': 'bcf0e6e99ea3e67fc74f2cc385eca813618e8c684fbd4f49d3afb389d20773cd',
   'onboarding/shared/stormClass.ts': '0c4adf33682a4c074993bb14861e8f4c3c6e124e3dfc1b1ec5bcab3766c80b00',
   'onboarding/shared/units.ts': '6826907c816ed1bd1c6a82e0a66845911b751c9e186f4265ff3eb25de2818f8c',
@@ -56,8 +56,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/useObData.ts': '84696745e68d6c2a5b927439183751e53a3cd65604b619833899e1741ee936b3',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #1212 from weatherx-hq/fix/layer-guard-rg8-wind-1211; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = '8c2065743bce3846f69b5cd5abdd3da2e76813cc';
+// Reviewed merged source: Merge pull request #1218 from weatherx-hq/fix/intro-score-guard-1211; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = 'fa4fc8a75149d727754bdf38952f3736ba5a8ac3';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);
