@@ -33,7 +33,7 @@ test('distinct combined profile requires its exact reviewed source and protected
   assert.equal(publicCombinedProfile(PUBLIC_COMBINED_PROFILE),true);
   assert.equal(publicLocaleBetaProfile(PUBLIC_COMBINED_PROFILE),true);
   assert.equal(accountServingProductionProfile(PUBLIC_COMBINED_PROFILE),true);
-  assert.equal(PUBLIC_COMBINED_ATMOS_SHA,'fccd7d1f73ece1b314b440ea2b535a0037a4ceb5');
+  assert.equal(PUBLIC_COMBINED_ATMOS_SHA,'7b08b18c8c604464f98eccaf0351f8d9ffb2d8a3');
   assert.equal(PUBLIC_COMBINED_ACCOUNT_SOURCES['PlatformAccount.tsx'],'a2f0c92093b4b7f77b04a42e9991e6d8e78166d1259fa9e8c59b547db4fefc64');
   assert.equal(assertPublicCombinedReady(),PUBLIC_COMBINED_ATMOS_SHA);
   assert.equal(controlShaFor(PUBLIC_COMBINED_PROFILE),PUBLIC_COMBINED_ATMOS_SHA);
@@ -63,7 +63,7 @@ test('exact sidecar and receipt authenticate intro, account chunks and billing-o
   const tamper=(mutate)=>{const f=structuredClone(files),s=JSON.parse(Buffer.from(f[2].base64,'base64'));mutate(s,f);f[2]=file(PUBLIC_COMBINED_SIDECAR,JSON.stringify(s));return f;};
   assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.billingUiEnabled=true;})),/billing UI/);
   assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.intro.enabled=false;})));
-  assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.intro.sourceSha256='a'.repeat(64);})),/e945fe9d/);
+  assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.intro.sourceSha256='a'.repeat(64);})),/727d639d/);
   assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.intro.reviewedSourcesSha256['onboarding\/Icon.tsx']='a'.repeat(64);})),/onboarding sidecar source hashes/);
   assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.intro.chunks=[];})),/one to 64/);
   assert.throws(()=>validateCombinedBuild(receipt,tamper(s=>{s.reviewedSourcesSha256['client.ts']='a'.repeat(64);})),/account sidecar source hashes/);

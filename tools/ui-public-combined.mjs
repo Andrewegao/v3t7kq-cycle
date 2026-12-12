@@ -7,7 +7,7 @@ export const PUBLIC_COMBINED_REQUEST = 'production-account-ru-kk-wind100-onboard
 export const PUBLIC_COMBINED_APPROVAL = PUBLIC_COMBINED_REQUEST;
 export const PUBLIC_COMBINED_WIND100_RECEIPT = 'production-native-dynamic-v2';
 export const PUBLIC_COMBINED_LOCALE_RECEIPT = 'ru-kk-public-beta-v1';
-export const PUBLIC_COMBINED_INTRO_SOURCE_SHA256 = 'e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f';
+export const PUBLIC_COMBINED_INTRO_SOURCE_SHA256 = '727d639dd16b3969df385fb3b41ec99141feb8d8ded460aa5e4366723fc265ff';
 export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
   'client.ts': '5e92d1ca5cc17937723cc680a49b3f49beb31573964b97e4d1779abaf1cc27d6',
   'pointSeriesContract.ts': '79ba3804276045cb20fa923559bcf7c702c598c573fa5100ee33639e7754da10',
@@ -20,41 +20,41 @@ export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
 });
 export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/Icon.tsx': '5eeaba1dae9c441527fa778ed46629c7aeed3f0248bb846095101fbe7a30b1c0',
-  'onboarding/ProductionAccountIntro.tsx': 'e945fe9d49187c7f508e26aa8f69c412b42f0a5071838ff9f533ff7259b0c39f',
+  'onboarding/ProductionAccountIntro.tsx': '727d639dd16b3969df385fb3b41ec99141feb8d8ded460aa5e4366723fc265ff',
   'onboarding/arriveOnce.ts': 'b6d00ed02c7cca6f1dc97703d4a1198f6aa7aa7c1a86cd1692c8705f5f9e7674',
-  'onboarding/data.ts': '2a54b7bd7bfaa939c289653467bca4431ff3c6b6aa9bfb2116f1527b4a4c5f72',
-  'onboarding/extraReads.ts': '725da8ef3634be80d0bd3ec4605e44acefb5984bfaa60a29dc74bd5ef772929e',
+  'onboarding/data.ts': '9037005518a20361fe89cd0215eb999faacd97e4c8ef06047903bc0d4637bf5e',
+  'onboarding/extraReads.ts': '7307de75003f07c367e7e9d73c958f65a40b1934e6f34e7d9664344b7caf6c61',
   'onboarding/icons.ts': '51958fd6c47166a9e2849198aefefb7b4e5ad954a09c681ea32dfd6ba342a9d1',
   'onboarding/intent.ts': '0111ac4a418eb8a77ffa856e0de499e6943c311529f6622b9e1a562c1f1045fa',
-  'onboarding/onboarding.css': '2ecb6cdbf33bb5d6c03ff70227f7993b4e7d1af2e79711a8f90a1d8c19f1290c',
+  'onboarding/onboarding.css': '7d682daa0fb21ebb9ef3a0f0351b7c9daa1a6edd26b02e3bb243f181a50ff46c',
   'onboarding/screens/AddPlace.tsx': '0c0cbb7ee3374fd0130c0e7de9d51957246a7a23b37def011584114b1ab317f8',
   'onboarding/screens/Purpose.tsx': '57f03edc68f55ab25543ed6f7757a3fa1ac87fba5b2f17c8e6f1312d4cbb967b',
-  'onboarding/screens/See.tsx': 'd5afb6b43d2b83483ff971ef8108f1d31614e14fe797d89404ce85ecf9e34654',
+  'onboarding/screens/See.tsx': '2ea5bf1f6e1062a9b86435c379919285244e26582384484da588ceb046f1265f',
   'onboarding/screens/Start.tsx': '86d8904823966c1011e71231eda0f77583b593a956a3787cd199177d8252b9d2',
   'onboarding/screens/Watch.tsx': '2c231126c924696f030977e26d09036accbd714d225bf5e8c88dad441b932cd9',
-  'onboarding/screens/WeekChart.tsx': '124e673869bc0c699da011d085bbc8331477f39f544e30838cca5006d7452501',
-  'onboarding/screens/Windows.tsx': '2c8b06ab7c8e62fbafe32de675b320ec90c9e2e5cf76911090142ce7fe7bb009',
+  'onboarding/screens/WeekChart.tsx': '06e543b28c1161005b57af66a786ef3900bbe23df36dad26ccbc577ea8dcf037',
+  'onboarding/screens/Windows.tsx': 'c37d19c11caecf722b6516a802aff1e0f3589441246599ba0c00b8edef69bf8b',
   'onboarding/screens/addPlace.css': 'b9c14fc05fd84f21d75e056ad13cad395de6b2df6d8928678aec164e07da877e',
   'onboarding/screens/addPlaceMessages.ts': 'c5f21f196dcdc4eb6764b306466050cb393dd940178a2cba46d9fd4f387c2c04',
   'onboarding/screens/stackWhenClipped.ts': 'b6ece818b52eb20562bdcb38d0f95c0ecf337af7d487a8e886e24e913757267b',
   'onboarding/screens/startCopy.ts': 'ec022d3dff4dfd53092c53666d12c784eee396bfd5e0df82764dfbef2ec32787',
-  'onboarding/shared/chart.ts': 'b87fd82b98e7e7759bc47288ee25a3b5086a39e28559954cf1dfad3278c569b2',
-  'onboarding/shared/grid.ts': '934c90545721675f2f5da95d61b3533737c99acae2ad012aa777c530438ffe12',
-  'onboarding/shared/personas.ts': 'e67a18eb4c88a6a271aa4b43c0d0e76c657ec6a4df3376618a3c7ed502c2085b',
-  'onboarding/shared/reads.ts': 'd5d2778e24f25c263e78bac76315e723b3ea14b6547815057eb9820adad06ea6',
+  'onboarding/shared/chart.ts': '77e5a7697e565fb0fb1c3c464c6c66ae8ac9d10b85e962aa5943d02ede26b069',
+  'onboarding/shared/grid.ts': '794f9eac9e5069b9c6cb4082d4aebfab13d2d87bf457d0a56c6a6c38088f222e',
+  'onboarding/shared/personas.ts': '641c3a2b6e899e047f05bf8d588e1374d298ee2d22539fa56b0dd79d2bd8e476',
+  'onboarding/shared/reads.ts': '48caeb3e4b4e3474417fc4a866c73d5f290e576e293bd88ac67a3cd6b73ad63e',
   'onboarding/shared/stormClass.ts': '0c4adf33682a4c074993bb14861e8f4c3c6e124e3dfc1b1ec5bcab3766c80b00',
-  'onboarding/shared/units.ts': '6826907c816ed1bd1c6a82e0a66845911b751c9e186f4265ff3eb25de2818f8c',
-  'onboarding/shared/verdict.ts': '9c7523fff3573bd31944bb246d30285af33189120ff96027219396790bf11e25',
-  'onboarding/shared/watch.ts': '35c46bbfe0ef39e58445cf964bf138bcad26c47de504043e4b1a2b29218e9078',
+  'onboarding/shared/units.ts': 'f16081fab4ca464f9ec6da8f5df2b4dad27f7f5d549522ec1773af3ed29491e3',
+  'onboarding/shared/verdict.ts': 'd7e018024198b8734f3acb95d5fcb6be4b7a1a5df6048c0fd0f70368d9ffdafc',
+  'onboarding/shared/watch.ts': '8f51001660af482319286c14aabb515c350c0d2d3bf1a759626405f8f73143b6',
   'onboarding/sheetSignal.ts': '25726f372bc967f79c902daaf812a2e825ace6d4a876fca31ae87d247784f7b0',
   'onboarding/stepGate.ts': 'a34dfb236b659083b7fbe9b8b81392c6e3c76888e3c322976137184a433488ae',
   'onboarding/useIntroMapCover.ts': '478dd42c13233856edf1a1fb9693e6782be8550358a472f3442e0bff6a16b55c',
   'onboarding/useIntroScrimWindow.ts': 'cb1f1301c02cd0624f1c8fa6e2b96ef762db3bb3908cd816a8687567d015686f',
-  'onboarding/useObData.ts': '84696745e68d6c2a5b927439183751e53a3cd65604b619833899e1741ee936b3',
+  'onboarding/useObData.ts': 'bc108586a6933e9ff655d08bf3db3e0c0945173ccb37dba26ebbfe7184b16a66',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #1194 from weatherx-hq/fix/fusion-learned-agree-1210; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = 'fccd7d1f73ece1b314b440ea2b535a0037a4ceb5';
+// Reviewed merged source: Merge pull request #1235 from weatherx-hq/claude/land-1212-cards; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = '7b08b18c8c604464f98eccaf0351f8d9ffb2d8a3';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);
