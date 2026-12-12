@@ -1,7 +1,7 @@
 // Task M4: public-combined-learned-v1 is the combined production Lab profile plus the four values that turn the
-// learned temperature correction on in the built site. Automatic promotion cannot be armed with it, and while
-// FUSION_LEARNED_LIVE_HOST is null every use stops before any build. tests/ui-release-learned-wiring.mjs covers the
-// two workflows that offer it.
+// learned temperature correction on in the built site. Automatic promotion cannot be armed with it, and without its
+// own approval, or with FUSION_LEARNED_LIVE_HOST null, every use stops before any build.
+// tests/ui-release-learned-wiring.mjs covers the two workflows that offer it.
 import assert from 'node:assert/strict';
 import test,{after} from 'node:test';
 import {createHash} from 'node:crypto';
@@ -27,15 +27,15 @@ import {POLICY_FILES,pipelineDigest,receiptVerificationEnvironment,publicBuildEn
 import {ciProfileFor} from '../tools/ui-app-test-receipt.mjs';
 
 const LEARNED=PUBLIC_COMBINED_LEARNED_REQUEST;
-// A host for tests only. It is not the live host, which is not known yet. It reaches the tools only through
-// pinnedTools below, which writes it into the pin line of a copy: no release function takes a host.
-const TEST_HOST='weatherx-fusion-learned-live.m4-test-only.workers.dev',TEST_ORIGIN=`https://${TEST_HOST}`;
+// The live host, the only one a pin may hold. pinnedTools below writes it, or a wrong one, into the pin line of a
+// copy: no release function takes a host.
+const TEST_HOST='fusion-learned.weatherx.org',TEST_ORIGIN=`https://${TEST_HOST}`;
 const FOUR={ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE:'1',VITE_FUSION_LEARNED:'1',VITE_FUSION_AIFS_MEMBER:'1',
   VITE_FUSION_LEARNED_ORIGIN:TEST_ORIGIN};
 const FIVE_NAMES=['ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE','VITE_FUSION_LEARNED','VITE_FUSION_AIFS_MEMBER',
   'VITE_FUSION_LEARNED_ORIGIN','ATMOS_FUSION_LEARNED_STAGING_RELEASE'];
 const SWITCHED_OFF=/public-combined-learned-v1 is switched off: the live learned tables host is not pinned/;
-const NOT_A_LIVE_HOST=/is not a weatherx-fusion-learned-live workers\.dev host/;
+const NOT_A_LIVE_HOST=/live learned tables host is not fusion-learned\.weatherx\.org/;
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const sorted=object=>Object.fromEntries(Object.keys(object).sort().map(key=>[key,object[key]]));
 const root=new URL('../',import.meta.url);
@@ -66,7 +66,7 @@ const select=(resolver,account=PRODUCTION_ACCOUNT_APPROVAL,options=approvals)=>
   resolver(LEARNED,undefined,undefined,undefined,undefined,undefined,account,options);
 
 // Pinning the host is one line. pinnedTools writes `pin` into that line of a copy of the release tools, whatever
-// the line holds now (null today, the live host later), and loads the copy. With `files` only those are copied.
+// the line holds now, and loads the copy. With `files` only those are copied.
 const PIN_LINE=/^export const FUSION_LEARNED_LIVE_HOST = .*;$/gm;
 const copies=new Map();
 after(()=>{for(const {copy} of copies.values())rmSync(copy,{recursive:true,force:true});});
@@ -147,19 +147,36 @@ test('the learned profile is the combined profile plus one receipt key, and noth
   assert.throws(()=>requireProductionProfile(PUBLIC_COMBINED_LEARNED_PROFILE),/staging experiment cannot enter production/);
 });
 
-test('the pin line holds null or a live host, and an unpinned host stops every use of the profile before any build',async()=>{
-  // The real pin line. Pinning it is the owner's step after the first live Worker deploy; a pin may only be a live host.
-  if(FUSION_LEARNED_LIVE_HOST===null){
-    for(const refused of [()=>fusionLearnedLiveOrigin(),()=>fusionLearnedBuildEnvironment(),()=>fusionLearnedBuildReceipt(),
-      ()=>receiptVerificationEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,{}),()=>publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{}),
-      ()=>select(resolveSelectionRequest),()=>requireUiProductionProfile(PUBLIC_COMBINED_LEARNED_PROFILE)])
-      assert.throws(refused,SWITCHED_OFF,String(refused));
-  }else{
-    assert.match(FUSION_LEARNED_LIVE_HOST,FUSION_LEARNED_LIVE_HOST_SHAPE,'the pinned host is a weatherx-fusion-learned-live workers.dev host');
-    assert.doesNotMatch(FUSION_LEARNED_LIVE_HOST,/staging/,'the pinned host is not a staging tables host');
-    assert.equal(fusionLearnedLiveOrigin(),`https://${FUSION_LEARNED_LIVE_HOST}`);
-    assert.equal(receiptVerificationEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,{}).VITE_FUSION_LEARNED_ORIGIN,`https://${FUSION_LEARNED_LIVE_HOST}`);
+test('with the host pinned and the approval unset, every run of the profile still refuses before any build',()=>{
+  // The real tools, as main would run them: the host is pinned, so the approval is what keeps the profile off.
+  assert.equal(FUSION_LEARNED_LIVE_HOST,'fusion-learned.weatherx.org');
+  const refusal=/protected learned combined public profile approval required: UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED must be public-combined-learned-v1/;
+  const now=Date.parse('2026-12-12T12:00:00Z');
+  const others=Object.fromEntries(Object.entries(stagingApprovals).filter(([name])=>name!=='UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED'));
+  const gate={GITHUB_REPOSITORY:REPOSITORY,GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main',UI_RELEASES_ENABLED:'true',
+    UI_ISOLATION_APPROVED:'true',UI_DEPLOYMENT_HOLD_UNTIL:'2026-09-01T00:00:00Z',...others};
+  const staged={profile:PUBLIC_COMBINED_LEARNED_PROFILE,files:[]};
+  // Unset, and what an unset or mistyped repository variable can look like. Every other approval is given.
+  for(const value of [undefined,'','true','1',PUBLIC_COMBINED_APPROVAL,FUSION_LEARNED_LIVE_HOST,`${LEARNED}\n`]){
+    const learned=value===undefined?{}:{UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED:value},label=JSON.stringify(value);
+    assert.throws(()=>select(resolveSelectionRequest,PRODUCTION_ACCOUNT_APPROVAL,{...approvals,approvedPublicCombinedLearned:value}),refusal,`profile job ${label}`);
+    assert.throws(()=>requireStagingApproval(staged,{...others,...learned}),refusal,`staging admission ${label}`);
+    for(const job of ['qualify','promote'])
+      assert.throws(()=>releaseGate({...gate,...learned,GITHUB_JOB:job},now),refusal,`${job} job ${label}`);
   }
+  // The approval is the only thing missing there, and nothing arms the profile by default.
+  for(const job of ['qualify','promote'])
+    assert.doesNotThrow(()=>releaseGate({...gate,UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED:LEARNED,GITHUB_JOB:job},now),job);
+  assert.throws(()=>resolveDispatchSelection('default','true',LEARNED),/refusing to fall back to approved/);
+  assert.equal(RELEASE_PROFILES.includes(LEARNED),false);
+});
+
+test('the pin line holds the live host, and an unpinned host stops every use of the profile before any build',async()=>{
+  assert.match(FUSION_LEARNED_LIVE_HOST,FUSION_LEARNED_LIVE_HOST_SHAPE,'the pinned host is the live host');
+  assert.equal(fusionLearnedLiveOrigin(),TEST_ORIGIN);
+  assert.deepEqual(fusionLearnedBuildEnvironment(),FOUR);
+  assert.deepEqual(fusionLearnedBuildReceipt(),{release:'production-live-v1',origin:TEST_ORIGIN});
+  assert.equal(receiptVerificationEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,{}).VITE_FUSION_LEARNED_ORIGIN,TEST_ORIGIN);
   // The same tools with the pin line set to null, whatever the real line holds.
   const {models,release,candidates,learned}=await pinnedRelease(null);
   for(const refused of [
@@ -182,18 +199,18 @@ test('the pin line holds null or a live host, and an unpinned host stops every u
   assert.deepEqual(models.requireUiProductionProfile(PUBLIC_COMBINED_PROFILE),PUBLIC_COMBINED_PROFILE);
 });
 
-test('only an exact weatherx-fusion-learned-live workers.dev host can be pinned',async()=>{
+test('only the exact host fusion-learned.weatherx.org can be pinned',async()=>{
   // The same shape as Atmos app/src/build/publicReleaseGuard.ts and ops/release/build-release-receipt.mjs.
-  assert.equal(FUSION_LEARNED_LIVE_HOST_SHAPE.source,'^weatherx-fusion-learned-live\\.[a-z0-9-]+\\.workers\\.dev$');
+  assert.equal(FUSION_LEARNED_LIVE_HOST_SHAPE.source,'^fusion-learned\\.weatherx\\.org$');
   assert.equal(FUSION_LEARNED_LIVE_HOST_SHAPE.flags,'');
   const only=['ui-public-combined-learned.mjs'];
   const good=await pinnedTools(TEST_HOST,only).load('ui-public-combined-learned.mjs');
   assert.equal(good.fusionLearnedLiveOrigin(),TEST_ORIGIN);
   assert.deepEqual(good.fusionLearnedBuildEnvironment(),FOUR);
   assert.deepEqual(good.fusionLearnedBuildReceipt(),{release:'production-live-v1',origin:TEST_ORIGIN});
-  for(const bad of ['','weatherx-fusion-learned-staging.m4-test-only.workers.dev','weatherx-fusion-learned-live.workers.dev',
-    'weatherx-fusion-learned-live.a.b.workers.dev','weatherx-fusion-learned-live.m4-test-only.workers.dev.example.org',
-    'evil-weatherx-fusion-learned-live.m4-test-only.workers.dev','weatherx-fusion-learned-live.M4.workers.dev',
+  for(const bad of ['','weatherx-fusion-learned-staging.example.workers.dev','weatherx-fusion-learned-live.example.workers.dev',
+    'fusion-learned.weatherx.org.example.org','evil-fusion-learned.weatherx.org','a.fusion-learned.weatherx.org',
+    'fusion-learnedxweatherx.org','fusion-learned.weatherxxorg','FUSION-LEARNED.weatherx.org','staging.weatherx.org',`user@${TEST_HOST}`,
     `https://${TEST_HOST}`,`${TEST_HOST}:8443`,`${TEST_HOST}/`,`${TEST_HOST}\n`,` ${TEST_HOST}`,'weatherx.org','localhost',
     0,false,[TEST_HOST],{host:TEST_HOST}]){
     const learned=await pinnedTools(bad,only).load('ui-public-combined-learned.mjs');
@@ -351,7 +368,7 @@ test('no workflow feeds the learned profile a value, and only the two release wo
     const workflow=read(`.github/workflows/${name}`);
     assert.equal(workflow.includes(LEARNED),['ui-staging.yml','ui-release.yml'].includes(name),name);
     // The origin and the switches come from the pinned constant only, never from a variable, secret or input.
-    assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusionLearnedLiveHost/i,name);
+    assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,name);
   }
 });
 
@@ -414,8 +431,8 @@ test('the combined receipt check admits the learned entry only when it is expect
   validateCombinedBuild(receiptOf(withLearned),withLearned.files,learnedReceipt);
   assert.throws(()=>validateCombinedBuild(receiptOf(withLearned),withLearned.files),/combined production Lab build receipt differs/);
   assert.throws(()=>validateCombinedBuild(receiptOf(plain),plain.files,learnedReceipt),/combined production Lab build receipt differs/);
-  for(const other of [{release:'production-live-v1',origin:'https://weatherx-fusion-learned-staging.m4-test-only.workers.dev'},
-    {release:'production-live-v1',origin:'https://weatherx-fusion-learned-live.other.workers.dev'},
+  for(const other of [{release:'production-live-v1',origin:'https://weatherx-fusion-learned-staging.example.workers.dev'},
+    {release:'production-live-v1',origin:'https://other.weatherx.org'},
     {release:'staging',origin:TEST_ORIGIN},{release:'production-live-v1'},{release:'production-live-v1',origin:TEST_ORIGIN,extra:1}])
     assert.throws(()=>validateCombinedBuild(receiptOf(withLearned),withLearned.files,other),/combined production Lab build receipt differs/,JSON.stringify(other));
   // Today's combined candidate still validates, and one that carries the learned entry does not.
@@ -476,8 +493,8 @@ test('pinning the one host line opens the profile, under every approval and with
   // Candidate: the receipt must carry exactly production-live-v1 with the pinned origin.
   const good={release:'production-live-v1',origin:TEST_ORIGIN};
   assert.deepEqual(candidates.validateCandidate(candidate(profile,good,candidates.validateFiles)).buildProfile.fusionLearned,good);
-  for(const bad of [null,{release:'production-live-v1',origin:'https://weatherx-fusion-learned-staging.m4-test-only.workers.dev'},
-    {release:'production-live-v1',origin:'https://weatherx-fusion-learned-live.other.workers.dev'},{release:'staging-v1',origin:TEST_ORIGIN}])
+  for(const bad of [null,{release:'production-live-v1',origin:'https://weatherx-fusion-learned-staging.example.workers.dev'},
+    {release:'production-live-v1',origin:'https://other.weatherx.org'},{release:'staging-v1',origin:TEST_ORIGIN}])
     assert.throws(()=>candidates.validateCandidate(candidate(profile,bad,candidates.validateFiles)),/combined production Lab build receipt differs/,JSON.stringify(bad));
   assert.throws(()=>candidates.validateCandidate(candidate(models.PUBLIC_COMBINED_PROFILE,good,candidates.validateFiles)),/combined production Lab build receipt differs/);
   assert.equal(candidates.validateCandidate(candidate(models.PUBLIC_COMBINED_PROFILE,null,candidates.validateFiles)).gitSha,PUBLIC_COMBINED_ATMOS_SHA);
@@ -536,7 +553,7 @@ test('pinning the one host line opens the profile, under every approval and with
   assert.throws(()=>models.resolveDispatchSelection('default','true',LEARNED),/refusing to fall back to approved/);
 });
 test('a pin that is not a live host opens nothing',async()=>{
-  for(const pin of ['weatherx-fusion-learned-staging.m4-test-only.workers.dev','https://weatherx-fusion-learned-live.m4-test-only.workers.dev','']){
+  for(const pin of ['weatherx-fusion-learned-staging.example.workers.dev','weatherx-fusion-learned-live.example.workers.dev',TEST_ORIGIN,'']){
     const {models,release}=await pinnedRelease(pin);
     const profile=models.PUBLIC_COMBINED_LEARNED_PROFILE;
     assert.throws(()=>release.receiptVerificationEnvironment(profile,{}),NOT_A_LIVE_HOST,pin);

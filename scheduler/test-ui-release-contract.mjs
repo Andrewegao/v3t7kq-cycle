@@ -542,7 +542,7 @@ assert.doesNotMatch(ui, /uses:\s+[^\n#]+@v[0-9]/,
 // a learned switch or a learned tables origin: those come only from the host pinned in
 // tools/ui-public-combined-learned.mjs, never from a variable, a secret or a dispatch input.
 for (const [name, workflow] of [['ui-release.yml', ui], ['ui-staging.yml', staging]]) {
-  assert.doesNotMatch(workflow, /FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusionLearnedLiveHost/i,
+  assert.doesNotMatch(workflow, /FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,
     `${name} must not carry a learned switch, origin or host`);
   assert.match(workflow, /^ +UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED: \$\{\{ vars\.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED \}\}$/m,
     `${name} must ask the learned profile's own approval in its publishing job`);
@@ -553,8 +553,9 @@ assert.deepEqual(ui.split('        options:\n')[1].split('\n  workflow_run:')[0]
   'manual promotion offers exactly the four existing profiles and the learned one');
 {
   const learned = await readFile(new URL('../tools/ui-public-combined-learned.mjs', import.meta.url), 'utf8');
-  assert.equal((learned.match(/^export const FUSION_LEARNED_LIVE_HOST = (?:null|'[a-z0-9.-]+');$/gm) ?? []).length, 1,
-    'the live learned tables host is one pinned line (null while the profile is switched off)');
+  assert.deepEqual(learned.match(/^export const FUSION_LEARNED_LIVE_HOST = .*$/gm),
+    ["export const FUSION_LEARNED_LIVE_HOST = 'fusion-learned.weatherx.org';"],
+    'the live learned tables host is one pinned line; the profile stays off by its own approval');
   assert.doesNotMatch(learned, /\bprocess\b|globalThis|fetch\(/, 'the live host is a pinned constant, never read from outside');
   const models = await readFile(new URL('../tools/ui-staging-models.mjs', import.meta.url), 'utf8');
   const armable = models.split('export const RELEASE_PROFILES=Object.freeze([')[1].split(']);')[0];

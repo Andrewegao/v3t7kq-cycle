@@ -17,8 +17,8 @@ const ROOT=fileURLToPath(new URL('../',import.meta.url));
 const read=path=>readFileSync(resolve(ROOT,path),'utf8');
 const staging=read('.github/workflows/ui-staging.yml'),release=read('.github/workflows/ui-release.yml');
 const job=(workflow,name)=>workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z-]*:\n/)[0];
-// A host for tests only; the live one is not known yet. It reaches the tools only through the pin line of a copy.
-const HOST='weatherx-fusion-learned-live.m4-test-only.workers.dev';
+// The live host. The tests pin it, or a wrong one, only through the pin line of a copy of the tools.
+const HOST='fusion-learned.weatherx.org';
 const APPROVAL={APPROVED_PUBLIC_COMBINED_LEARNED:LEARNED};
 const copies=new Map();
 after(()=>{for(const copy of copies.values())rmSync(copy,{recursive:true,force:true});});
@@ -72,10 +72,12 @@ test('the staging profile job selects it only with a pinned host and its own app
   assert.deepEqual(select(HOST,{...APPROVAL,...WIND}),chosen,'a live staging Wind100 approval never enters it');
   assert.deepEqual(select(HOST,{...APPROVAL,UI_AUTO_PROMOTE_ENABLED:'true',UI_AUTO_PROMOTE_PROFILE:COMBINED}),chosen);
   assert.match(select(null,APPROVAL).refused,SWITCHED_OFF);
-  assert.match(select('weatherx-fusion-learned-staging.m4-test-only.workers.dev',APPROVAL).refused,/not a weatherx-fusion-learned-live workers\.dev host/);
+  for(const wrong of ['weatherx-fusion-learned-staging.example.workers.dev','weatherx-fusion-learned-live.example.workers.dev'])
+    assert.match(select(wrong,APPROVAL).refused,/live learned tables host is not fusion-learned\.weatherx\.org/,wrong);
   for(const given of [{},{APPROVED_PUBLIC_COMBINED_LEARNED:''},{APPROVED_PUBLIC_COMBINED_LEARNED:COMBINED},
     {APPROVED_PUBLIC_COMBINED_LEARNED:`${LEARNED} `},{APPROVED_PUBLIC_COMBINED_LEARNED:'true'}])
-    assert.match(select(HOST,given).refused,NOT_APPROVED,JSON.stringify(given));
+    for(const tools of [pinned(HOST),ROOT])  // this repository's own tools too: the pinned host alone selects nothing
+      assert.match(selectProfile(ROOT,tools,{...APPROVED,REQUESTED_SELECTION:LEARNED,...given}).refused,NOT_APPROVED,JSON.stringify(given));
   for(const name of ['APPROVED_PRODUCTION_ACCOUNT_PROFILE','APPROVED_PUBLIC_LOCALE_BETA','APPROVED_PUBLIC_COMBINED'])
     assert.match(select(HOST,{...APPROVAL,[name]:''}).refused,/profile approval required/,name);
   // Armed automatic promotion cannot select it by default.
@@ -97,7 +99,8 @@ test('the build stops in seconds, before any install, unless the pinned Atmos co
     assert.deepEqual(await preflight(HOST,atmos(`'${HOST}'`)),{profile:LEARNED,productionArtifactEvidence:'required-after-build',wind100:null});
     const refusal=held=>new RegExp(`the pinned Atmos commit ${PUBLIC_COMBINED_ATMOS_SHA} does not admit https://${HOST}: FUSION_LEARNED_LIVE_HOST in its ops/release/build-release-receipt\\.mjs is ${held}; move the combined source pin`);
     await assert.rejects(preflight(HOST,atmos('null')),refusal('null'));
-    await assert.rejects(preflight(HOST,atmos("'weatherx-fusion-learned-live.other.workers.dev'")),refusal('weatherx-fusion-learned-live\\.other\\.workers\\.dev'));
+    for(const held of ['weatherx-fusion-learned-live.example.workers.dev','a.fusion-learned.weatherx.org','fusion-learned.weatherx.org.example.org'])
+      await assert.rejects(preflight(HOST,atmos(`'${held}'`)),refusal(held.replaceAll('.','\\.')));
     for(const unreadable of ['',atmos(`'${HOST}'`).replaceAll(/^const/gm,'// const'),atmos('null')+atmos(`'${HOST}'`),atmos('process.env.HOST')])
       await assert.rejects(preflight(HOST,unreadable),refusal('not one readable line'));
     await assert.rejects(preflight(null,atmos('null')),SWITCHED_OFF);
@@ -107,6 +110,7 @@ test('the build stops in seconds, before any install, unless the pinned Atmos co
   }finally{rmSync(temp,{recursive:true,force:true});}
   // It runs on the build job's checkout of the combined pin, whose receipt writer is in the sparse closure.
   const build=job(staging,'build');
+  assert.match(build,/^    needs: profile$/m,'and never starts when the profile job refused the selection');
   assert.ok(build.indexOf('ui-release-profile-preflight.mjs')>0&&build.indexOf('ui-release-profile-preflight.mjs')<build.indexOf('npm ci'));
 });
 
@@ -150,7 +154,7 @@ test('the approval variable reaches exactly the jobs that check it, and no workf
   assert.equal(release.split(variable).length-1,1);
   for(const workflow of [staging,release]){
     assert.doesNotMatch(workflow,/UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED[^\n]*(?:\|\||'public)/,'no fallback value');
-    assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|workers\.dev/i);
+    assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|workers\.dev|fusion-learned\.weatherx/i);
   }
   // Manual promotion offers the four armable profiles and this one.
   const choices=release.split('        options:\n')[1].split('\n  workflow_run:')[0].split('\n').map(line=>line.replace(/^ {10}- /,''));
