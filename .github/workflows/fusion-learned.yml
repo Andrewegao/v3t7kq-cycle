@@ -1054,6 +1054,9 @@ jobs:
               out.write(f"exists={'true' if exists else 'false'}\n")
           PYCODE
           if grep -qx 'exists=false' "$GITHUB_OUTPUT"; then echo "::notice::Run $RUN_ID has no stored shadow issue yet; the members job waits for a later slot."; fi
+      # The index is kept for the steps below, which compare with it without a key. Absent (empty with exit 0, or exit 3
+      # or 4) is not the same as unreadable: after a failed read nothing is built or published at this slot, because a
+      # fuller layer could be there.
       - name: Does staging already have this run's layer (only with the publish switch on)
         id: served
         if: ${{ steps.issued.outputs.exists == 'true' }}
@@ -1065,10 +1068,15 @@ jobs:
           if [ "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; echo "has=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           test "$HAVE_STAGING_KEY" = true || { echo '::error::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (staging data bucket) are not set'; exit 1; }
           echo "publish=true" >> "$GITHUB_OUTPUT"
-          if rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" 2>/dev/null | jq -e ".runId == \"$RUN_ID\"" >/dev/null 2>&1; then
-            echo "has=true" >> "$GITHUB_OUTPUT"
-          else
+          published="$RUNNER_TEMP/members-published.json"
+          code=0; rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" > "$published" || code=$?
+          if [ -s "$published" ] && [ "$code" = 0 ]; then
+            if jq -e ".runId == \"$RUN_ID\"" "$published" >/dev/null 2>&1; then echo "has=true" >> "$GITHUB_OUTPUT"; else echo "has=false" >> "$GITHUB_OUTPUT"; fi
+          elif [ ! -s "$published" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then
             echo "has=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the published members index of run $RUN_ID could not be read (rclone exit $code); this slot builds and publishes no layer, a later slot asks again."
+            : > "$published"; echo "has=true" >> "$GITHUB_OUTPUT"
           fi
       - if: ${{ steps.issued.outputs.exists == 'true' }}
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -1081,8 +1089,10 @@ jobs:
           data/.venv/bin/python -m eccodes selfcheck
       # Skip early: one exact-key listing per scheduled member in the members prefix (counted on that prefix's own
       # counter). ingest = some member's run file is not stored yet. layer = with publishing on, staging lacks the
-      # run's index; with publishing off, a member with region samples is not stored yet (so the layer, used only
-      # for the log, is built once per run and not again at later slots).
+      # run's index, or has one that says something a later slot could bring is missing (atmos `needs-build`; an atmos
+      # without that command, or an index that does not say, is left as it is); with publishing off, a member with
+      # region samples is not stored yet (so the layer, used only for the log, is built once per run and not again at
+      # later slots).
       - name: What is left to do for this run (members prefix, counted)
         id: todo
         if: ${{ steps.issued.outputs.exists == 'true' }}
@@ -1095,6 +1105,17 @@ jobs:
         run: |
           test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
           data/.venv/bin/python -I data/fusion_members_daily.py plan > "$RUNNER_TEMP/members-plan.json"
+          AGAIN=false
+          if [ "$HAS" = true ] && [ -s "$RUNNER_TEMP/members-published.json" ] \
+            && data/.venv/bin/python -I data/fusion_members_daily.py needs-build --help >/dev/null 2>&1; then
+            if said="$(data/.venv/bin/python -I data/fusion_members_daily.py needs-build --run "$RUN_DATE" --published "$RUNNER_TEMP/members-published.json")"; then
+              echo "$said"; AGAIN="$(jq -r .build <<<"$said")"
+            else
+              echo "::warning::needs-build failed; the published layer of run $RUN_ID stays as it is at this slot."
+            fi
+            if [ "$AGAIN" = true ]; then echo "::notice::The published members layer of run $RUN_ID is incomplete; it is built again."; fi
+          fi
+          export AGAIN
           python3 -I - <<'PYCODE'
           import json, os, subprocess, sys
           from datetime import datetime, timezone
@@ -1120,7 +1141,7 @@ jobs:
           ops.save()
           ingest = any(m not in stored for m in plan["ingest"])
           if os.environ.get("PUBLISH") == "true":
-              layer = os.environ.get("HAS") != "true"
+              layer = os.environ.get("HAS") != "true" or os.environ.get("AGAIN") == "true"
           else:
               layer = any(m not in stored for m in plan["region"])
           print(json.dumps({"stored": len(stored), "scheduled": len(plan["ingest"]), "ingest": ingest, "layer": layer}))
@@ -1180,10 +1201,26 @@ jobs:
           test -z "$(find "$RUNNER_TEMP/members/state" -type f ! -path '*/points/*/run-*.npz' -print -quit)" || { echo '::error::unexpected files in the members state; nothing stored'; exit 1; }
           find "$RUNNER_TEMP/members/state" -name '*.part.npz' -delete
           data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$RUNNER_TEMP/members/state"
+      # A partial build is published (better than none), but never over a fuller one: atmos `may-publish` compares the
+      # new index with the published one. In its own step, because no step that holds a staging key runs atmos code.
+      - name: May the new layer replace the published one (no key here)
+        id: fuller
+        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' }}
+        run: |
+          new="$RUNNER_TEMP/members/out/$RUN_ID/members/members-index.json"
+          if [ ! -f "$new" ] || ! data/.venv/bin/python -I data/fusion_members_daily.py may-publish --help >/dev/null 2>&1; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"; exit 0   # no layer (the next step says so), or an atmos without the command: as before
+          fi
+          code=0; data/.venv/bin/python -I data/fusion_members_daily.py may-publish --run "$RUN_DATE" --new "$new" --published "$RUNNER_TEMP/members-published.json" || code=$?
+          if [ "$code" = 0 ]; then echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" = 3 ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The new members layer of run $RUN_ID lacks something the published one has (the line above); the published one stays."
+          else echo "::error::may-publish failed (exit $code); nothing is published."; exit 1; fi
       # serve: the one path by which the layer leaves the runner. Only with the owner's publish switch on, only to
       # the staging data bucket, the layer first and the index last (a card that reads the index finds its layer).
       - name: Serve the members layer to staging (owner's publish switch only)
-        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' }}
+        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.fuller.outputs.publish == 'true' }}
         timeout-minutes: 10
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -1201,7 +1238,7 @@ jobs:
           rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"
           test "$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" | jq -r .buildId)" = "$(jq -r .buildId "$dir/members-index.json")"
           # Keep this run, the one before and the run live-index.json names (the live site reads its extra models);
-          # older members folders go (about 188 MB each). A live index that is there but cannot be read: none goes.
+          # older members folders go (about 200 MB a region). A live index that is there but cannot be read: none goes.
           code=0; named=none
           live="$(rclone --s3-no-check-bucket cat "$LIVE_INDEX")" || code=$?
           if [ -n "$live" ] || ! [[ "$code" =~ ^(0|3|4)$ ]]; then named="$(jq -r '.runs.ecmwf_ifs' <<<"$live" || true)"; fi
