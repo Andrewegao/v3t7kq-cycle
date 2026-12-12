@@ -134,3 +134,24 @@ The workflow checks out the exact `FUSION_ENGINE_SHA`, requires a clean tree, di
 Activation order is strict: merge both source repositories, set the exact reviewed engine SHA, deploy only the archive component, inspect its read-only smoke receipt, run the one-station canary, run the 64-station full gate in the next UTC issue hour, wait until that full run's UTC issue hour has ended, then set the repository Actions variable `FUSION_ISSUANCE_ENABLED=true`. The hour separation preserves the archive's one canonical claim per station/hour rule; retrying a different issuance inside the canary hour must fail closed, and enabling before the full hour ends could make the first scheduled run collide. A failed or cancelled stage records a bounded gap and leaves the recurring schedule disabled. Neither this workflow nor its archive-only infrastructure deployment changes map layers, customer responses, calibration, evaluation, or model publishing.
 
 `fusion-infra.yml` defaults to the `archive` component. That scope deploys and reads only the archive Worker; it does not provision or rotate secrets and does not deploy the calibration controller. The broader `all` scope retains separate confirmation and must be used only for an explicitly reviewed complete-pair operation.
+
+## Learned temperature tables and the extra models: the publishing switches
+
+`fusion-learned.yml` publishes to the staging bucket only, behind four repository variables. Each is on only when it is exactly `1`; unset, `0` and `true` are all off.
+
+| Variable | What `1` does | What happens when it is off |
+| --- | --- | --- |
+| `FUSION_LEARNED_STAGING_SERVE` | The `serve` job copies the newest learned tables for the staging site. | The `serve` job does not run. |
+| `FUSION_LEARNED_LIVE_SERVE` | The `serve` job also writes `live-index.json`, the run the live site may read. | The next `serve` run removes `live-index.json`. |
+| `FUSION_MEMBERS_LAYER_STAGING_SERVE` | The `members` job publishes the extra-models layer for the staging site. | The next `serve` or `members` run removes every `runs/<run>/members/` folder, copies for the live site included. |
+| `FUSION_MEMBERS_LAYER_LIVE_SERVE` | The `members` job also writes `runs/<run>/members/live-members-index.json`, which lets the live site read that run's extra models. | The next `serve` or `members` run removes that file from every run folder. Nothing else changes. |
+
+The last one is the separate yes for the extra models on the live site. It also needs the two switches above it and `FUSION_MEMBERS_LAYER` at `1`; if one of them is off, the step writes nothing and says which.
+
+Before it writes the file, the step checks that `live-index.json` names the day's run, that the staging members index names the same run, and that the layers beside it are exactly the listed ones, each with the listed size and the listed build id in its header. The file is a byte copy of the staging members index and is read back; a copy that reads back differently is removed again. A failed check writes nothing. A run without this file has no extra models on the live site: the card shows the learned temperature alone.
+
+The step runs at the end of every `members` job, also when the layer was published at an earlier slot and there is nothing left to build. So when `live-index.json` moves to the day's run at a later slot, the file follows in the same workflow run. A `task=serve` dispatch moves `live-index.json` without a `members` job: the file then follows at the next slot, or at once with a `task=members` dispatch on the same UTC day.
+
+Retention keeps the members folders of the two newest runs and of the run `live-index.json` names. To take the extra models off the live site, unset `FUSION_MEMBERS_LAYER_LIVE_SERVE` and dispatch `task=serve` (or wait for the next slot); browsers may keep an old answer for about five minutes, and a page that is already open keeps what it has read until it is loaded again. If neither the `serve` nor the `members` job can run, nothing is withdrawn: switch off the live tables Worker instead.
+
+Not verified (待考): whether the staging write key may write a file with this name. The steps were run against a fake store and against local folders, never against the real bucket.

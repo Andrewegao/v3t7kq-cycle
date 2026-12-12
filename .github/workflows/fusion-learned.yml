@@ -62,6 +62,14 @@
 # its own private prefix private/fusion-learned/v1-members and its own staging switch
 # FUSION_MEMBERS_LAYER_STAGING_SERVE (unset: the layer never leaves the runner, and serve removes any members
 # layer from staging). task=members-backfill (dispatch) fills the members' history.
+#
+# Extra models on the live site: a third switch of their own, FUSION_MEMBERS_LAYER_LIVE_SERVE (unset: off). Only with
+# it exactly '1', and the three switches it builds on at '1' too (FUSION_MEMBERS_LAYER,
+# FUSION_MEMBERS_LAYER_STAGING_SERVE, FUSION_LEARNED_LIVE_SERVE), the members job ends by checking that live-index.json
+# names the day's run and that the layers on staging are the ones the run's members index describes, and then copies
+# that index byte for byte to runs/<run>/members/live-members-index.json. The live Worker answers a run's extra models
+# only while that object exists; without it the live card shows the learned value alone. With this switch or the
+# members staging switch off, every serve run and every members run removes those copies from every run folder.
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -548,6 +556,7 @@ jobs:
       FUSION_LEARNED_STAGING_SERVE: ${{ vars.FUSION_LEARNED_STAGING_SERVE }}
       FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
       FUSION_LEARNED_LIVE_SERVE: ${{ vars.FUSION_LEARNED_LIVE_SERVE }}
+      FUSION_MEMBERS_LAYER_LIVE_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_LIVE_SERVE }}
       SERVED: weatherx:weatherx-data-staging/fusion-learned-staging/v1
       RCLONE_CONFIG_WEATHERX_TYPE: s3
       RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
@@ -893,6 +902,24 @@ jobs:
             rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include '/tile-*.bin.gz'
             echo "removed: the tiles of run $old"
           done
+      # Extra models on the live site: with their live switch or the members staging switch off, no run keeps a live
+      # members index (the live Worker then answers 404 for that run's extra models). Last, so that a listing that
+      # fails here stops nothing else; the members job does the same at its end.
+      - name: Withdraw every live members index (live members switch or members publish switch off)
+        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1') }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          code=0
+          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED/runs/")" || code=$?
+          [[ "$code" =~ ^(0|3)$ ]] || { echo "::error::runs/ could not be listed (rclone exit $code); the live members indexes are not withdrawn this time."; exit 1; }
+          for run in $(cut -d/ -f1 <<<"$found" | grep -E '^[0-9]{10}$' || true); do
+            rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/live-members-index.json"
+            echo "::notice::withdrawn: the live members index of run $run"
+          done
 
   # Extra models at the pin (atmos data/fusion_members_daily.py, docs/FUSION_MEMBERS_LAYER.md "The daily members
   # job"). Its own switch FUSION_MEMBERS_LAYER, its own private prefix private/fusion-learned/v1-members (state area
@@ -904,6 +931,7 @@ jobs:
   # continue-on-error: a members failure never turns this workflow red, and run and serve have finished before it
   # starts. The layer is built on the runner and leaves it only to staging, only with the publish switch on; it
   # never sits in the private store. With the publish switch off, every members folder on staging is removed.
+  # The live site has a switch of its own, FUSION_MEMBERS_LAYER_LIVE_SERVE: see the last two steps.
   members:
     name: extra models at the pin (members layer)
     needs: [run, serve]
@@ -917,8 +945,11 @@ jobs:
       FUSION_MEMBERS_LAYER: ${{ vars.FUSION_MEMBERS_LAYER }}
       FUSION_MEMBERS_LAYER_MODELS: ${{ vars.FUSION_MEMBERS_LAYER_MODELS }}
       FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
+      FUSION_LEARNED_LIVE_SERVE: ${{ vars.FUSION_LEARNED_LIVE_SERVE }}
+      FUSION_MEMBERS_LAYER_LIVE_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_LIVE_SERVE }}
       MEMBERS_PREFIX: private/fusion-learned/v1-members
       SERVED_RUNS: weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+      LIVE_INDEX: weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json
       RCLONE_CONFIG_WEATHERX_TYPE: s3
       RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
       RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
@@ -1158,11 +1189,93 @@ jobs:
           done
           rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"
           test "$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" | jq -r .buildId)" = "$(jq -r .buildId "$dir/members-index.json")"
-          # Keep this run and the one before; older members folders go (about 188 MB each).
-          for old in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" | tr -d / | grep -E '^[0-9]{10}$' | sort -r | tail -n +3); do
-            rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true
-          done
+          # Keep this run, the one before and the run live-index.json names (the live site reads its extra models);
+          # older members folders go (about 188 MB each). A live index that is there but cannot be read: none goes.
+          code=0; named=none
+          live="$(rclone --s3-no-check-bucket cat "$LIVE_INDEX")" || code=$?
+          if [ -n "$live" ] || ! [[ "$code" =~ ^(0|3|4)$ ]]; then named="$(jq -r '.runs.ecmwf_ifs' <<<"$live" || true)"; fi
+          if [ "$named" = none ] || [[ "$named" =~ ^[0-9]{8}00$ ]]; then
+            for old in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" | tr -d / | grep -E '^[0-9]{10}$' | sort -r | tail -n +3); do
+              if [ "$old" = "$named" ]; then echo "kept: the members layer of run $old (the live index names it)"; continue; fi
+              rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true
+            done
+          else
+            echo "::warning::live-index.json names no readable run (rclone exit $code); no older members folder is removed this time."
+          fi
           echo "::notice::Staging now has the members layer of run $RUN_ID ($(jq -c '.regions | keys' "$dir/members-index.json"))."
+      # The live site's extra models (owner's separate production switch). It asks nothing of the steps above, so it
+      # also runs when the layer was served at an earlier slot (nothing left to do) or a step above failed: the live
+      # index can move at a later slot, and serve always ends before this job starts. Not ready yet (no live index, it
+      # names another run, no layer on staging): a notice, nothing written. A layer that is not the one the index
+      # describes: an error, nothing written. Until the copy is there the live Worker answers 404 for this run's extra
+      # models and the card shows the learned value alone. The layers are never copied: both sites read the same ones.
+      - name: Live members index (live members switch only; checks, then a byte copy of the staging members index)
+        if: ${{ !cancelled() && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
+        timeout-minutes: 5
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1
+          for switch in "FUSION_MEMBERS_LAYER=$FUSION_MEMBERS_LAYER" "FUSION_MEMBERS_LAYER_STAGING_SERVE=$FUSION_MEMBERS_LAYER_STAGING_SERVE" "FUSION_LEARNED_LIVE_SERVE=$FUSION_LEARNED_LIVE_SERVE"; do
+            [ "${switch#*=}" = 1 ] || { echo "::error::FUSION_MEMBERS_LAYER_LIVE_SERVE also needs ${switch%%=*}=1; no live members index is written."; exit 1; }
+          done
+          test "$HAVE_STAGING_KEY" = true || { echo '::error::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (staging data bucket) are not set'; exit 1; }
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          test "$LIVE_INDEX" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json
+          [[ "$RUN_ID" =~ ^[0-9]{8}00$ ]] || { echo "::error::'$RUN_ID' is not a 00 UTC run id; no live members index is written."; exit 1; }
+          live="$RUNNER_TEMP/members/live"; mkdir -p "$live"
+          # 1. The live index exists and names this run (a missing object reads as empty, or as rclone exit 3 or 4).
+          code=0; rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$live/live-index.json" || code=$?
+          if [ ! -s "$live/live-index.json" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::There is no live index; run $RUN_ID gets no live members index."; exit 0; fi
+          test "$code" = 0 || { echo "::error::the live index could not be read (rclone exit $code); no live members index is written."; exit 1; }
+          named="$(jq -r '.runs.ecmwf_ifs' "$live/live-index.json")" || { echo "::error::the live index is not JSON; no live members index is written."; exit 1; }
+          if [ "$named" != "$RUN_ID" ]; then echo "::notice::The live index names run $named, not $RUN_ID; no live members index is written (a later slot tries again)."; exit 0; fi
+          # 2. The staging members index names this run and describes layers the live Worker can serve.
+          code=0; rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" > "$live/members-index.json" || code=$?
+          if [ ! -s "$live/members-index.json" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::Staging has no members layer of run $RUN_ID; it gets no live members index."; exit 0; fi
+          test "$code" = 0 || { echo "::error::the staging members index could not be read (rclone exit $code); no live members index is written."; exit 1; }
+          test "$(jq -r .runId "$live/members-index.json")" = "$RUN_ID" || { echo "::error::the staging members index does not name run $RUN_ID; no live members index is written."; exit 1; }
+          jq -e '(.regions | length) > 0 and (.regions | to_entries | all((.key | test("\\A[a-z0-9]{1,8}\\z")) and .value.key == "layer-\(.key).bin" and (.value.buildId | tostring | test("\\A[0-9a-f]{32}\\z"))))' "$live/members-index.json" >/dev/null || { echo "::error::the staging members index lists no region, or a layer without its own name or build id; no live members index is written."; exit 1; }
+          # 3. The layers beside it are exactly the listed ones, each with the listed size and the listed build in its header.
+          want="$(jq -r '.regions[] | "\(.bytes);\(.key)"' "$live/members-index.json" | sort)"
+          have="$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/" | sort)"
+          test "$have" = "$want" || { echo "::error::the layers of run $RUN_ID (bytes;name: $(tr '\n' ' ' <<<"$have")) are not the index's ($(tr '\n' ' ' <<<"$want")); no live members index is written."; exit 1; }
+          for region in $(jq -r '.regions | keys[]' "$live/members-index.json"); do
+            rclone --s3-no-check-bucket cat --count 80 "$SERVED_RUNS/$RUN_ID/members/layer-$region.bin" > "$live/header.bin"
+            test "$(od -An -v -tx1 -j60 -N16 "$live/header.bin" | tr -d ' \n')" = "$(jq -r ".regions.\"$region\".buildId" "$live/members-index.json")" || { echo "::error::layer-$region.bin of run $RUN_ID is not the build the index names; no live members index is written."; exit 1; }
+          done
+          # 4. The copy: the bytes checked above. A copy that does not read back the same is removed again.
+          if rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/live-members-index.json" 2>/dev/null | cmp -s - "$live/members-index.json"; then
+            echo "::notice::Run $RUN_ID already has this live members index; nothing written."; exit 0
+          fi
+          rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"
+          if ! rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/live-members-index.json" | cmp - "$live/members-index.json"; then
+            echo "::error::the live members index of run $RUN_ID does not read back as written; it is removed again."
+            rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"
+            exit 1
+          fi
+          echo "::notice::The live site can now read the extra models of run $RUN_ID (a byte copy of the staging members index, sha256 $(sha256sum "$live/members-index.json" | cut -c1-64))."
+      # Withdrawal (also done by the serve job): at the end, so that a listing that fails here never costs the day's
+      # ingest, and after the step above, so that a copy never outlives either switch.
+      - name: Withdraw every live members index (live members switch or members publish switch off)
+        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1') }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1
+          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: live members indexes not checked"; exit 0; fi
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          code=0
+          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED_RUNS/")" || code=$?
+          [[ "$code" =~ ^(0|3)$ ]] || { echo "::error::runs/ could not be listed (rclone exit $code); the live members indexes are not withdrawn this time."; exit 1; }
+          for run in $(cut -d/ -f1 <<<"$found" | grep -E '^[0-9]{10}$' || true); do
+            rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"
+            echo "::notice::withdrawn: the live members index of run $run"
+          done
 
   # Dispatch only: the members' history (station values), resumable; runs stored whole are skipped. Starts only when
   # today's shadow issue is stored, like the members job. Holds the store's one concurrency group for at most the
