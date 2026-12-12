@@ -100,7 +100,11 @@ test('the build stops in seconds, before any install, unless the pinned Atmos co
     const refusal=held=>new RegExp(`the pinned Atmos commit ${PUBLIC_COMBINED_ATMOS_SHA} does not admit https://${HOST}: FUSION_LEARNED_LIVE_HOST in its ops/release/build-release-receipt\\.mjs is ${held}; move the combined source pin`);
     await assert.rejects(preflight(HOST,atmos('null')),refusal('null'));
     for(const held of ['weatherx-fusion-learned-live.example.workers.dev','a.fusion-learned.weatherx.org','fusion-learned.weatherx.org.example.org'])
-      await assert.rejects(preflight(HOST,atmos(`'${held}'`)),refusal(held.replaceAll('.','\\.')));
+      await assert.rejects(preflight(HOST,atmos(`'${held}'`)),error=>{
+        assert.match(error.message,refusal('another host'));
+        assert.ok(!error.message.includes(held),'the log is public: the refusal never prints the host it found');
+        return true;
+      });
     for(const unreadable of ['',atmos(`'${HOST}'`).replaceAll(/^const/gm,'// const'),atmos('null')+atmos(`'${HOST}'`),atmos('process.env.HOST')])
       await assert.rejects(preflight(HOST,unreadable),refusal('not one readable line'));
     await assert.rejects(preflight(null,atmos('null')),SWITCHED_OFF);

@@ -39,8 +39,9 @@ function childEnvironment(env,profile) {
 export function requireLearnedHostAdmitted(receiptWriter) {
   const origin=fusionLearnedLiveOrigin();
   const lines=[...receiptWriter.matchAll(/^const FUSION_LEARNED_LIVE_HOST\s*=\s*(null|'[^'\n]*'|"[^"\n]*");$/gm)].map(match=>match[1]);
-  const held=lines.length===1?lines[0].replace(/^['"]|['"]$/g,''):'not one readable line';
-  if(`https://${held}`===origin)return origin;
+  if(lines.length===1&&`https://${lines[0].replace(/^['"]|['"]$/g,'')}`===origin)return origin;
+  // This log is public: say what kind of value the commit holds, never the value.
+  const held=lines.length!==1?'not one readable line':lines[0]==='null'?'null':'another host';
   throw new Error(`the pinned Atmos commit ${PUBLIC_COMBINED_ATMOS_SHA} does not admit ${origin}: FUSION_LEARNED_LIVE_HOST in its `
     +`ops/release/build-release-receipt.mjs is ${held}; move the combined source pin to the Atmos master commit that holds this host`);
 }
