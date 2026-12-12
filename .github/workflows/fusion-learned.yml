@@ -1239,14 +1239,18 @@ jobs:
           test "$(jq -r .runId "$dir/members-index.json")" = "$RUN_ID"
           # A build that gained nothing is the published one byte for byte: it is left alone, so a failed upload cannot cost
           # what is already there. Only if its layers are still the index's (names, sizes, and each header with its build id).
+          # A list or a header that cannot be read says nothing about them: an error, and nothing is removed.
           same=true
           rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" 2>/dev/null | cmp -s - "$dir/members-index.json" || same=false
           if [ "$same" = true ]; then
             want="$(jq -r '.regions[] | "\(.bytes);\(.key)"' "$dir/members-index.json" | sort)"
-            have="$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/" | sort)"
-            [ "$have" = "$want" ] || same=false
+            have="$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/")" || { echo "::error::the index of run $RUN_ID is unchanged, but the list of its layers on staging could not be read; nothing is removed or uploaded."; exit 1; }
+            [ "$(sort <<<"$have")" = "$want" ] || same=false
+          fi
+          if [ "$same" = true ]; then
             for f in "$dir"/layer-*.bin; do
-              rclone --s3-no-check-bucket cat --count 80 "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" 2>/dev/null | cmp -s - <(head -c 80 "$f") || same=false
+              rclone --s3-no-check-bucket cat --count 80 "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" > "$RUNNER_TEMP/members-header" || { echo "::error::the index of run $RUN_ID is unchanged, but the header of ${f##*/} on staging could not be read; nothing is removed or uploaded."; exit 1; }
+              head -c 80 "$f" | cmp -s - "$RUNNER_TEMP/members-header" || same=false
             done
           fi
           if [ "$same" = true ]; then echo "::notice::Staging already has exactly this members layer of run $RUN_ID (same index, its layers in place); nothing is removed or uploaded."; exit 0; fi

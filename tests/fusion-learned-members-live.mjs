@@ -601,6 +601,15 @@ test('an equal index whose layers are not all in place is repaired, and one diff
   assert.equal(store.get(indexName), old); assert.equal(store.get(copyOf(RUN)), old);
 });
 
+test('an equal index whose layer list or header cannot be read stops with an error and removes nothing', t => {
+  const store = first(t, PART), before = store.snapshot();
+  for (const [fail, what] of [['lsf .*--format sp .*/members/$', 'the list of its layers'], ['cat --count 80 .*/layer-', 'the header of layer-[a-z]+\\.bin']]) {
+    const done = slot(store, PART, {serve: {fail}});
+    assert.equal(done.serve.code, 1, done.serve.log); assert.match(done.serve.log, new RegExp(`::error::the index of run ${RUN} is unchanged, but ${what} on staging could not be read`));
+    assert.deepEqual(done.serve.writes, []); assert.deepEqual(store.snapshot(), before);
+  }
+});
+
 test('one failed upload is tried once more; an index that cannot be removed stops the step before a layer is touched', t => {
   for (const once of ['copyto .*layer-na', 'copyto .*layer-eu', 'copyto .*members-index']) {
     const store = first(t, PART), done = slot(store, NEWER, {serve: {once}});
