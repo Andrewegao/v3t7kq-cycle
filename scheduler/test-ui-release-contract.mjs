@@ -176,11 +176,20 @@ function validateMembersCompleteness(workflow) {
   assert.equal(serve, compare + 1, 'the comparison is the step right before the layer is served');
   assert.ok(names.findIndex(name => name.startsWith('name: Ingest each scheduled member')) < compare, 'the comparison comes after the build');
   assert.match(steps[serve], /^        if: \$\{\{ [^\n]* && steps\.fuller\.outputs\.publish == 'true' \}\}$/m, 'the layer is served only after the comparison said so');
+  // the published index goes before any layer changes and the new one comes after every layer is right
+  const order = ['deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json"', 'copyto "$f"', 'deletefile "$SERVED_RUNS/$RUN_ID/members/$name"', 'copyto "$dir/members-index.json"'].map(call => steps[serve].indexOf(call));
+  assert.ok(order[0] > 0 && order.every((at, k) => k === 0 || at > order[k - 1]), 'the published index goes first, the new one comes last');
+  // a learned state that cannot be restored costs the layer of this slot, not the members' station values
+  const pull = steps.find(step => /^        id: pull$/m.test(step)), ingest = steps.find(step => step.startsWith('name: Ingest each scheduled member'));
+  assert.match(pull, /^        continue-on-error: true$/m, 'the job goes on without the learned state');
+  assert.match(ingest, /^        if: \$\{\{ steps\.pullm\.outcome == 'success' \}\}$/m, 'the members are ingested without the learned state');
+  assert.match(ingest, /^          LAYER: \$\{\{ steps\.todo\.outputs\.layer == 'true' && steps\.pull\.outcome == 'success' \}\}$/m, 'no layer without the learned state');
   assert.equal((job.match(/^        id: fuller$/gm) || []).length, 1, 'one step answers as fuller');
 }
 {
   const learned = await readWorkflow('fusion-learned.yml');
   validateMembersCompleteness(learned);
+  const dropIndex = learned.match(/^          code=0; rclone --s3-no-check-bucket deletefile "\$SERVED_RUNS\/\$RUN_ID\/members\/members-index\.json".*\n/m)[0];
   const compare = learned.match(/^      - name: May the new layer replace the published one[^]*?(?=^      # serve: )/m)[0];
   for (const [from, to, why] of [
     [" && steps.fuller.outputs.publish == 'true' }}", ' }}', /served only after the comparison/],
@@ -190,6 +199,9 @@ function validateMembersCompleteness(workflow) {
     ['        id: fuller\n', '        id: fuller\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n', /not as pinned: May the new layer/],
     ['        id: daily\n', '        id: fuller\n', /one step answers as fuller/],
     [compare, '', /not as pinned: May the new layer/],
+    [dropIndex, '', /the published index goes first/],
+    ['        id: pull\n        continue-on-error: true\n', '        id: pull\n', /goes on without the learned state/],
+    ["          LAYER: ${{ steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}\n", "          LAYER: ${{ steps.todo.outputs.layer == 'true' }}\n", /no layer without the learned state/],
     [compare, `${compare}      - name: Another step\n        run: touch "$RUNNER_TEMP/members/out/x"\n`, /right before the layer is served/],
   ]) {
     assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from}`);
@@ -305,8 +317,10 @@ for (const workflowName of workflowNames) {
       // live-index.json is only read; live-members-index.json is written once, from the bytes the step checked
       const membersWrites = [
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
-        'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
-        'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
+        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
+        'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
+        'if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi',
+        'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true',
         'rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
@@ -344,10 +358,16 @@ for (const workflowName of workflowNames) {
           "          if [ ! -f \"$dir/members-index.json\" ]; then echo \"::notice::No members layer was built for run $RUN_ID; nothing served.\"; exit 0; fi",
           "          test -z \"$(find \"$RUNNER_TEMP/members/out\" -type f ! -name members-index.json ! -name 'layer-*.bin' -print -quit)\"",
           "          test \"$(jq -r .runId \"$dir/members-index.json\")\" = \"$RUN_ID\"",
+          "          code=0; rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || code=$?",
+          "          [[ \"$code\" =~ ^(0|3|4)$ ]] || { echo \"::error::the published members index of run $RUN_ID could not be removed (rclone exit $code); its layers stay as they are.\"; exit 1; }",
           "          for f in \"$dir\"/layer-*.bin; do",
-          "            rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\"",
+          "            rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\" || rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\"",
           "          done",
-          "          rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\"",
+          "          there=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\")\"",
+          "          for name in $(grep -E '^layer-[a-z0-9]{1,8}\\.bin$' <<<\"$there\" || true); do",
+          "            if [ ! -f \"$dir/$name\" ]; then rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/$name\"; echo \"removed: $name, which the new index does not list\"; fi",
+          "          done",
+          "          rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\"",
           "          test \"$(rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" | jq -r .buildId)\" = \"$(jq -r .buildId \"$dir/members-index.json\")\"",
           "          code=0; named=none",
           "          live=\"$(rclone --s3-no-check-bucket cat \"$LIVE_INDEX\")\" || code=$?",

@@ -1150,8 +1150,11 @@ jobs:
               out.write(f"work={'true' if ingest or layer else 'false'}\n")
           PYCODE
           if grep -qx 'work=false' "$GITHUB_OUTPUT"; then echo "::notice::Run $RUN_ID: every member is stored and the layer needs no build; nothing to do."; fi
+      # If it fails, the layer is not built at this slot, but the members' station values are still ingested and stored
+      # (ICON-EU's source keeps about one day, so a day missed here cannot be fetched later).
       - name: Restore the learned bake state (read only, only when the layer is built; never pushed from this job)
         id: pull
+        continue-on-error: true
         if: ${{ steps.todo.outputs.layer == 'true' }}
         timeout-minutes: 20
         env:
@@ -1174,13 +1177,15 @@ jobs:
       # (ingest budget 25) so the store step after it always has room inside the job's 110.
       - name: Ingest each scheduled member and build the layer when needed (on the runner)
         id: daily
-        if: ${{ steps.pullm.outcome == 'success' && (steps.todo.outputs.layer != 'true' || steps.pull.outcome == 'success') }}
+        if: ${{ steps.pullm.outcome == 'success' }}
         timeout-minutes: 40
         env:
-          LAYER: ${{ steps.todo.outputs.layer }}
+          WANTED: ${{ steps.todo.outputs.layer }}
+          LAYER: ${{ steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}
         run: |
           set -o pipefail
           args=()
+          if [ "$WANTED" = true ] && [ "$LAYER" != true ]; then echo "::warning::the learned state could not be restored; run $RUN_ID gets its members' station values at this slot, but no layer."; fi
           if [ "$LAYER" != true ]; then args+=(--no-layer); mkdir -p "$RUNNER_TEMP/learned/state"; fi
           data/.venv/bin/python -I data/fusion_members_daily.py daily --run "$RUN_DATE" \
             --state "$RUNNER_TEMP/learned/state" --members-state "$RUNNER_TEMP/members/state" \
@@ -1218,7 +1223,7 @@ jobs:
             echo "::notice::The new members layer of run $RUN_ID lacks something the published one has (the line above); the published one stays."
           else echo "::error::may-publish failed (exit $code); nothing is published."; exit 1; fi
       # serve: the one path by which the layer leaves the runner. Only with the owner's publish switch on, only to
-      # the staging data bucket, the layer first and the index last (a card that reads the index finds its layer).
+      # the staging data bucket, the layers first and the index last (a card that reads the index finds its layers).
       - name: Serve the members layer to staging (owner's publish switch only)
         if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.fuller.outputs.publish == 'true' }}
         timeout-minutes: 10
@@ -1232,10 +1237,19 @@ jobs:
           if [ ! -f "$dir/members-index.json" ]; then echo "::notice::No members layer was built for run $RUN_ID; nothing served."; exit 0; fi
           test -z "$(find "$RUNNER_TEMP/members/out" -type f ! -name members-index.json ! -name 'layer-*.bin' -print -quit)"
           test "$(jq -r .runId "$dir/members-index.json")" = "$RUN_ID"
+          # The published index goes first and the new one comes last, so an index never describes layers that are gone: a
+          # stop anywhere in between leaves none, and the next slot builds the run again with nothing false to compare with.
+          # Layers the new index does not list go too (the live step wants exactly the listed ones). One retry per upload.
+          code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?
+          [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::error::the published members index of run $RUN_ID could not be removed (rclone exit $code); its layers stay as they are."; exit 1; }
           for f in "$dir"/layer-*.bin; do
-            rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"
+            rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"
           done
-          rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"
+          there="$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/")"
+          for name in $(grep -E '^layer-[a-z0-9]{1,8}\.bin$' <<<"$there" || true); do
+            if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi
+          done
+          rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"
           test "$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" | jq -r .buildId)" = "$(jq -r .buildId "$dir/members-index.json")"
           # Keep this run, the one before and the run live-index.json names (the live site reads its extra models);
           # older members folders go (about 200 MB a region). A live index that is there but cannot be read: none goes.
