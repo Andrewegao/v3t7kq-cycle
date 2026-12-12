@@ -101,8 +101,9 @@ test('the build stops in seconds, before any install, unless the pinned Atmos co
     for(const unreadable of ['',atmos(`'${HOST}'`).replaceAll(/^const/gm,'// const'),atmos('null')+atmos(`'${HOST}'`),atmos('process.env.HOST')])
       await assert.rejects(preflight(HOST,unreadable),refusal('not one readable line'));
     await assert.rejects(preflight(null,atmos('null')),SWITCHED_OFF);
-    // The combined profile never asks.
-    assert.equal((await preflight(null,atmos('null'),COMBINED)).profile,COMBINED);
+    // The combined profile never asks, whichever host the pinned Atmos commit holds (it pins its live host before this
+    // repository does).
+    for(const held of ['null',`'${HOST}'`])assert.equal((await preflight(null,atmos(held),COMBINED)).profile,COMBINED);
   }finally{rmSync(temp,{recursive:true,force:true});}
   // It runs on the build job's checkout of the combined pin, whose receipt writer is in the sparse closure.
   const build=job(staging,'build');
