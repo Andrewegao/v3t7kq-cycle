@@ -319,6 +319,29 @@ test('failed account receipt retains only controller-typed diagnostic metadata',
   assert.equal(boundedValue.failures.length,4);
   assert.ok(boundedValue.failures.every(row=>row.details.length===8));
 });
+test('failed account receipt keeps the dialog growth numbers and nothing else from the lifecycle',()=>{
+  const context={sourceSha:SOURCE,releaseId:RELEASE,harnessSha256:HARNESS};
+  const read=lifecycle=>{
+    const {bytes}=sanitizeAccountFailureReceipt(Buffer.from(JSON.stringify(proof({ok:false,lifecycle,
+      failures:[{kind:'AssertionError:other',check:'AssertionError:other'}]}))),context);
+    assert.ok(bytes.length<=ACCOUNT_FAILURE_RECEIPT_MAX_BYTES);
+    assert.doesNotMatch(bytes.toString(),/SECRET|https:\/\/secret/);
+    return JSON.parse(bytes).lifecycle;
+  };
+  const counts={usedSize:23000000,backingStorageSize:8400000,documents:1,nodes:572,jsEventListeners:541};
+  const growth={usedSize:-2100000,backingStorageSize:1150000,documents:0,nodes:4,jsEventListeners:64};
+  const bounds={usedSize:20971520,backingStorageSize:20971520,documents:1,nodes:200,jsEventListeners:50};
+  const weather={url:'https://secret.invalid/token'};
+  assert.deepEqual(read({measuredCycles:30,weather,growth:{...growth,note:'SECRET'},bounds,
+    samples:[{stage:'warm-baseline',...counts,note:'SECRET'},{stage:'after-30-measured-cycles',...counts}]}),
+  {measuredCycles:30,growth,bounds,
+    samples:[{stage:'warm-baseline',...counts},{stage:'after-30-measured-cycles',...counts}]});
+  const empty={usedSize:null,backingStorageSize:null,documents:null,nodes:null,jsEventListeners:null};
+  assert.deepEqual(read({measuredCycles:'SECRET',growth:{usedSize:'SECRET',nodes:1.5},bounds:'SECRET',
+    samples:Array.from({length:20},()=>({stage:'SECRET',usedSize:{value:'SECRET'}}))}),
+  {measuredCycles:null,growth:empty,bounds:empty,samples:Array.from({length:8},()=>({stage:null,...empty}))});
+  for(const absent of [null,undefined,'SECRET',['SECRET']])assert.equal(read(absent),null);
+});
 test('failed child preserves its original refusal while logging only the sanitized account diagnostic',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'weatherx-account-failure-'));
   try{
