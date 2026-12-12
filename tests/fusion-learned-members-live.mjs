@@ -16,7 +16,7 @@ const {jobs} = parseWorkflow(readFileSync(new URL('../.github/workflows/fusion-l
 const PREFIX = 'weatherx-data-staging/fusion-learned-staging/v1';
 const RUN = '2026121200', YESTERDAY = '2026121100', OLD = '2026121000', OLDER = '2026120900';
 const LIVE = 'Live members index (live members switch only; checks, then a byte copy of the staging members index)';
-const WITHDRAW = 'Withdraw every live members index (live members switch or members publish switch off)';
+const WITHDRAW = 'Withdraw every live members index (any of the four switches it needs is off)';
 const SERVE_LAYER = "Serve the members layer to staging (owner's publish switch only)";
 const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
   FUSION_MEMBERS_LAYER_STAGING_SERVE: '1', FUSION_MEMBERS_LAYER_LIVE_SERVE: '1'};
@@ -29,7 +29,7 @@ for (let i = 0; i < argv.length; i++) {
   const name = argv[i].replace(/^--?/, '');
   if (!argv[i].startsWith('-')) rest.push(argv[i]);
   else if (['include', 'exclude'].includes(name)) opts[name].push(argv[++i]);
-  else if (['format', 'count', 'transfers'].includes(name)) opts[name] = argv[++i];
+  else if (['format', 'count', 'offset', 'transfers'].includes(name)) opts[name] = argv[++i];
   else if (['s3-no-check-bucket', 'files-only', 'dirs-only', 'checksum', 'R'].includes(name)) opts[name] = true;
   else { console.error('fake rclone: unknown flag ' + argv[i]); process.exit(2); }
 }
@@ -47,7 +47,8 @@ const put = (from, to) => { fs.mkdirSync(path.dirname(to), {recursive: true}); f
 const target = at(names[0]);
 if (verb === 'cat') {
   if (!isFile(target)) missing();
-  const bytes = fs.readFileSync(target);
+  const bytes = fs.readFileSync(target).subarray(Number(opts.offset || 0));
+  if (process.env.FAKE_SHORT && new RegExp(process.env.FAKE_SHORT).test(argv.join(' '))) { fs.writeSync(1, bytes.subarray(0, bytes.length - 1)); process.exit(1); }
   fs.writeSync(1, opts.count ? bytes.subarray(0, Number(opts.count)) : bytes);
 } else if (verb === 'lsf') {
   if (!fs.existsSync(target)) missing();
@@ -73,10 +74,11 @@ if (verb === 'cat') {
 `;
 
 const md = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
-// One layer file: 80 header bytes with the build id at byte 60, then a body.
-function layer(body) {
+// One layer file: 80 header bytes (magic, version, header size, region, run and, at byte 60, the build id), then a body.
+function layer(body, region = 'na', run = RUN) {
   const header = Buffer.alloc(80), build = md(body);
-  header.write('WXMB'); Buffer.from(build, 'hex').copy(header, 60);
+  header.write('WXMB'); header.writeUInt16LE(1, 4); header.writeUInt16LE(80, 6); header.write(region, 8); header.write(run, 16);
+  Buffer.from(build, 'hex').copy(header, 60);
   return {build, bytes: Buffer.concat([header, Buffer.from(body)])};
 }
 function membersIndex(run, layers) {
@@ -106,7 +108,7 @@ class Store {
   snapshot() { return Object.fromEntries(this.names().map(name => [name, createHash('sha256').update(readFileSync(this.path(name))).digest('hex')])); }
   liveIndex(run) { this.put('live-index.json', {buildId: md(`tables ${run}`), runs: {ecmwf_ifs: run}, tiles: {count: 1}}); }
   layers(run, regions = {na: `body ${run}`}) {
-    const built = Object.fromEntries(Object.entries(regions).map(([id, body]) => [id, layer(body)]));
+    const built = Object.fromEntries(Object.entries(regions).map(([id, body]) => [id, layer(body, id, run)]));
     for (const [id, {bytes}] of Object.entries(built)) this.put(`runs/${run}/members/layer-${id}.bin`, bytes);
     const index = membersIndex(run, built);
     this.put(`runs/${run}/members/members-index.json`, index);
@@ -126,7 +128,7 @@ class Store {
     const filled = Object.fromEntries(Object.entries({...jobs[job].env, ...step.env}).map(([key, value]) => [key, fill(value)]));
     const done = spawnSync('/bin/bash', ['-e', '-c', step.run], {encoding: 'utf8', cwd: this.temp, env: {...filled, RUN_ID: RUN, RUNNER_TEMP: this.temp,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(this.root, 'summary'), PATH: `${this.bin}:${process.env.PATH}`, FAKE_STORE: this.bucket, FAKE_LOG: log,
-      FAKE_MISSING: String(this.missing), FAKE_FAIL: fake.fail ?? '', FAKE_SPOIL: fake.spoil ?? '', ...env}});
+      FAKE_MISSING: String(this.missing), FAKE_FAIL: fake.fail ?? '', FAKE_SPOIL: fake.spoil ?? '', FAKE_SHORT: fake.short ?? '', ...env}});
     const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => line.replace('--s3-no-check-bucket ', ''));
     return {ran: true, code: done.status, calls, writes: calls.filter(line => !/^(?:cat|lsf) /.test(line)), log: done.stdout + done.stderr,
       outputs: Object.fromEntries(readFileSync(output, 'utf8').split('\n').filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2)))};
@@ -157,10 +159,13 @@ test('with every switch on, the live members index is a byte copy of the checked
   assert.equal(done.writes.length, 1); assert.match(done.writes[0], /^copyto .* weatherx:.*\/runs\/2026121200\/members\/live-members-index\.json$/);
   const after = store.snapshot(); delete after[copyOf(RUN)];
   assert.deepEqual(after, before);
-  assert.ok(done.calls.filter(line => line.includes('layer-') && line.startsWith('cat')).every(line => line.startsWith('cat --count 80 ')), 'only 80 bytes of a layer are read');
+  const reads = calls => calls.filter(line => line.startsWith('cat') && line.includes('layer-')).map(line => line.replace(/ weatherx:.*\//, ' '));
+  assert.deepEqual(reads(done.calls), ['cat --count 80 layer-eu.bin', 'cat --count 80 layer-na.bin', 'cat --offset 80 layer-eu.bin', 'cat --offset 80 layer-na.bin'],
+    'the headers, then each body once');
   // the next slot finds it there and writes nothing
   const again = store.step('members', LIVE);
   assert.equal(again.code, 0); assert.deepEqual(again.writes, []); assert.match(again.log, /already has this live members index; nothing written/);
+  assert.deepEqual(reads(again.calls), ['cat --count 80 layer-eu.bin', 'cat --count 80 layer-na.bin'], 'no body is read again');
 });
 
 test('only the exact value 1 of the live members switch starts the step, and its first line stops a forced start', t => {
@@ -220,6 +225,18 @@ test('a staging members index that is missing, unreadable, of another run, or de
   spoil(index => { index.regions['../na'] = {...index.regions.na, key: 'layer-../na.bin'}; }, shape);
   spoil(index => { index.regions.na.buildId = ''; }, shape);
   spoil(index => { delete index.regions.eu.buildId; }, shape);
+  const kind = /is not a members index of schema version 1/;
+  for (const version of [2, 0, '1', null]) spoil(index => { index.schemaVersion = version; }, kind);
+  spoil(index => { delete index.schemaVersion; }, kind);
+  spoil(index => { index.kind = 'weatherx-fusion-learned-index'; }, kind);
+  spoil(index => { delete index.kind; }, kind);
+  // the live Worker answers 502 for an index over 8 KiB; one of exactly 8 KiB is served, and so it is copied
+  for (const [size, code] of [[8192, 0], [8193, 1]]) {
+    const store = ready(t), index = store.get(name); store.put(name, index + ' '.repeat(size - index.length));
+    const before = store.snapshot(), done = store.step('members', LIVE);
+    if (code) unchanged(store, done, before, /is over the 8192 bytes the live Worker serves/, 1);
+    else { assert.equal(done.code, 0, done.log); assert.equal(store.get(copyOf(RUN)).length, 8192); }
+  }
 });
 
 test('a layer of another size, another build, missing or not in the index gives no copy', t => {
@@ -232,10 +249,39 @@ test('a layer of another size, another build, missing or not in the index gives 
   bad(store => store.put(bin('as'), 'a layer nobody lists'), sizes);
   // the same size but another build: in the index, or in the header of a layer (of either region)
   bad(store => edit(store, index => { index.regions.na.buildId = md('another build'); }), /layer-na\.bin of run 2026121200 is not the build the index names/);
-  bad(store => store.put(bin('eu'), layer('EUROPE').bytes), /layer-eu\.bin of run 2026121200 is not the build the index names/);
+  bad(store => store.put(bin('eu'), layer('EUROPE', 'eu').bytes), /layer-eu\.bin of run 2026121200 is not the build the index names/);
   const store = ready(t), before = store.snapshot();
   const unread = store.step('members', LIVE, {fail: 'count 80'});
   assert.equal(unread.code, 1); assert.deepEqual(store.snapshot(), before);
+});
+
+test('a layer whose header is of another run, region, format or version gives no copy, though its build id and size are right', t => {
+  const bin = region => `runs/${RUN}/members/layer-${region}.bin`;
+  const bad = (region, change) => {
+    const store = ready(t), bytes = readFileSync(store.path(bin(region))); change(bytes); store.put(bin(region), bytes);
+    const done = store.step('members', LIVE);
+    unchanged(store, done, store.snapshot(), new RegExp(`the header of layer-${region}\\.bin is not one of region ${region} and run ${RUN}`), 1);
+  };
+  for (const region of ['na', 'eu']) {
+    bad(region, bytes => bytes.write(YESTERDAY, 16));
+    bad(region, bytes => bytes.write(region === 'na' ? 'eu' : 'na', 8));
+    bad(region, bytes => bytes.write('na2', 8));
+    bad(region, bytes => bytes.write('WXMC', 0));
+    bad(region, bytes => bytes.writeUInt16LE(2, 4));
+    bad(region, bytes => bytes.writeUInt16LE(96, 6));
+    bad(region, bytes => bytes.fill(0, 0, 26));
+  }
+});
+
+test('a layer whose body is not the build its header and the index name gives no copy, nor does a body that cannot be read whole', t => {
+  const bin = region => `runs/${RUN}/members/layer-${region}.bin`, why = region => new RegExp(`the body of layer-${region}\\.bin of run ${RUN}, as read, is not the build the index names`);
+  for (const region of ['na', 'eu']) for (const at of [80, -1]) {                             // the first and the last byte of the body
+    const store = ready(t), bytes = readFileSync(store.path(bin(region))); bytes[at < 0 ? bytes.length + at : at] ^= 1; store.put(bin(region), bytes);
+    unchanged(store, store.step('members', LIVE), store.snapshot(), why(region), 1);
+  }
+  const store = ready(t), before = store.snapshot();
+  unchanged(store, store.step('members', LIVE, {fail: 'offset 80 .*layer-na'}), before, why('na'), 1);
+  unchanged(store, store.step('members', LIVE, {short: 'offset 80 .*layer-na'}), before, why('na'), 1);
 });
 
 test('a copy that does not read back the same is removed again and the step fails', t => {
@@ -262,7 +308,7 @@ function membersJob(store, {vars = ON, layer = false, failed = false, issued = '
 }
 function build(store, run, regions) {
   const dir = join(store.temp, 'members/out', run, 'members'); mkdirSync(dir, {recursive: true});
-  const built = Object.fromEntries(Object.entries(regions).map(([id, body]) => [id, layer(body)]));
+  const built = Object.fromEntries(Object.entries(regions).map(([id, body]) => [id, layer(body, id, run)]));
   for (const [id, {bytes}] of Object.entries(built)) writeFileSync(join(dir, `layer-${id}.bin`), bytes);
   writeFileSync(join(dir, 'members-index.json'), text(membersIndex(run, built)));
 }
@@ -305,9 +351,10 @@ test('a layer built again for the same run replaces the copy; a rebuild that sto
   assert.equal(store.get(copyOf(RUN)), store.get(`runs/${RUN}/members/members-index.json`));
 });
 
-test('either members switch off: the serve job and the members job each remove every live copy and nothing else', t => {
+test('any of the four switches off: the serve job and the members job each remove every live copy and nothing else', t => {
   for (const job of ['serve', 'members']) for (const missing of [0, 3]) for (const off of [{FUSION_MEMBERS_LAYER_LIVE_SERVE: ''}, {FUSION_MEMBERS_LAYER_LIVE_SERVE: '0'},
-    {FUSION_MEMBERS_LAYER_LIVE_SERVE: 'true'}, {FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}, {FUSION_MEMBERS_LAYER_STAGING_SERVE: 'true'}]) {
+    {FUSION_MEMBERS_LAYER_LIVE_SERVE: 'true'}, {FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}, {FUSION_MEMBERS_LAYER_STAGING_SERVE: 'true'}, {FUSION_MEMBERS_LAYER: ''}, {FUSION_MEMBERS_LAYER: 'true'},
+    {FUSION_LEARNED_LIVE_SERVE: ''}, {FUSION_LEARNED_LIVE_SERVE: '0'}]) {
     const store = ready(t, {missing}), vars = {...ON, ...off}; store.layers(OLD); store.put(`runs/${RUN}/tile-1-1.bin.gz`, 'tile');
     const before = store.snapshot();
     for (const run of [RUN, OLD, '2026113000']) store.put(copyOf(run), 'a live copy');
@@ -324,9 +371,34 @@ test('either members switch off: the serve job and the members job each remove e
   }
   for (const job of ['serve', 'members']) {
     const store = ready(t); store.put(copyOf(RUN), 'a live copy');
-    assert.equal(store.step(job, WITHDRAW).ran, false, 'both switches on: nothing is withdrawn');
+    assert.equal(store.step(job, WITHDRAW).ran, false, 'all four switches on: nothing is withdrawn');
     const forced = store.step(job, WITHDRAW, {force: true});
     assert.equal(forced.code, 1); assert.deepEqual(forced.calls, []);
+  }
+});
+
+test('with FUSION_MEMBERS_LAYER off the members job never starts, and serve alone takes the live copies away', t => {
+  assert.match(jobs.members.if, /vars\.FUSION_MEMBERS_LAYER == '1' && /); assert.doesNotMatch(jobs.serve.if, /FUSION_MEMBERS_LAYER/);
+  const store = ready(t), before = store.snapshot();
+  assert.equal(store.step('members', LIVE).code, 0); assert.notEqual(store.get(copyOf(RUN)), null);
+  const done = store.step('serve', WITHDRAW, {vars: {...ON, FUSION_MEMBERS_LAYER: ''}});
+  assert.equal(done.ran, true); assert.equal(done.code, 0, done.log); assert.match(done.log, /^::notice::withdrawn: the live members index of run 2026121200$/m);
+  assert.deepEqual(store.snapshot(), before, 'the staging layer stays');
+});
+
+test('a live copy that cannot be deleted never keeps the others: newest first, all tried, the one left is named and the step fails', t => {
+  const runs = [RUN, YESTERDAY, OLD];
+  for (const job of ['serve', 'members']) for (const stuck of [[OLD], [RUN], [RUN, OLD], runs]) {
+    const store = ready(t); for (const run of runs) store.put(copyOf(run), 'a live copy');
+    const vars = {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: ''};
+    const done = store.step(job, WITHDRAW, {vars, fail: `deletefile .*/(?:${stuck.join('|')})/`});
+    assert.deepEqual(done.writes.map(line => line.match(/^deletefile .*\/(\d{10})\/members\/live-members-index\.json$/)[1]), runs, 'every run, newest first');
+    assert.deepEqual(runs.filter(run => store.get(copyOf(run)) !== null), stuck);
+    assert.equal(done.code, 1);
+    assert.match(done.log, new RegExp(`^::error::not withdrawn: the live members index of run ${stuck.join(' ')} could not be deleted`, 'm'));
+    assert.deepEqual([...done.log.matchAll(/^::notice::withdrawn: the live members index of run (\d{10})$/gm)].map(match => match[1]), runs.filter(run => !stuck.includes(run)));
+    const next = store.step(job, WITHDRAW, {vars});                                         // the next run tries again
+    assert.equal(next.code, 0, next.log); assert.equal(next.writes.length, stuck.length); assert.equal(store.get(copyOf(OLD)), null);
   }
 });
 

@@ -40,6 +40,35 @@ assert.throws(() => validateUse('    uses: ./.github/workflows/staging-wind100-r
 assert.throws(() => validateUse('    uses: ./.github/workflows/collect-core-model.yml', 'ui-release.yml'));
 assert.throws(() => validateUse('    uses: ./.github/workflows/collect-core-model.yml', 'resume-model-publication.yml'));
 assert.throws(() => validateUse('    uses: ./.github/workflows/publish-current-model-production.yml@main', 'resume-model-publication.yml'));
+// fusion-learned.yml: what its staging steps rest on outside their own pinned words. The order of the jobs: the members
+// job copies the live members index only after serve has settled live-index.json, so it must wait for serve (the one
+// concurrency group orders whole runs, not the jobs of a run). And the shell: a `defaults` block or a `shell` key could
+// run the pinned words without stopping at a failed check (GitHub's own is bash -e), so there is none anywhere.
+function validateLearnedOrderAndShell(workflow) {
+  const needs = job => workflow.split(new RegExp(`^  ${job}:\\n`, 'm'))[1].split(/^  [a-z-]+:\n/m)[0].match(/^ {4}["']?needs\b.*(?:\n {6}.*)*/gm);
+  assert.deepEqual(needs('serve'), ['    needs: [run]'], 'serve must wait for run');
+  assert.deepEqual(needs('members'), ['    needs: [run, serve]'], 'members must wait for run and serve');
+  assert.doesNotMatch(workflow.replace(/^\s*#.*$/gm, ''), /(?:^|[\s{,?])["']?(?:defaults|shell)["']?\s*:/m, 'fusion-learned.yml may not change the shell of its steps');
+}
+{
+  const learned = await readWorkflow('fusion-learned.yml');
+  validateLearnedOrderAndShell(learned);
+  for (const [from, to, why] of [
+    ['    needs: [run, serve]\n', '    needs: [run]\n', /members must wait/],
+    ['    needs: [run, serve]\n', '    needs: [serve]\n', /members must wait/],
+    ['    needs: [run, serve]\n', '', /members must wait/],
+    ['    needs: [run]\n', '', /serve must wait/],
+    ['    needs: [run]\n', '    needs: [run, members]\n', /serve must wait/],
+    ['\njobs:\n', '\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n', /may not change the shell/],
+    ['\njobs:\n', '\ndefaults: { run: { "shell": "bash {0}" } }\njobs:\n', /may not change the shell/],
+    ['    needs: [run, serve]\n', '    needs: [run, serve]\n    defaults:\n      run:\n        shell: bash +e {0}\n', /may not change the shell/],
+    ['    needs: [run]\n', '    needs: [run]\n    defaults: {run: {working-directory: data}}\n', /may not change the shell/],
+    ['      - name: Install rclone\n', '      - name: Install rclone\n        shell: sh {0}\n', /may not change the shell/],
+  ]) {
+    assert.ok(learned.includes(from), from);
+    assert.throws(() => validateLearnedOrderAndShell(learned.replace(from, () => to)), why, `${JSON.stringify(to)} must not pass`);
+  }
+}
 for (const workflowName of workflowNames) {
   const workflow = await readWorkflow(workflowName);
   for (const line of workflow.split('\n').filter((candidate) => /\buses:/.test(candidate))) {
@@ -113,7 +142,7 @@ for (const workflowName of workflowNames) {
         'name: Does staging already have this run\'s layer (only with the publish switch on)',
         'name: Serve the members layer to staging (owner\'s publish switch only)',
         'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)',
-        'name: Withdraw every live members index (live members switch or members publish switch off)']);
+        'name: Withdraw every live members index (any of the four switches it needs is off)']);
       for (const step of membersStagingSteps) assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE/);
       assert.match(membersStagingSteps[0], /^        if: \$\{\{ vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' \}\}$/m);
       assert.match(membersStagingSteps[1], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
@@ -123,8 +152,15 @@ for (const workflowName of workflowNames) {
       // the live members switch: tested in the step's `if` and again by its first line; the withdrawal likewise
       assert.match(membersStagingSteps[3], /^        if: \$\{\{ !cancelled\(\) && vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' \}\}$/m);
       assert.match(membersStagingSteps[3], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1\n/m);
-      assert.match(membersStagingSteps[4], /^        if: \$\{\{ !cancelled\(\) && \(vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' \|\| vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1'\) \}\}$/m);
-      assert.match(membersStagingSteps[4], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 \|\| test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1\n/m);
+      // (in both jobs: with any of the four switches off; FUSION_MEMBERS_LAYER off is seen only by serve, as the members
+      // job does not start without it)
+      const liveMembersSwitches = ['FUSION_MEMBERS_LAYER_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_MEMBERS_LAYER', 'FUSION_LEARNED_LIVE_SERVE'];
+      for (const job of [serveJob, membersJob]) {
+        const step = job.split(/^      - /m).find(text => text.startsWith('name: Withdraw every live members index ('));
+        assert.ok(step.includes(`\n        if: \${{ !cancelled() && (${liveMembersSwitches.map(name => `vars.${name} != '1'`).join(' || ')}) }}\n`), 'the live members withdrawal asks all four switches');
+        assert.ok(step.includes(`\n        run: |\n          ${liveMembersSwitches.map(name => `test "$${name}" != 1`).join(' || ')}\n`), 'and tests them again first');
+        for (const name of liveMembersSwitches) assert.equal(job.split(`\n      ${name}: \${{ vars.${name} }}\n`).length - 1, 1, `${name} in the job's env`);
+      }
       // every staging path the job touches ends in runs/<run>/members
       for (const step of membersStagingSteps) for (const use of step.match(/"\$SERVED_RUNS\/[^"]*"/g) || []) {
         assert.match(use, /^"\$SERVED_RUNS\/(?:"$|\$(?:run|old|RUN_ID)\/members(?:\/|"))/, use);
@@ -147,7 +183,7 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true',
         'rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
-        'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"'];
+        'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then'];
       // a step without its comment lines and without the words "(rclone exit $code)" of its messages
       const commands = step => step.replace(/^\s*#.*\n/gm, '').replaceAll('(rclone exit $code)', '');
       const membersWritesSeen = [];
@@ -223,6 +259,8 @@ for (const workflowName of workflowNames) {
           "          code=0; rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" > \"$live/members-index.json\" || code=$?",
           "          if [ ! -s \"$live/members-index.json\" ] && [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::notice::Staging has no members layer of run $RUN_ID; it gets no live members index.\"; exit 0; fi",
           "          test \"$code\" = 0 || { echo \"::error::the staging members index could not be read (rclone exit $code); no live members index is written.\"; exit 1; }",
+          "          test \"$(wc -c < \"$live/members-index.json\")\" -le 8192 || { echo \"::error::the staging members index is over the 8192 bytes the live Worker serves; no live members index is written.\"; exit 1; }",
+          "          jq -e '.schemaVersion == 1 and .kind == \"weatherx-fusion-members-index\"' \"$live/members-index.json\" >/dev/null || { echo \"::error::the staging members index is not a members index of schema version 1; no live members index is written.\"; exit 1; }",
           "          test \"$(jq -r .runId \"$live/members-index.json\")\" = \"$RUN_ID\" || { echo \"::error::the staging members index does not name run $RUN_ID; no live members index is written.\"; exit 1; }",
           "          jq -e '(.regions | length) > 0 and (.regions | to_entries | all((.key | test(\"\\\\A[a-z0-9]{1,8}\\\\z\")) and .value.key == \"layer-\\(.key).bin\" and (.value.buildId | tostring | test(\"\\\\A[0-9a-f]{32}\\\\z\"))))' \"$live/members-index.json\" >/dev/null || { echo \"::error::the staging members index lists no region, or a layer without its own name or build id; no live members index is written.\"; exit 1; }",
           "          want=\"$(jq -r '.regions[] | \"\\(.bytes);\\(.key)\"' \"$live/members-index.json\" | sort)\"",
@@ -230,11 +268,16 @@ for (const workflowName of workflowNames) {
           "          test \"$have\" = \"$want\" || { echo \"::error::the layers of run $RUN_ID (bytes;name: $(tr '\\n' ' ' <<<\"$have\")) are not the index's ($(tr '\\n' ' ' <<<\"$want\")); no live members index is written.\"; exit 1; }",
           "          for region in $(jq -r '.regions | keys[]' \"$live/members-index.json\"); do",
           "            rclone --s3-no-check-bucket cat --count 80 \"$SERVED_RUNS/$RUN_ID/members/layer-$region.bin\" > \"$live/header.bin\"",
+          "            test \"$(head -c 26 \"$live/header.bin\" | tr -d '\\0')\" = $'WXMB\\x01P'\"$region$RUN_ID\" || { echo \"::error::the header of layer-$region.bin is not one of region $region and run $RUN_ID; no live members index is written.\"; exit 1; }",
           "            test \"$(od -An -v -tx1 -j60 -N16 \"$live/header.bin\" | tr -d ' \\n')\" = \"$(jq -r \".regions.\\\"$region\\\".buildId\" \"$live/members-index.json\")\" || { echo \"::error::layer-$region.bin of run $RUN_ID is not the build the index names; no live members index is written.\"; exit 1; }",
           "          done",
           "          if rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/live-members-index.json\" 2>/dev/null | cmp -s - \"$live/members-index.json\"; then",
           "            echo \"::notice::Run $RUN_ID already has this live members index; nothing written.\"; exit 0",
           "          fi",
+          "          for region in $(jq -r '.regions | keys[]' \"$live/members-index.json\"); do",
+          "            body=\"$(rclone --s3-no-check-bucket cat --offset 80 \"$SERVED_RUNS/$RUN_ID/members/layer-$region.bin\" | sha256sum | cut -c1-32)\"",
+          "            test \"$body\" = \"$(jq -r \".regions.\\\"$region\\\".buildId\" \"$live/members-index.json\")\" || { echo \"::error::the body of layer-$region.bin of run $RUN_ID, as read, is not the build the index names; no live members index is written.\"; exit 1; }",
+          "          done",
           "          rclone --s3-no-check-bucket copyto \"$live/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/live-members-index.json\"",
           "          if ! rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/live-members-index.json\" | cmp - \"$live/members-index.json\"; then",
           "            echo \"::error::the live members index of run $RUN_ID does not read back as written; it is removed again.\"",
@@ -242,23 +285,28 @@ for (const workflowName of workflowNames) {
           "            exit 1",
           "          fi",
           "          echo \"::notice::The live site can now read the extra models of run $RUN_ID (a byte copy of the staging members index, sha256 $(sha256sum \"$live/members-index.json\" | cut -c1-64)).\"",],
-        "Withdraw every live members index (live members switch or members publish switch off)": [
-          "        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1') }}",
+        "Withdraw every live members index (any of the four switches it needs is off)": [
+          "        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}",
           "        env:",
           "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
           "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
           "          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}",
           "        run: |",
-          "          test \"$FUSION_MEMBERS_LAYER_LIVE_SERVE\" != 1 || test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1",
+          "          test \"$FUSION_MEMBERS_LAYER_LIVE_SERVE\" != 1 || test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1 || test \"$FUSION_MEMBERS_LAYER\" != 1 || test \"$FUSION_LEARNED_LIVE_SERVE\" != 1",
           "          if [ \"$HAVE_STAGING_KEY\" != true ]; then echo \"::warning::no staging key: live members indexes not checked\"; exit 0; fi",
           "          test \"$SERVED_RUNS\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs",
           "          code=0",
           "          found=\"$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' \"$SERVED_RUNS/\")\" || code=$?",
           "          [[ \"$code\" =~ ^(0|3)$ ]] || { echo \"::error::runs/ could not be listed (rclone exit $code); the live members indexes are not withdrawn this time.\"; exit 1; }",
-          "          for run in $(cut -d/ -f1 <<<\"$found\" | grep -E '^[0-9]{10}$' || true); do",
-          "            rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/live-members-index.json\"",
-          "            echo \"::notice::withdrawn: the live members index of run $run\"",
-          "          done",],
+          "          left=\"\"",
+          "          for run in $(cut -d/ -f1 <<<\"$found\" | grep -E '^[0-9]{10}$' | sort -r || true); do",
+          "            if rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/live-members-index.json\"; then",
+          "              echo \"::notice::withdrawn: the live members index of run $run\"",
+          "            else",
+          "              left=\"$left $run\"",
+          "            fi",
+          "          done",
+          "          test -z \"$left\" || { echo \"::error::not withdrawn: the live members index of run$left could not be deleted; the live site can still read the extra models of each run named here.\"; exit 1; }",],
       };
       const membersSteps = membersJob.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1);
       for (const [name, lines] of Object.entries(pinnedMembersSteps)) {
@@ -276,8 +324,8 @@ for (const workflowName of workflowNames) {
       // Run folders and the live index (task M3, live-home challenge 2.2 H1-lite; atmos docs/FUSION_LEARNED_CORRECTION.md
       // "The live mode"). The serve job writes nothing to staging but: the run's tiles under runs/<run>/, the flat
       // tiles, index.json and, behind its own switch FUSION_LEARNED_LIVE_SERVE, live-index.json; it removes nothing
-      // but the members folders (switch off), live-index.json (live switch off), every run's live members index (either
-      // members switch off; never written here) and the tiles of run folders past the
+      // but the members folders (switch off), live-index.json (live switch off), every run's live members index (any of the
+      // four switches it needs off; never written here) and the tiles of run folders past the
       // newest 3 that no index names. Every staging line is pinned below; a new one fails this test.
       assert.match(serveJob, /^      FUSION_LEARNED_LIVE_SERVE: \$\{\{ vars\.FUSION_LEARNED_LIVE_SERVE \}\}$/m);
       assert.match(serveJob, /^      SERVED: weatherx:weatherx-data-staging\/fusion-learned-staging\/v1$/m);
@@ -306,7 +354,7 @@ for (const workflowName of workflowNames) {
         'name: Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)',
         'name: Withdraw the live index (live switch off)',
         'name: Keep the newest 3 run folders (never one either index names; tiles only)',
-        'name: Withdraw every live members index (live members switch or members publish switch off)']);
+        'name: Withdraw every live members index (any of the four switches it needs is off)']);
       const [compareStep, putStep, , liveStep, withdrawLiveStep, retainStep] = stagingSteps;
       for (const step of stagingSteps) {
         assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE|\b(?:bash|sh|node|perl|ruby|source|eval)\b |\bxargs\b|\bcurl\b|\baws\b/);
@@ -322,7 +370,7 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket copyto "$live/index.json" "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include \'/tile-*.bin.gz\'',
-        'rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/live-members-index.json"'];
+        'if rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/live-members-index.json"; then'];
       const writesSeen = [];
       for (const step of stagingSteps) for (const [line] of commands(step).matchAll(/^.*\brclone\b.*$/gm)) {
         const calls = [...line.matchAll(/\brclone\s+(?:--[\w-]+(?:=\S+)?\s+)*([a-z]+)/g)].map(match => match[1]);
@@ -575,21 +623,26 @@ for (const workflowName of workflowNames) {
           "            rclone --s3-no-check-bucket delete \"$SERVED/runs/$old\" --include '/tile-*.bin.gz'",
           "            echo \"removed: the tiles of run $old\"",
           "          done",],
-        "Withdraw every live members index (live members switch or members publish switch off)": [
-          "        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1') }}",
+        "Withdraw every live members index (any of the four switches it needs is off)": [
+          "        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}",
           "        env:",
           "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
           "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
           "        run: |",
-          "          test \"$FUSION_MEMBERS_LAYER_LIVE_SERVE\" != 1 || test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1",
+          "          test \"$FUSION_MEMBERS_LAYER_LIVE_SERVE\" != 1 || test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1 || test \"$FUSION_MEMBERS_LAYER\" != 1 || test \"$FUSION_LEARNED_LIVE_SERVE\" != 1",
           "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
           "          code=0",
           "          found=\"$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' \"$SERVED/runs/\")\" || code=$?",
           "          [[ \"$code\" =~ ^(0|3)$ ]] || { echo \"::error::runs/ could not be listed (rclone exit $code); the live members indexes are not withdrawn this time.\"; exit 1; }",
-          "          for run in $(cut -d/ -f1 <<<\"$found\" | grep -E '^[0-9]{10}$' || true); do",
-          "            rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/live-members-index.json\"",
-          "            echo \"::notice::withdrawn: the live members index of run $run\"",
-          "          done",],
+          "          left=\"\"",
+          "          for run in $(cut -d/ -f1 <<<\"$found\" | grep -E '^[0-9]{10}$' | sort -r || true); do",
+          "            if rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/live-members-index.json\"; then",
+          "              echo \"::notice::withdrawn: the live members index of run $run\"",
+          "            else",
+          "              left=\"$left $run\"",
+          "            fi",
+          "          done",
+          "          test -z \"$left\" || { echo \"::error::not withdrawn: the live members index of run$left could not be deleted; the live site can still read the extra models of each run named here.\"; exit 1; }",],
       };
       const pinnedNames = Object.keys(pinnedServeSteps);
       for (const name of pinnedNames) {
