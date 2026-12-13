@@ -798,6 +798,15 @@ test('a field open on staging only never reaches the live index; it does once th
   assert.equal(slot().writes.length, 1); assert.deepEqual(shown(store.get('live-index.json')), []);
 });
 
+test('the live index the old job left, a byte copy of the staging index, is taken over without a write', t => {
+  const store = tables(t, ['temp'], ['temp']), made = store.step('serve', MAKE, {steps: TABLES});
+  assert.equal(made.code, 0, made.log);
+  const same = readFileSync(join(store.temp, 'learned/live-index.json'));                         // equal records, equal bytes
+  store.put('index.json', same); store.put('live-index.json', same);
+  const before = store.snapshot(), done = store.step('serve', WRITE, {steps: TABLES});
+  assert.equal(done.code, 0, done.log); assert.match(done.log, /nothing written/); assert.deepEqual(done.writes, []); assert.deepEqual(store.snapshot(), before);
+});
+
 test('without a live record that staging allows no live index is made, the older one stays, and retention still runs', t => {
   const bad = (change, why, env = {}) => {
     const store = tables(t, ['temp', 'wind10'], ['temp']); store.put('live-index.json', 'the older one'); change(store);
