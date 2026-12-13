@@ -812,7 +812,7 @@ test('the staging record is schemaVersion 1 or, for more than temperature, 2, wh
   const record = (schemaVersion, elements, target = 'staging') => ({schemaVersion, target, elements});
   assert.deepEqual(taken(record(1, ['temp'])), [true, true]);                                     // today's record
   for (const open of [['temp'], ['temp', 'wind10'], ['temp', 'rh', 'wind10'], []]) assert.deepEqual(taken(record(2, open)), [true, false]);
-  assert.deepEqual(taken(record(1, ['temp', 'wind10'])), [false, true]);                          // the dangerous one: never written
+  for (const field of ['wind10', 'rh']) assert.deepEqual(taken(record(1, ['temp', field])), [false, true]);      // the dangerous ones: never written
   for (const bad of [record(3, ['temp']), record('2', ['temp']), record(2, 'temp'), record(2, ['temp'], 'live'), {target: 'staging', elements: ['temp']}]) assert.deepEqual(taken(bad), [false, false]);
   const steps = jobs.serve.steps.map(({name, run}) => ({name, writes: /rclone\b.*\b(?:copy|copyto|sync|delete|deletefile)\b/.test(String(run))}));
   const check = steps.findIndex(({name}) => name.startsWith('Verify a clean atmos checkout that carries'));
