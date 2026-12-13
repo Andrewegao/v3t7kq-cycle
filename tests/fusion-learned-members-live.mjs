@@ -1,0 +1,763 @@
+// Extra models on the live site: the steps of .github/workflows/fusion-learned.yml that write and remove
+// runs/<run>/members/live-members-index.json, run as GitHub runs them (bash -e) against a fake store. The fake rclone
+// below keeps the staging bucket in a folder and answers a missing object the way the caller chooses, because an S3
+// store reads it as empty with exit 0 and other stores exit 3 or 4. The words of the steps are pinned in
+// scheduler/test-ui-release-contract.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {parseWorkflow} from '../tools/workflow-inventory.mjs';
+
+const {jobs} = parseWorkflow(readFileSync(new URL('../.github/workflows/fusion-learned.yml', import.meta.url), 'utf8'), 'fusion-learned.yml').data;
+const PREFIX = 'weatherx-data-staging/fusion-learned-staging/v1';
+const RUN = '2026121200', YESTERDAY = '2026121100', OLD = '2026121000', OLDER = '2026120900';
+const LIVE = 'Live members index (live members switch only; checks, then a byte copy of the staging members index)';
+const WITHDRAW = 'Withdraw every live members index (any of the four switches it needs is off)';
+const SERVED = "Does staging already have this run's layer (only with the publish switch on)";
+const TODO = 'What is left to do for this run (members prefix, counted)', FULLER = 'May the new layer replace the published one (no key here)';
+const SERVE_LAYER = "Serve the members layer to staging (owner's publish switch only)";
+const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
+  FUSION_MEMBERS_LAYER_STAGING_SERVE: '1', FUSION_MEMBERS_LAYER_LIVE_SERVE: '1'};
+
+const FAKE = `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path');
+const argv = process.argv.slice(2), opts = {include: [], exclude: []}, rest = [];
+fs.appendFileSync(process.env.FAKE_LOG, argv.join(' ') + '\\n');
+for (let i = 0; i < argv.length; i++) {
+  const name = argv[i].replace(/^--?/, '');
+  if (!argv[i].startsWith('-')) rest.push(argv[i]);
+  else if (['include', 'exclude'].includes(name)) opts[name].push(argv[++i]);
+  else if (['format', 'count', 'offset', 'transfers'].includes(name)) opts[name] = argv[++i];
+  else if (['s3-no-check-bucket', 'files-only', 'dirs-only', 'checksum', 'R'].includes(name)) opts[name] = true;
+  else { console.error('fake rclone: unknown flag ' + argv[i]); process.exit(2); }
+}
+const [verb, ...names] = rest;
+const at = name => name.startsWith('weatherx:') ? path.join(process.env.FAKE_STORE, name.slice(9)) : name;
+const missing = () => { console.error('not found'); process.exit(Number(process.env.FAKE_MISSING)); };
+if (process.env.FAKE_FAIL && new RegExp(process.env.FAKE_FAIL).test(argv.join(' '))) { console.error('fake failure'); process.exit(1); }
+// FAKE_ONCE: the first call it matches fails. FAKE_KILL 'n:before' or 'n:after': the step is killed around its n-th write.
+const earlier = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n').filter(Boolean);
+if (process.env.FAKE_ONCE && new RegExp(process.env.FAKE_ONCE).test(argv.join(' ')) && earlier.filter(line => new RegExp(process.env.FAKE_ONCE).test(line)).length === 1) process.exit(1);
+const writesSoFar = earlier.filter(line => !/^(?:--\\S+ )*(?:cat|lsf|atmos) /.test(line)).length, [killAt, killWhen] = (process.env.FAKE_KILL || '0:').split(':');
+const kill = when => { if (!['cat', 'lsf'].includes(verb) && Number(killAt) === writesSoFar && killWhen === when) { process.kill(process.ppid, 'SIGKILL'); process.exit(1); } };
+kill('before');
+process.on('exit', () => kill('after'));
+const glob = pattern => new RegExp((pattern.startsWith('/') ? '^' : '(?:^|/)') + pattern.replace(/^\\//, '').replace(/[.+?^\${}()|[\\]\\\\]/g, '\\\\$&')
+  .replace(/\\*\\*/g, '\\0').replace(/\\*/g, '[^/]*').replace(/\\0/g, '.*') + '$');
+const admitted = file => !opts.exclude.some(p => glob(p).test(file)) && (!opts.include.length || opts.include.some(p => glob(p).test(file)));
+const walk = (root, under = '') => !fs.existsSync(root) ? [] : fs.readdirSync(path.join(root, under), {withFileTypes: true})
+  .flatMap(e => e.isDirectory() ? walk(root, path.join(under, e.name)) : [path.join(under, e.name)]);
+const isFile = file => fs.existsSync(file) && fs.statSync(file).isFile();
+const put = (from, to) => { fs.mkdirSync(path.dirname(to), {recursive: true}); fs.copyFileSync(from, to); };
+const target = at(names[0]);
+if (verb === 'cat') {
+  if (!isFile(target)) missing();
+  const bytes = fs.readFileSync(target).subarray(Number(opts.offset || 0));
+  if (process.env.FAKE_SHORT && new RegExp(process.env.FAKE_SHORT).test(argv.join(' '))) { fs.writeSync(1, bytes.subarray(0, bytes.length - 1)); process.exit(1); }
+  fs.writeSync(1, opts.count ? bytes.subarray(0, Number(opts.count)) : bytes);
+} else if (verb === 'lsf') {
+  if (!fs.existsSync(target)) missing();
+  const files = walk(target), dirs = [...new Set(files.filter(f => f.includes('/')).map(f => f.split('/')[0] + '/'))];
+  const found = opts['dirs-only'] ? dirs : files.filter(f => (opts.R || !f.includes('/')) && admitted(f));
+  for (const file of found) console.log(opts.format === 'sp' ? fs.statSync(path.join(target, file)).size + ';' + file : file);
+} else if (verb === 'copyto') {
+  put(target, at(names[1]));
+  if (process.env.FAKE_SPOIL && names[1].endsWith(process.env.FAKE_SPOIL)) fs.appendFileSync(at(names[1]), ' ');
+} else if (verb === 'deletefile') {
+  if (!isFile(target)) process.exit(4);
+  fs.rmSync(target);
+} else if (verb === 'purge') {
+  if (!fs.existsSync(target)) process.exit(3);
+  fs.rmSync(target, {recursive: true});
+} else if (verb === 'delete') {
+  for (const file of walk(target).filter(admitted)) fs.rmSync(path.join(target, file));
+} else if (verb === 'sync') {
+  const to = at(names[1]), source = walk(target).filter(admitted);
+  for (const file of source) put(path.join(target, file), path.join(to, file));
+  for (const file of walk(to).filter(admitted)) if (!source.includes(file)) fs.rmSync(path.join(to, file));
+} else { console.error('fake rclone: unknown verb ' + verb); process.exit(2); }
+`;
+
+// Stand-ins for the private checkout: its Python with the members commands these steps call, and its store module.
+// FAKE_ATMOS is 'before' for a checkout without needs-build and may-publish (argparse exits 2), FAKE_BREAK names one that
+// crashes. With ATMOS_CHECKOUT=<a checkout with data/.venv> the two commands are the real ones.
+const PYTHON = `#!${process.execPath}
+const fs = require('node:fs'), {spawnSync} = require('node:child_process');
+const [, script, command, ...args] = process.argv.slice(2), opt = name => args[args.indexOf(name) + 1];
+if (script !== 'data/fusion_members_daily.py') process.exit(9);
+if (command !== 'plan' && process.env.FAKE_ATMOS === 'before') { console.error('invalid choice: ' + command); process.exit(2); }
+if (!args.includes('--help')) fs.appendFileSync(process.env.FAKE_LOG, 'atmos ' + command + '\\n');
+if (command === 'daily') { fs.appendFileSync(process.env.FAKE_LOG, 'atmos args ' + args.join(' ') + '\\n'); process.exit(0); }
+if (command === 'plan') { console.log(JSON.stringify({ingest: ['cmc_gem_hrdps', 'dwd_icon_eu'], region: ['cmc_gem_hrdps', 'dwd_icon_eu']})); process.exit(0); }
+if (args.includes('--help')) process.exit(0);
+if (process.env.FAKE_BREAK === command) { console.error('crashed'); process.exit(1); }
+if (process.env.ATMOS_CHECKOUT) {
+  const root = process.env.ATMOS_CHECKOUT, done = spawnSync(root + '/data/.venv/bin/python', ['-I', root + '/' + script, command, ...args], {encoding: 'utf8'});
+  process.stdout.write(done.stdout); process.stderr.write(done.stderr); process.exit(done.status);
+}
+const read = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+const old = read(opt('--published'));
+if (command === 'needs-build') console.log(JSON.stringify({build: !old || (old.build?.complete === false && !process.env.FAKE_LATE)}));
+else if (command === 'may-publish') {
+  const fresh = read(opt('--new')), named = index => Object.fromEntries(Object.entries(index.regions).map(([id, {members}]) => [id, members]));
+  const parts = index => !index ? {} : old?.build && fresh.build ? index.build.samples : named(index), now = parts(fresh), had = parts(old);
+  const lost = Object.entries(had).flatMap(([region, members]) => members.filter(m => !(now[region] || []).includes(m)).map(m => [region, m]));
+  console.log(JSON.stringify({publish: !lost.length, lost})); process.exit(lost.length ? 3 : 0);
+} else process.exit(2);
+`;
+const STORE_MODULE = `
+RCLONE = ["rclone"]
+class BudgetStop(Exception): pass
+class Target:
+    def url(self, area): return f"weatherx:private/{area}"
+def target_from_env(): return Target()
+class OpsCounter:
+    def __init__(self, target, day): self.spent = {"classA": 0, "classB": 0}
+    def check(self, cost): pass
+    def save(self): pass
+`;
+
+const md = bytes => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+// One layer file: 80 header bytes (magic, version, header size, region, run and, at byte 60, the build id), then a body.
+function layer(body, region = 'na', run = RUN) {
+  const header = Buffer.alloc(80), build = md(body);
+  header.write('WXMB'); header.writeUInt16LE(1, 4); header.writeUInt16LE(80, 6); header.write(region, 8); header.write(run, 16);
+  Buffer.from(build, 'hex').copy(header, 60);
+  return {build, bytes: Buffer.concat([header, Buffer.from(body)])};
+}
+function membersIndex(run, layers) {
+  const regions = Object.fromEntries(Object.entries(layers).map(([id, {build, bytes}]) =>
+    [id, {key: `layer-${id}.bin`, bytes: bytes.length, buildId: build, members: ['cmc_gem_hrdps']}]));
+  return {schemaVersion: 1, kind: 'weatherx-fusion-members-index', runId: run, buildId: md(run), regions};
+}
+const text = value => `${JSON.stringify(value, null, 1)}\n`;
+
+class Store {
+  constructor(t, {missing = 0} = {}) {
+    this.root = mkdtempSync(join(tmpdir(), 'members-live-'));
+    t.after(() => rmSync(this.root, {recursive: true, force: true}));
+    this.temp = join(this.root, 'temp'); this.bucket = join(this.root, 'bucket'); this.bin = join(this.root, 'bin'); this.missing = missing;
+    for (const dir of [this.temp, this.bucket, this.bin]) mkdirSync(dir);
+    writeFileSync(join(this.bin, 'rclone'), FAKE, {mode: 0o755});
+    mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
+    writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755}); writeFileSync(join(this.temp, 'data/fusion_learned_store.py'), STORE_MODULE);
+  }
+  path(name) { return join(this.bucket, PREFIX, name); }
+  put(name, value) { mkdirSync(dirname(this.path(name)), {recursive: true}); writeFileSync(this.path(name), typeof value === 'object' && !Buffer.isBuffer(value) ? text(value) : value); }
+  get(name) { return existsSync(this.path(name)) ? readFileSync(this.path(name), 'utf8') : null; }
+  names(dir = '', all = []) {
+    for (const entry of existsSync(this.path(dir)) ? readdirSync(this.path(dir), {withFileTypes: true}) : []) {
+      if (entry.isDirectory()) this.names(join(dir, entry.name), all); else all.push(join(dir, entry.name));
+    }
+    return all.sort();
+  }
+  snapshot() { return Object.fromEntries(this.names().map(name => [name, createHash('sha256').update(readFileSync(this.path(name))).digest('hex')])); }
+  liveIndex(run) { this.put('live-index.json', {buildId: md(`tables ${run}`), runs: {ecmwf_ifs: run}, tiles: {count: 1}}); }
+  layers(run, regions = {na: `body ${run}`}) {
+    const built = Object.fromEntries(Object.entries(regions).map(([id, body]) => [id, layer(body, id, run)]));
+    for (const [id, {bytes}] of Object.entries(built)) this.put(`runs/${run}/members/layer-${id}.bin`, bytes);
+    const index = membersIndex(run, built);
+    this.put(`runs/${run}/members/members-index.json`, index);
+    return index;
+  }
+  // One step: its `if` first, then its body under bash -e with the job's and the step's own env.
+  step(job, name, {vars = ON, env = {}, steps = {}, success = true, force = false, ...fake} = {}) {
+    const step = jobs[job].steps.find(entry => entry.name === name);
+    assert.ok(step, `${job}: ${name}`);
+    const fill = value => String(value).replace(/\$\{\{ (.*?) \}\}/g, (_, expression) => evaluate(expression, {vars, steps, success}) ?? '');
+    // GitHub adds success() to an `if` that names no status function
+    const when = step.if === undefined ? 'success()' : step.if.replace(/^\$\{\{ (.*) \}\}$/, '$1');
+    const runs = evaluate(/\b(?:success|cancelled)\(\)/.test(when) ? when : `success() && (${when})`, {vars, steps, success});
+    if (!runs && !force) return {ran: false, code: 0, calls: [], writes: [], log: '', outputs: {}};
+    const log = join(this.root, 'calls'), output = join(this.root, 'output');
+    writeFileSync(log, ''); writeFileSync(output, '');
+    const filled = Object.fromEntries(Object.entries({...jobs[job].env, ...step.env}).map(([key, value]) => [key, fill(value)]));
+    const done = spawnSync('/bin/bash', ['-e', '-c', step.run], {encoding: 'utf8', cwd: this.temp, env: {...filled, RUN_ID: RUN, RUN_DATE: '2026-12-12', GITHUB_WORKSPACE: this.temp, ATMOS_CHECKOUT: process.env.ATMOS_CHECKOUT ?? '', RUNNER_TEMP: this.temp,
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(this.root, 'summary'), PATH: `${this.bin}:${process.env.PATH}`, FAKE_STORE: this.bucket, FAKE_LOG: log,
+      FAKE_MISSING: String(this.missing), FAKE_FAIL: fake.fail ?? '', FAKE_SPOIL: fake.spoil ?? '', FAKE_SHORT: fake.short ?? '', FAKE_ONCE: fake.once ?? '', FAKE_KILL: fake.kill ?? '', ...env}});
+    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => line.replace('--s3-no-check-bucket ', ''));
+    return {ran: true, code: done.status ?? 137, calls, writes: calls.filter(line => !/^(?:cat|lsf|atmos) /.test(line)), log: done.stdout + done.stderr,
+      outputs: Object.fromEntries(readFileSync(output, 'utf8').split('\n').filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2)))};
+  }
+}
+// The few expressions these steps use: vars, secrets (present), step outputs and outcomes, success() and cancelled().
+function evaluate(expression, {vars, steps, success}) {
+  const source = expression.replace(/\b(vars|secrets)\.([A-Z0-9_]+)/g, (_, scope, name) => JSON.stringify(scope === 'vars' ? vars[name] ?? '' : 'present'))
+    .replace(/\bsteps\.(\w+)\.outputs\.(\w+)/g, (_, id, name) => JSON.stringify(steps[id]?.outputs?.[name] ?? ''))
+    .replace(/\bsteps\.(\w+)\.outcome/g, (_, id) => JSON.stringify(steps[id]?.outcome ?? 'skipped'))
+    .replace(/\bsuccess\(\)/g, String(success)).replace(/\bcancelled\(\)/g, 'false');
+  assert.match(source.replace(/"[^"]*"|'[^']*'/g, ''), /^(?:true|false|[!=&|() ])*$/, `unknown expression: ${expression}`);
+  return Function(`return (${source});`)();
+}
+const copyOf = run => `runs/${run}/members/live-members-index.json`;
+const ready = (t, options) => { const store = new Store(t, options); store.liveIndex(RUN); store.layers(RUN, {na: 'north america', eu: 'europe'}); return store; };
+function unchanged(store, result, before, why, code) {
+  assert.deepEqual(store.snapshot(), before, 'nothing on staging changed');
+  assert.deepEqual(result.writes, [], 'no rclone write');
+  assert.match(result.log, why);
+  assert.equal(result.code, code, result.log);
+}
+
+test('with every switch on, the live members index is a byte copy of the checked staging index, and the only write', t => {
+  const store = ready(t), before = store.snapshot(), done = store.step('members', LIVE);
+  assert.equal(done.code, 0, done.log);
+  assert.equal(store.get(copyOf(RUN)), store.get(`runs/${RUN}/members/members-index.json`));
+  assert.equal(done.writes.length, 1); assert.match(done.writes[0], /^copyto .* weatherx:.*\/runs\/2026121200\/members\/live-members-index\.json$/);
+  const after = store.snapshot(); delete after[copyOf(RUN)];
+  assert.deepEqual(after, before);
+  const reads = calls => calls.filter(line => line.startsWith('cat') && line.includes('layer-')).map(line => line.replace(/ weatherx:.*\//, ' '));
+  assert.deepEqual(reads(done.calls), ['cat --count 80 layer-eu.bin', 'cat --count 80 layer-na.bin', 'cat --offset 80 layer-eu.bin', 'cat --offset 80 layer-na.bin'],
+    'the headers, then each body once');
+  // the next slot finds it there and writes nothing
+  const again = store.step('members', LIVE);
+  assert.equal(again.code, 0); assert.deepEqual(again.writes, []); assert.match(again.log, /already has this live members index; nothing written/);
+  assert.deepEqual(reads(again.calls), ['cat --count 80 layer-eu.bin', 'cat --count 80 layer-na.bin'], 'no body is read again');
+});
+
+test('only the exact value 1 of the live members switch starts the step, and its first line stops a forced start', t => {
+  for (const value of [undefined, '', '0', 'true', '1 ', '11']) {
+    const store = ready(t), before = store.snapshot(), vars = {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: value};
+    assert.equal(store.step('members', LIVE, {vars}).ran, false, `started with ${value}`);
+    const forced = store.step('members', LIVE, {vars, force: true});
+    assert.equal(forced.code, 1); assert.deepEqual(forced.calls, [], 'the switch is tested before anything is read');
+    assert.deepEqual(store.snapshot(), before);
+  }
+});
+
+test('the step needs the three switches under it, and says which one is off', t => {
+  for (const name of ['FUSION_MEMBERS_LAYER', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_LEARNED_LIVE_SERVE']) for (const value of ['', '0', 'true']) {
+    const store = ready(t), before = store.snapshot(), done = store.step('members', LIVE, {vars: {...ON, [name]: value}});
+    unchanged(store, done, before, new RegExp(`also needs ${name}=1`), 1);
+    assert.deepEqual(done.calls, []);
+  }
+  const store = ready(t), before = store.snapshot();
+  unchanged(store, store.step('members', LIVE, {env: {HAVE_STAGING_KEY: 'false'}}), before, /staging data bucket\) are not set/, 1);
+  unchanged(store, store.step('members', LIVE, {env: {RUN_ID: '2026121212'}}), before, /is not a 00 UTC run id/, 1);
+});
+
+test('a live index that is missing, unreadable, or names another run gives no copy', t => {
+  for (const missing of [0, 3, 4]) {
+    const store = ready(t, {missing}); rmSync(store.path('live-index.json'));
+    unchanged(store, store.step('members', LIVE), store.snapshot(), /There is no live index/, 0);
+  }
+  const store = ready(t), before = store.snapshot();
+  unchanged(store, store.step('members', LIVE, {fail: 'live-index'}), before, /the live index could not be read \(rclone exit 1\)/, 1);
+  for (const run of [YESTERDAY, null]) {
+    const other = ready(t); other.liveIndex(run);
+    unchanged(other, other.step('members', LIVE), other.snapshot(), new RegExp(`The live index names run ${run}, not ${RUN}`), 0);
+  }
+  const broken = ready(t); broken.put('live-index.json', 'not json');
+  unchanged(broken, broken.step('members', LIVE), broken.snapshot(), /the live index is not JSON/, 1);
+});
+
+test('a staging members index that is missing, unreadable, of another run, or describes no servable layer gives no copy', t => {
+  const name = `runs/${RUN}/members/members-index.json`;
+  for (const missing of [0, 3, 4]) {
+    const store = ready(t, {missing}); rmSync(store.path(name));
+    unchanged(store, store.step('members', LIVE), store.snapshot(), /Staging has no members layer of run 2026121200/, 0);
+  }
+  const store = ready(t), before = store.snapshot();
+  unchanged(store, store.step('members', LIVE, {fail: 'cat .*members-index'}), before, /the staging members index could not be read \(rclone exit 1\)/, 1);
+  const spoil = (change, why) => {
+    const bad = ready(t), index = JSON.parse(bad.get(name)); change(index); bad.put(name, index);
+    unchanged(bad, bad.step('members', LIVE), bad.snapshot(), why, 1);
+  };
+  spoil(index => { index.runId = YESTERDAY; }, /does not name run 2026121200/);
+  spoil(index => { delete index.runId; }, /does not name run 2026121200/);
+  const shape = /lists no region, or a layer without its own name or build id/;
+  spoil(index => { index.regions = {}; }, shape);
+  spoil(index => { delete index.regions; }, shape);
+  spoil(index => { index.regions.na.key = 'layer-eu.bin'; }, shape);
+  spoil(index => { index.regions['../na'] = {...index.regions.na, key: 'layer-../na.bin'}; }, shape);
+  spoil(index => { index.regions.na.buildId = ''; }, shape);
+  spoil(index => { delete index.regions.eu.buildId; }, shape);
+  const kind = /is not a members index of schema version 1/;
+  for (const version of [2, 0, '1', null]) spoil(index => { index.schemaVersion = version; }, kind);
+  spoil(index => { delete index.schemaVersion; }, kind);
+  spoil(index => { index.kind = 'weatherx-fusion-learned-index'; }, kind);
+  spoil(index => { delete index.kind; }, kind);
+  // the live Worker answers 502 for an index over 8 KiB; one of exactly 8 KiB is served, and so it is copied
+  for (const [size, code] of [[8192, 0], [8193, 1]]) {
+    const store = ready(t), index = store.get(name); store.put(name, index + ' '.repeat(size - index.length));
+    const before = store.snapshot(), done = store.step('members', LIVE);
+    if (code) unchanged(store, done, before, /is over the 8192 bytes the live Worker serves/, 1);
+    else { assert.equal(done.code, 0, done.log); assert.equal(store.get(copyOf(RUN)).length, 8192); }
+  }
+});
+
+test('a layer of another size, another build, missing or not in the index gives no copy', t => {
+  const name = `runs/${RUN}/members/members-index.json`, bin = region => `runs/${RUN}/members/layer-${region}.bin`, sizes = /the layers of run 2026121200 .* are not the index's/;
+  const bad = (change, why) => { const store = ready(t); change(store); unchanged(store, store.step('members', LIVE), store.snapshot(), why, 1); };
+  const edit = (store, change) => { const index = JSON.parse(store.get(name)); change(index); store.put(name, index); };
+  bad(store => edit(store, index => { index.regions.na.bytes += 1; }), sizes);
+  bad(store => store.put(bin('eu'), Buffer.concat([readFileSync(store.path(bin('eu'))), Buffer.from('x')])), sizes);
+  bad(store => rmSync(store.path(bin('eu'))), sizes);
+  bad(store => store.put(bin('as'), 'a layer nobody lists'), sizes);
+  // the same size but another build: in the index, or in the header of a layer (of either region)
+  bad(store => edit(store, index => { index.regions.na.buildId = md('another build'); }), /layer-na\.bin of run 2026121200 is not the build the index names/);
+  bad(store => store.put(bin('eu'), layer('EUROPE', 'eu').bytes), /layer-eu\.bin of run 2026121200 is not the build the index names/);
+  const store = ready(t), before = store.snapshot();
+  const unread = store.step('members', LIVE, {fail: 'count 80'});
+  assert.equal(unread.code, 1); assert.deepEqual(store.snapshot(), before);
+});
+
+test('a layer whose header is of another run, region, format or version gives no copy, though its build id and size are right', t => {
+  const bin = region => `runs/${RUN}/members/layer-${region}.bin`;
+  const bad = (region, change) => {
+    const store = ready(t), bytes = readFileSync(store.path(bin(region))); change(bytes); store.put(bin(region), bytes);
+    const done = store.step('members', LIVE);
+    unchanged(store, done, store.snapshot(), new RegExp(`the header of layer-${region}\\.bin is not one of region ${region} and run ${RUN}`), 1);
+  };
+  for (const region of ['na', 'eu']) {
+    bad(region, bytes => bytes.write(YESTERDAY, 16));
+    bad(region, bytes => bytes.write(region === 'na' ? 'eu' : 'na', 8));
+    bad(region, bytes => bytes.write('na2', 8));
+    bad(region, bytes => bytes.write('WXMC', 0));
+    bad(region, bytes => bytes.writeUInt16LE(2, 4));
+    bad(region, bytes => bytes.writeUInt16LE(96, 6));
+    bad(region, bytes => bytes.fill(0, 0, 26));
+  }
+});
+
+test('a layer whose body is not the build its header and the index name gives no copy, nor does a body that cannot be read whole', t => {
+  const bin = region => `runs/${RUN}/members/layer-${region}.bin`, why = region => new RegExp(`the body of layer-${region}\\.bin of run ${RUN}, as read, is not the build the index names`);
+  for (const region of ['na', 'eu']) for (const at of [80, -1]) {                             // the first and the last byte of the body
+    const store = ready(t), bytes = readFileSync(store.path(bin(region))); bytes[at < 0 ? bytes.length + at : at] ^= 1; store.put(bin(region), bytes);
+    unchanged(store, store.step('members', LIVE), store.snapshot(), why(region), 1);
+  }
+  const store = ready(t), before = store.snapshot();
+  unchanged(store, store.step('members', LIVE, {fail: 'offset 80 .*layer-na'}), before, why('na'), 1);
+  unchanged(store, store.step('members', LIVE, {short: 'offset 80 .*layer-na'}), before, why('na'), 1);
+});
+
+test('a copy that does not read back the same is removed again and the step fails', t => {
+  const store = ready(t), before = store.snapshot(), done = store.step('members', LIVE, {spoil: 'live-members-index.json'});
+  assert.equal(done.code, 1); assert.match(done.log, /does not read back as written; it is removed again/);
+  assert.deepEqual(done.writes.map(line => line.split(' ')[0]), ['copyto', 'deletefile']);
+  assert.deepEqual(store.snapshot(), before, 'the run has no live members index');
+});
+
+// The members job from its staging question to its end; what Python would do between them is given as outputs.
+function membersJob(store, {vars = ON, layer = false, failed = false, issued = 'true'} = {}) {
+  const steps = {issued: {outputs: {exists: issued}}};
+  const has = store.step('members', SERVED, {vars, steps});
+  steps.served = {outputs: has.outputs};
+  steps.todo = {outputs: has.ran ? {layer: String(has.outputs.has !== 'true' && layer), work: String(layer)} : {}};
+  steps.daily = {outcome: failed ? 'failure' : layer ? 'success' : 'skipped'};
+  const results = {has};
+  let success = !failed;
+  for (const [key, name] of [['fuller', FULLER], ['serve', SERVE_LAYER], ['live', LIVE], ['withdraw', WITHDRAW]]) {
+    results[key] = store.step('members', name, {vars, steps, success});
+    if (key === 'fuller') steps.fuller = {outputs: results.fuller.outputs};
+    success = success && results[key].code === 0;
+  }
+  return results;
+}
+function build(store, run, regions) {
+  const dir = join(store.temp, 'members/out', run, 'members'); mkdirSync(dir, {recursive: true});
+  const built = Object.fromEntries(Object.entries(regions).map(([id, body]) => [id, layer(body, id, run)]));
+  for (const [id, {bytes}] of Object.entries(built)) writeFileSync(join(dir, `layer-${id}.bin`), bytes);
+  writeFileSync(join(dir, 'members-index.json'), text(membersIndex(run, built)));
+}
+
+test('the live index may move after the layer was served: the copy follows at the next members run, with nothing left to build', t => {
+  const store = new Store(t); store.liveIndex(YESTERDAY);
+  build(store, RUN, {na: 'north america'});
+  const first = membersJob(store, {layer: true});
+  assert.equal(first.serve.ran, true); assert.equal(first.serve.code, 0, first.serve.log);
+  assert.equal(first.live.ran, true); assert.match(first.live.log, /names run 2026121100, not 2026121200/);
+  assert.equal(store.get(copyOf(RUN)), null, 'no copy before the live index names the run: the live Worker answers 404');
+  store.liveIndex(RUN);
+  const second = membersJob(store);
+  assert.equal(second.has.outputs.has, 'true'); assert.equal(second.serve.ran, false, 'nothing to serve');
+  assert.equal(second.live.code, 0, second.live.log); assert.deepEqual(second.live.writes.length, 1);
+  assert.equal(store.get(copyOf(RUN)), store.get(`runs/${RUN}/members/members-index.json`));
+  assert.equal(second.withdraw.ran, false);
+});
+
+test('the copy also follows when an earlier step of the members job failed, or the issue could not be asked about', t => {
+  for (const options of [{failed: true}, {issued: 'false'}, {issued: ''}]) {
+    const store = ready(t), done = membersJob(store, options);
+    assert.equal(done.live.ran, true); assert.equal(done.live.code, 0, done.live.log);
+    assert.notEqual(store.get(copyOf(RUN)), null);
+  }
+});
+
+test('a layer built again for the same run replaces the copy; a rebuild that stops half way gives no new copy', t => {
+  const store = ready(t); store.step('members', LIVE);
+  const first = store.get(copyOf(RUN));
+  build(store, RUN, {na: 'North America', eu: 'Europe'});
+  rmSync(store.path(`runs/${RUN}/members/members-index.json`));                            // staging no longer has the run's index
+  const stopped = store.step('members', SERVE_LAYER, {steps: {served: {outputs: {publish: 'true'}}, todo: {outputs: {layer: 'true'}}, daily: {outcome: 'success'}, fuller: {outputs: {publish: 'true'}}}, fail: 'copyto .*members-index'});
+  assert.equal(stopped.code, 1);
+  assert.match(store.step('members', LIVE).log, /Staging has no members layer/);
+  assert.equal(store.get(copyOf(RUN)), first, 'the older copy names a build whose layer header no longer matches: the card refuses it');
+  const done = membersJob(store, {layer: true});
+  assert.equal(done.live.code, 0, done.live.log);
+  assert.notEqual(store.get(copyOf(RUN)), first);
+  assert.equal(store.get(copyOf(RUN)), store.get(`runs/${RUN}/members/members-index.json`));
+});
+
+// One slot of the members job with every step that decides something run for real; only the build itself is given:
+// `regions` {id: {body, members}} of what would be built, null for no layer at all. `marked` false: an index as before.
+const WHOLE = {na: {body: 'north america', members: ['cmc_gem_hrdps']}, eu: {body: 'europe', members: ['dwd_icon_eu']}};
+const PART = {eu: WHOLE.eu};
+function slot(store, regions, {marked = true, vars = ON, env = {}, serve = {}, ...fake} = {}) {
+  const steps = {issued: {outputs: {exists: 'true'}}}, results = {};
+  let success = true;
+  const run = (key, name, extra = {}) => {
+    const done = results[key] = store.step('members', name, {vars, steps, success, ...extra, env: {...env, ...extra.env}});
+    steps[key] = {outputs: done.outputs, outcome: !done.ran ? 'skipped' : done.code ? 'failure' : 'success'}; success = success && done.code === 0;
+  };
+  rmSync(join(store.temp, 'members'), {recursive: true, force: true});
+  run('served', SERVED, fake); run('todo', TODO);
+  results.built = success && steps.todo.outputs.layer === 'true';
+  steps.daily = {outcome: success && steps.todo.outputs.work === 'true' ? 'success' : 'skipped'};
+  if (results.built && regions) {
+    build(store, RUN, Object.fromEntries(Object.entries(regions).map(([id, {body}]) => [id, body])));
+    const file = join(store.temp, 'members/out', RUN, 'members/members-index.json'), index = JSON.parse(readFileSync(file, 'utf8'));
+    for (const [id, {members}] of Object.entries(regions)) index.regions[id].members = members;
+    if (marked) index.build = record(regions);
+    writeFileSync(file, text(index));
+  }
+  run('fuller', FULLER); run('serve', SERVE_LAYER, serve); run('live', LIVE);
+  return results;
+}
+function record(regions) {
+  const plan = Object.entries(WHOLE).flatMap(([region, {members}]) => members.map(member => ({region, member})));
+  const missing = plan.filter(({region, member}) => !regions[region]?.members.includes(member)).map(entry => ({...entry, why: 'error'}));
+  return {complete: !missing.length, members: Object.fromEntries(plan.map(({member}) => [member, 'ok'])),
+    samples: Object.fromEntries(Object.entries(regions).map(([id, {members}]) => [id, members])), missing};
+}
+const indexName = `runs/${RUN}/members/members-index.json`;
+const published = store => Object.keys(JSON.parse(store.get(indexName)).regions).sort();
+const first = (t, regions, options) => { const store = new Store(t, options); store.liveIndex(RUN); assert.equal(slot(store, regions).live.code, 0); return store; };
+
+test('a run whose published index is incomplete is built again at a later slot, and the live copy follows in the same job', t => {
+  for (const missing of [0, 3, 4]) {
+    const store = first(t, PART, {missing});
+    assert.deepEqual(published(store), ['eu'], 'a partial build is published');
+    assert.equal(store.get(copyOf(RUN)), store.get(indexName));
+    const again = slot(store, WHOLE);
+    assert.equal(again.built, true); assert.match(again.todo.log, /incomplete; it is built again/);
+    assert.deepEqual(published(store), ['eu', 'na']);
+    assert.equal(again.live.code, 0, again.live.log); assert.equal(store.get(copyOf(RUN)), store.get(indexName), 'the live copy is the new index');
+    const before = store.snapshot(), last = slot(store, WHOLE);
+    assert.equal(last.built, false, 'a complete one is not built again'); assert.deepEqual(store.snapshot(), before);
+    assert.equal(last.fuller.ran, false); assert.equal(last.serve.ran, false);
+  }
+});
+
+test('a poorer build never replaces a fuller one; one that is as complete does', t => {
+  const two = {...PART, eu: {body: 'europe with two', members: ['dwd_icon_eu', 'metno_nordic_pp']}};
+  for (const [had, now] of [[two, PART], [two, {na: WHOLE.na}], [PART, {na: WHOLE.na}], [PART, {eu: {body: 'other', members: ['metno_nordic_pp']}, na: WHOLE.na}]]) {
+    const store = first(t, had), before = store.snapshot(), done = slot(store, now);
+    assert.equal(done.built, true); assert.equal(done.fuller.code, 0, done.fuller.log); assert.match(done.fuller.log, /the published one stays/);
+    assert.equal(done.serve.ran, false); assert.equal(done.live.code, 0, done.live.log); assert.deepEqual(store.snapshot(), before);
+  }
+  const store = first(t, PART), done = slot(store, {eu: {body: 'europe, newer', members: ['dwd_icon_eu']}});
+  assert.equal(done.serve.ran, true); assert.equal(store.get(copyOf(RUN)), store.get(indexName));
+  assert.equal(JSON.parse(store.get(indexName)).regions.eu.buildId, layer('europe, newer', 'eu').build);
+  const none = first(t, PART), same = none.snapshot(), nothing = slot(none, null);                      // the rebuild made no layer at all
+  assert.equal(nothing.serve.code, 0); assert.match(nothing.serve.log, /nothing served/); assert.deepEqual(none.snapshot(), same);
+});
+
+test('an index that does not say whether it is complete, or an atmos without the two commands, is treated as before', t => {
+  for (const [marked, atmos] of [[false, ''], [false, 'before'], [true, 'before']]) {
+    const store = new Store(t), env = {FAKE_ATMOS: atmos}; store.liveIndex(RUN);
+    const built = slot(store, PART, {marked, env});
+    assert.equal(built.built, true); assert.equal(built.serve.code, 0, built.serve.log); assert.deepEqual(published(store), ['eu'], 'no index yet: built and published');
+    const before = store.snapshot(), again = slot(store, WHOLE, {marked, env});
+    assert.equal(again.todo.code, 0, again.todo.log); assert.doesNotMatch(again.todo.log, /::warning::/); assert.equal(again.built, false, 'the run is on staging: not built again'); assert.deepEqual(store.snapshot(), before);
+    assert.equal(again.live.code, 0);
+  }
+  const other = new Store(t); other.put(indexName, {...membersIndex(YESTERDAY, {}), runId: YESTERDAY});   // an index of another run counts as none
+  assert.equal(slot(other, WHOLE, {env: {FAKE_ATMOS: 'before'}}).serve.code, 0); assert.deepEqual(published(other), ['eu', 'na']);
+});
+
+test('a published index that cannot be read is not taken for an absent one: nothing is built or published, the ingest goes on', t => {
+  for (const fake of [{fail: 'cat .*members-index'}, {short: 'cat .*members-index'}]) {
+    const store = first(t, PART), before = store.snapshot(), done = slot(store, WHOLE, fake);
+    assert.equal(done.served.code, 0); assert.match(done.served.log, /could not be read \(rclone exit 1\)/); assert.equal(done.served.outputs.has, 'true');
+    assert.equal(done.todo.outputs.ingest, 'true'); assert.equal(done.built, false); assert.doesNotMatch(done.todo.calls.join('\n'), /needs-build/);
+    assert.deepEqual(store.snapshot(), before);
+    assert.equal(slot(store, WHOLE).serve.code, 0); assert.deepEqual(published(store), ['eu', 'na'], 'the next slot brings it');
+  }
+});
+
+test('a command that crashes changes nothing on staging: no rebuild without an answer, no publishing without one', t => {
+  const store = first(t, PART), before = store.snapshot();
+  const asked = slot(store, WHOLE, {env: {FAKE_BREAK: 'needs-build'}});
+  assert.equal(asked.todo.code, 0); assert.match(asked.todo.log, /needs-build failed/); assert.equal(asked.built, false); assert.deepEqual(store.snapshot(), before);
+  const compared = slot(store, WHOLE, {env: {FAKE_BREAK: 'may-publish'}});
+  assert.equal(compared.fuller.code, 1); assert.match(compared.fuller.log, /may-publish failed \(exit 1\); nothing is published/);
+  assert.equal(compared.serve.ran, false); assert.equal(compared.live.code, 0, 'the live copy of the older build stays'); assert.deepEqual(store.snapshot(), before);
+});
+
+// What a reader finds: the index on staging, if there is one, lists exactly the layers beside it and each is the listed
+// build; and whatever the live copy still names is either that very build or a layer whose header tells the card (which
+// compares it with the index, and ties every row it reads to that header) to show the learned value alone.
+function trusted(store, why) {
+  const files = store.names(`runs/${RUN}/members`).filter(name => /layer-[a-z]+\.bin$/.test(name)).map(name => name.replace(/.*layer-(.*)\.bin/, '$1')).sort();
+  const holds = (region, {buildId}) => {
+    if (!files.includes(region)) return false;
+    const bytes = readFileSync(store.path(`runs/${RUN}/members/layer-${region}.bin`)), named = bytes.subarray(60, 76).toString('hex');
+    assert.equal(named, md(bytes.subarray(80)), `${why}: the header of ${region} is its body's`);
+    return named === buildId;
+  };
+  const index = store.get(indexName);
+  if (index) {
+    const {regions} = JSON.parse(index);
+    assert.deepEqual(files, Object.keys(regions).sort(), `${why}: the index lists the layers there are`);
+    for (const [region, entry] of Object.entries(regions)) assert.ok(holds(region, entry), `${why}: ${region} is the build the index names`);
+  }
+  const copy = store.get(copyOf(RUN));
+  return {index: index !== null, live: copy ? Object.entries(JSON.parse(copy).regions).filter(([region, entry]) => holds(region, entry)).map(([region]) => region).sort() : []};
+}
+const NEWER = {na: WHOLE.na, eu: {body: 'europe, newer', members: ['dwd_icon_eu']}}, LATER = {eu: {body: 'europe, later', members: ['dwd_icon_eu']}};
+
+test('a stop between the layers leaves no index: the run is built again, also past the hour after which nothing more is waited for', t => {
+  const store = first(t, PART), copy = store.get(copyOf(RUN));
+  const stopped = slot(store, NEWER, {serve: {fail: 'copyto .*layer-na'}});
+  assert.equal(stopped.serve.code, 1); assert.equal(store.get(indexName), null);
+  assert.equal(stopped.live.code, 0); assert.match(stopped.live.log, /Staging has no members layer of run/);
+  assert.equal(store.get(copyOf(RUN)), copy); assert.deepEqual(trusted(store, 'stopped'), {index: false, live: []}, 'the older live copy names a layer that is gone');
+  const next = slot(store, NEWER, {env: {FAKE_LATE: '1'}});
+  assert.equal(next.built, true); assert.doesNotMatch(next.todo.calls.join('\n'), /needs-build/, 'there is no index to ask about');
+  assert.equal(next.live.code, 0, next.live.log); assert.deepEqual(trusted(store, 'mended'), {index: true, live: ['eu', 'na']});
+});
+
+test('after a stop the next build is published even if it is poorer: the fuller one is no longer there to protect', t => {
+  const two = {eu: {body: 'europe with two', members: ['dwd_icon_eu', 'metno_nordic_pp']}}, store = first(t, two);
+  assert.equal(slot(store, {...two, eu: {...two.eu, body: 'again'}, na: WHOLE.na}, {serve: {fail: 'copyto .*layer-na'}}).serve.code, 1);
+  const next = slot(store, PART);
+  assert.equal(next.fuller.outputs.publish, 'true'); assert.equal(next.serve.code, 0, next.serve.log); assert.equal(next.live.code, 0, next.live.log);
+  assert.deepEqual(trusted(store, 'poorer'), {index: true, live: ['eu']}); assert.equal(store.get(copyOf(RUN)), store.get(indexName));
+});
+
+test('a layer the new index does not list is removed, so a partial build after a stop reaches the live site', t => {
+  const store = first(t, PART);
+  assert.equal(slot(store, NEWER, {serve: {fail: 'copyto .*members-index'}}).serve.code, 1);
+  assert.ok(store.get(`runs/${RUN}/members/layer-na.bin`)); assert.equal(store.get(indexName), null);
+  store.put(`runs/${RUN}/members/layer-na.bin.old`, 'not a layer name');
+  for (const regions of [LATER, PART]) {
+    const next = slot(store, regions);
+    assert.equal(next.serve.code, 0, next.serve.log); assert.equal(next.live.code, 0, next.live.log); assert.deepEqual(published(store), ['eu']);
+    assert.equal(store.get(`runs/${RUN}/members/layer-na.bin`), null); assert.deepEqual(trusted(store, 'partial'), {index: true, live: ['eu']});
+  }
+  assert.ok(store.get(`runs/${RUN}/members/layer-na.bin.old`), 'nothing but layer files is removed');
+});
+
+test('killed at any point of the publishing, staging never has an index of layers that are gone, and the next slot repairs it', t => {
+  // before: two layers published and one nobody lists, so that every kind of write happens; then a rebuild of one of them
+  const before = first(t, PART); before.put(`runs/${RUN}/members/layer-as.bin`, layer('asia', 'as').bytes);
+  const start = () => { const store = new Store(t); cpSync(before.bucket, store.bucket, {recursive: true}); return store; };
+  const whole = slot(start(), NEWER), writes = whole.serve.writes.map(line => line.replace(/ .*\//, ' '));
+  assert.deepEqual(writes, ['deletefile members-index.json', 'copyto layer-eu.bin', 'copyto layer-na.bin', 'deletefile layer-as.bin', 'copyto members-index.json'],
+    'the old index first, the new one last');
+  for (let n = 1; n <= writes.length; n++) for (const when of ['before', 'after']) for (const [name, then] of [['the same', NEWER], ['a poorer', LATER]]) {
+    const why = `killed ${when} write ${n}, then ${name} build`, store = start();
+    assert.equal(slot(store, NEWER, {serve: {kill: `${n}:${when}`}}).serve.code, 137, why);
+    if (n === 1 && when === 'before') rmSync(store.path(`runs/${RUN}/members/layer-as.bin`));            // nothing had changed yet
+    const left = trusted(store, why), done = n === writes.length && when === 'after';
+    assert.equal(left.index, done || (n === 1 && when === 'before'), why);
+    const next = slot(store, then, {env: {FAKE_LATE: '1'}});
+    if (!left.index) assert.equal(next.built, true, why);
+    assert.equal(next.live.code, 0, `${why}: ${next.live.log}`);
+    const after = trusted(store, why);
+    assert.equal(after.index, true, why); assert.deepEqual(after.live, published(store), why); assert.equal(store.get(copyOf(RUN)), store.get(indexName), why);
+  }
+});
+
+test('a rebuild that gained nothing writes nothing, so a failed upload cannot cost the layer that is there', t => {
+  const store = first(t, PART), before = store.snapshot(), again = slot(store, PART, {serve: {fail: 'copyto|deletefile'}});
+  assert.equal(again.built, true); assert.equal(again.fuller.outputs.publish, 'true'); assert.equal(again.serve.ran, true); assert.equal(again.serve.code, 0, again.serve.log);
+  assert.deepEqual(again.serve.writes, []); assert.match(again.serve.log, /::notice::Staging already has exactly this members layer of run 2026121200/);
+  assert.deepEqual(again.live.writes, []); assert.deepEqual(store.snapshot(), before);
+  // the live step still runs after it, and makes its copy when that is missing
+  rmSync(store.path(copyOf(RUN)));
+  const copied = slot(store, PART);
+  assert.deepEqual(copied.serve.writes, []); assert.equal(copied.live.writes.length, 1); assert.deepEqual(store.snapshot(), before);
+});
+
+test('an equal index whose layers are not all in place is repaired, and one differing byte is served as usual', t => {
+  const both = {na: {body: 'north america', members: []}, eu: WHOLE.eu}, bin = region => `runs/${RUN}/members/layer-${region}.bin`;      // na lacks its member: incomplete
+  const foreign = layer('EUROPE', 'eu').bytes;
+  for (const [why, spoil] of [['missing', store => rmSync(store.path(bin('eu')))], ['another build', store => store.put(bin('eu'), foreign)],
+    ['another size', store => store.put(bin('na'), Buffer.concat([readFileSync(store.path(bin('na'))), Buffer.from('x')]))], ['one too many', store => store.put(bin('as'), layer('asia', 'as').bytes)]]) {
+    const store = first(t, both), before = store.snapshot(); spoil(store);
+    assert.notDeepEqual(store.snapshot(), before);
+    const done = slot(store, both);
+    assert.equal(done.serve.code, 0, done.serve.log); assert.doesNotMatch(done.serve.log, /already has exactly/, why);
+    assert.match(done.serve.writes[0], /^deletefile .*members-index\.json$/, why); assert.deepEqual(store.snapshot(), before, why); assert.equal(done.live.code, 0, why);
+  }
+  const store = first(t, both), old = store.get(indexName); store.put(indexName, `${old} `);
+  const done = slot(store, both);
+  assert.deepEqual(done.serve.writes.map(line => line.replace(/ .*\//, ' ')), ['deletefile members-index.json', 'copyto layer-eu.bin', 'copyto layer-na.bin', 'copyto members-index.json']);
+  assert.equal(store.get(indexName), old); assert.equal(store.get(copyOf(RUN)), old);
+});
+
+test('an equal index whose layer list or header cannot be read stops with an error and removes nothing', t => {
+  const store = first(t, PART), before = store.snapshot();
+  for (const [fail, what] of [['lsf .*--format sp .*/members/$', 'the list of its layers'], ['cat --count 80 .*/layer-', 'the header of layer-[a-z]+\\.bin']]) {
+    const done = slot(store, PART, {serve: {fail}});
+    assert.equal(done.serve.code, 1, done.serve.log); assert.match(done.serve.log, new RegExp(`::error::the index of run ${RUN} is unchanged, but ${what} on staging could not be read`));
+    assert.deepEqual(done.serve.writes, []); assert.deepEqual(store.snapshot(), before);
+  }
+});
+
+test('one failed upload is tried once more; an index that cannot be removed stops the step before a layer is touched', t => {
+  for (const once of ['copyto .*layer-na', 'copyto .*layer-eu', 'copyto .*members-index']) {
+    const store = first(t, PART), done = slot(store, NEWER, {serve: {once}});
+    assert.equal(done.serve.code, 0, done.serve.log); assert.equal(done.serve.writes.filter(line => new RegExp(once).test(line)).length, 2); assert.equal(done.live.code, 0);
+    assert.deepEqual(trusted(store, once), {index: true, live: ['eu', 'na']});
+  }
+  const store = first(t, PART), before = store.snapshot(), stuck = slot(store, NEWER, {serve: {fail: 'deletefile'}});
+  assert.equal(stuck.serve.code, 1); assert.match(stuck.serve.log, /could not be removed \(rclone exit 1\); its layers stay as they are/); assert.deepEqual(store.snapshot(), before);
+  const listing = first(t, PART), unlisted = slot(listing, NEWER, {serve: {fail: 'lsf --files-only'}});
+  assert.equal(unlisted.serve.code, 1); assert.deepEqual(trusted(listing, 'unlisted'), {index: false, live: []});
+});
+
+test('when the learned state cannot be restored the members are still ingested, without a layer', t => {
+  const name = 'Ingest each scheduled member and build the layer when needed (on the runner)', pull = jobs.members.steps.find(({id}) => id === 'pull');
+  assert.equal(pull['continue-on-error'], true, 'the job goes on after it');
+  for (const [layerWanted, pulled, flag, warns] of [['true', 'success', false, false], ['true', 'failure', true, true], ['false', 'skipped', true, false]]) {
+    const store = first(t, PART); mkdirSync(join(store.temp, 'members'), {recursive: true});
+    const done = store.step('members', name, {steps: {todo: {outputs: {layer: layerWanted}}, pull: {outcome: pulled}, pullm: {outcome: 'success'}}});
+    assert.equal(done.ran, true); assert.equal(done.code, 0, done.log);
+    assert.equal(/^atmos args .*--no-layer$/m.test(done.calls.join('\n')), flag); assert.equal(/::warning::the learned state could not be restored/.test(done.log), warns);
+  }
+  const store = first(t, PART);
+  assert.equal(store.step('members', name, {steps: {todo: {outputs: {layer: 'true'}}, pull: {outcome: 'success'}, pullm: {outcome: 'failure'}}}).ran, false);
+});
+
+test('with the publish switch off nothing is asked about a published index, and nothing is published', t => {
+  const store = first(t, PART), before = store.snapshot(), done = slot(store, WHOLE, {vars: {...ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}});
+  assert.deepEqual(done.served.calls, []); assert.doesNotMatch(done.todo.calls.join('\n'), /needs-build/);
+  assert.equal(done.fuller.ran, false); assert.equal(done.serve.ran, false); assert.deepEqual(store.snapshot(), before);
+});
+
+test('any of the four switches off: the serve job and the members job each remove every live copy and nothing else', t => {
+  for (const job of ['serve', 'members']) for (const missing of [0, 3]) for (const off of [{FUSION_MEMBERS_LAYER_LIVE_SERVE: ''}, {FUSION_MEMBERS_LAYER_LIVE_SERVE: '0'},
+    {FUSION_MEMBERS_LAYER_LIVE_SERVE: 'true'}, {FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}, {FUSION_MEMBERS_LAYER_STAGING_SERVE: 'true'}, {FUSION_MEMBERS_LAYER: ''}, {FUSION_MEMBERS_LAYER: 'true'},
+    {FUSION_LEARNED_LIVE_SERVE: ''}, {FUSION_LEARNED_LIVE_SERVE: '0'}]) {
+    const store = ready(t, {missing}), vars = {...ON, ...off}; store.layers(OLD); store.put(`runs/${RUN}/tile-1-1.bin.gz`, 'tile');
+    const before = store.snapshot();
+    for (const run of [RUN, OLD, '2026113000']) store.put(copyOf(run), 'a live copy');
+    for (const success of [true, false]) {                                                  // also after a step before it failed
+      const done = store.step(job, WITHDRAW, {vars, success});
+      assert.equal(done.ran, true); assert.equal(done.code, 0, done.log);
+      assert.equal(done.writes.length, success ? 3 : 0);
+      assert.deepEqual(store.snapshot(), before);
+    }
+    const empty = new Store(t, {missing});
+    assert.equal(empty.step(job, WITHDRAW, {vars}).code, 0, 'no run folder at all');
+    const failed = store.step(job, WITHDRAW, {vars, fail: '^\\S+ lsf'});
+    assert.equal(failed.code, 1); assert.match(failed.log, /could not be listed \(rclone exit 1\); the live members indexes are not withdrawn/);
+  }
+  for (const job of ['serve', 'members']) {
+    const store = ready(t); store.put(copyOf(RUN), 'a live copy');
+    assert.equal(store.step(job, WITHDRAW).ran, false, 'all four switches on: nothing is withdrawn');
+    const forced = store.step(job, WITHDRAW, {force: true});
+    assert.equal(forced.code, 1); assert.deepEqual(forced.calls, []);
+  }
+});
+
+test('with FUSION_MEMBERS_LAYER off the members job never starts, and serve alone takes the live copies away', t => {
+  assert.match(jobs.members.if, /vars\.FUSION_MEMBERS_LAYER == '1' && /); assert.doesNotMatch(jobs.serve.if, /FUSION_MEMBERS_LAYER/);
+  const store = ready(t), before = store.snapshot();
+  assert.equal(store.step('members', LIVE).code, 0); assert.notEqual(store.get(copyOf(RUN)), null);
+  const done = store.step('serve', WITHDRAW, {vars: {...ON, FUSION_MEMBERS_LAYER: ''}});
+  assert.equal(done.ran, true); assert.equal(done.code, 0, done.log); assert.match(done.log, /^::notice::withdrawn: the live members index of run 2026121200$/m);
+  assert.deepEqual(store.snapshot(), before, 'the staging layer stays');
+});
+
+test('a live copy that cannot be deleted never keeps the others: newest first, all tried, the one left is named and the step fails', t => {
+  const runs = [RUN, YESTERDAY, OLD];
+  for (const job of ['serve', 'members']) for (const stuck of [[OLD], [RUN], [RUN, OLD], runs]) {
+    const store = ready(t); for (const run of runs) store.put(copyOf(run), 'a live copy');
+    const vars = {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: ''};
+    const done = store.step(job, WITHDRAW, {vars, fail: `deletefile .*/(?:${stuck.join('|')})/`});
+    assert.deepEqual(done.writes.map(line => line.match(/^deletefile .*\/(\d{10})\/members\/live-members-index\.json$/)[1]), runs, 'every run, newest first');
+    assert.deepEqual(runs.filter(run => store.get(copyOf(run)) !== null), stuck);
+    assert.equal(done.code, 1);
+    assert.match(done.log, new RegExp(`^::error::not withdrawn: the live members index of run ${stuck.join(' ')} could not be deleted`, 'm'));
+    assert.deepEqual([...done.log.matchAll(/^::notice::withdrawn: the live members index of run (\d{10})$/gm)].map(match => match[1]), runs.filter(run => !stuck.includes(run)));
+    const next = store.step(job, WITHDRAW, {vars});                                         // the next run tries again
+    assert.equal(next.code, 0, next.log); assert.equal(next.writes.length, stuck.length); assert.equal(store.get(copyOf(OLD)), null);
+  }
+});
+
+test('the staging withdrawal (publish switch off) takes the live copies with the folders, in both jobs', t => {
+  for (const [job, name] of [['serve', 'Withdraw every members layer from staging (members publish switch off)'], ['members', 'Withdraw every members layer from staging (publish switch off)']]) {
+    const store = ready(t); store.put(copyOf(RUN), 'a live copy'); store.put(copyOf(OLD), 'a live copy');
+    const done = store.step(job, name, {vars: {...ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}});
+    assert.equal(done.code, 0); assert.deepEqual(store.names('runs'), []);
+  }
+});
+
+test('the live switch on with the staging switch off: no copy is written and the older ones go', t => {
+  const store = ready(t); store.put(copyOf(OLD), 'a live copy');
+  const done = membersJob(store, {vars: {...ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}});
+  assert.equal(done.live.code, 1); assert.equal(done.withdraw.ran, true); assert.equal(done.withdraw.code, 0);
+  assert.deepEqual(store.names().filter(name => name.includes('live-members')), []);
+});
+
+test('retention keeps the two newest members folders and the one of the run the live index names', t => {
+  const served = {steps: {served: {outputs: {publish: 'true'}}, todo: {outputs: {layer: 'true'}}, daily: {outcome: 'success'}, fuller: {outputs: {publish: 'true'}}}};
+  const folders = store => [...new Set(store.names('runs').map(name => name.split('/')[1]))];
+  const day = (live, options = {}) => {
+    const store = new Store(t, options); for (const run of [YESTERDAY, OLD, OLDER]) { store.layers(run); store.put(copyOf(run), 'a live copy'); }
+    if (live !== undefined) store.put('live-index.json', live);
+    build(store, RUN, {na: 'north america'});
+    const done = store.step('members', SERVE_LAYER, {...served, ...options});
+    assert.equal(done.code, 0, done.log);
+    return {store, done};
+  };
+  const named = run => ({runs: {ecmwf_ifs: run}});
+  const kept = day(named(OLDER));
+  assert.deepEqual(folders(kept.store), [OLDER, YESTERDAY, RUN]);
+  assert.equal(kept.store.get(copyOf(OLDER)), 'a live copy'); assert.match(kept.done.log, /kept: the members layer of run 2026120900/);
+  assert.deepEqual(folders(day(named(OLD)).store), [OLD, YESTERDAY, RUN]);
+  for (const run of [RUN, YESTERDAY]) assert.deepEqual(folders(day(named(run)).store), [YESTERDAY, RUN]);
+  for (const missing of [0, 3, 4]) assert.deepEqual(folders(day(undefined, {missing}).store), [YESTERDAY, RUN], 'no live index: the two newest');
+  // a live index that is there but tells no run: nothing is removed
+  for (const [live, options] of [[named(null), {}], ['not json', {}], [named(OLDER), {fail: 'cat .*/live-index'}]]) {
+    const unread = day(live, options);
+    assert.deepEqual(folders(unread.store), [OLDER, OLD, YESTERDAY, RUN]); assert.match(unread.done.log, /no older members folder is removed this time/);
+  }
+});
+
+test('the serve job never overwrites or deletes a live copy: its syncs and its tile retention leave members/ alone', t => {
+  const store = ready(t), build = md('new tables'); store.step('members', LIVE);
+  store.put('live-index.json', {buildId: md('tables'), runs: {ecmwf_ifs: RUN}, tiles: {count: 2}});         // not whole: the put step writes again
+  store.put(`runs/${RUN}/tile-9-9.bin.gz`, 'a tile of an earlier build'); store.put('tile-9-9.bin.gz', 'the same, flat');
+  for (const run of [OLD, OLDER, '2026120800', '2026120700']) { store.layers(run); store.put(copyOf(run), 'a live copy'); store.put(`runs/${run}/tile-1-1.bin.gz`, 'tile'); }
+  const members = () => Object.fromEntries(Object.entries(store.snapshot()).filter(([name]) => name.includes('/members/')));
+  const before = members(), served = join(store.temp, 'learned/served'); mkdirSync(served, {recursive: true});
+  const index = {id: 'index-id', buildId: build, runs: {ecmwf_ifs: RUN}, tiles: {count: 1}};
+  writeFileSync(join(served, 'index.json'), text(index)); writeFileSync(join(served, 'tile-1-1.bin.gz'), 'tile');
+  writeFileSync(join(store.temp, 'learned/served.json'), text({run: RUN, target: 'staging', indexId: 'index-id', tiles: 1, opened: []}));
+  const steps = {newest: {outputs: {run: RUN, build}}, current: {outputs: {serve: 'true'}}, issued: {outputs: {exists: 'true'}, outcome: 'success'}};
+  const put = store.step('serve', 'Put the copy where the staging Worker reads it', {steps});
+  assert.equal(put.code, 0, put.log); assert.equal(put.writes.filter(line => line.startsWith('sync')).length, 2);
+  assert.equal(store.get(`runs/${RUN}/tile-9-9.bin.gz`), null, 'the sync does remove tiles'); assert.equal(store.get('tile-9-9.bin.gz'), null);
+  assert.deepEqual(members(), before);
+  const live = store.step('serve', 'Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)', {steps});
+  assert.equal(live.code, 0, live.log);
+  const retain = store.step('serve', 'Keep the newest 3 run folders (never one either index names; tiles only)', {steps});
+  assert.equal(retain.code, 0, retain.log); assert.match(retain.log, /removed: the tiles of run 2026120700/);
+  assert.deepEqual(members(), before);
+  assert.equal(store.step('serve', WITHDRAW, {steps}).ran, false);
+});
+
+test('only these steps name the live copy, and the fake store really holds files', t => {
+  const holders = Object.entries(jobs).flatMap(([job, {steps}]) => steps.filter(step => String(step.run).replace(/^\s*#.*$/gm, '').includes('live-members-index')).map(step => `${job}: ${step.name}`));
+  assert.deepEqual(holders, [`serve: ${WITHDRAW}`, `members: ${LIVE}`, `members: ${WITHDRAW}`]);
+  const store = ready(t);
+  assert.ok(statSync(store.path(`runs/${RUN}/members/layer-na.bin`)).size > 80);
+});

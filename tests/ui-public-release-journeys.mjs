@@ -35,7 +35,7 @@ test('controller requires the reviewed account-journey step order',()=>{
   assert.deepEqual(PUBLIC_JOURNEY_REQUIRED_STEPS,[
     'weather-first-paint','welcome-visible','welcome-existing-login','onboarding-place','welcome-to-place',
     'onboarding-purpose','onboarding-place','onboarding-purpose','onboarding-purpose','back-skip-resume',
-    'onboarding-see','onboarding-check','onboarding-windows','onboarding-watch','onboarding-complete',
+    'onboarding-see','onboarding-windows','onboarding-watch','onboarding-complete',
     'onboarding-completed','existing-account-fixture-sign-in','real-native100m-chart',
     'wind-energy-reference-output-chart',
   ]);

@@ -185,7 +185,7 @@ for (const [name, target, master, message] of [
   ['a reviewed digest missing from its map (present only in a comment and the wrong map)', () => repo.guards.moved, () => repo.guards.moved,
     [/PRODUCTION_ONBOARDING_SOURCE_SHA256: onboarding\/Icon\.tsx 5eeaba1d\w+ missing in Atmos/, /STAGING_ACCOUNT_SOURCE_SHA256: onboarding\/Icon\.tsx \w+ declared in Atmos but not/]],
   ['an extra digest in an Atmos map', () => repo.guards.extra, () => repo.guards.extra, /PRODUCTION_ONBOARDING_SOURCE_SHA256: onboarding\/New\.ts e{64} declared in Atmos but not/],
-  ['intro-only drift', () => repo.guards.intro, () => repo.guards.intro, /PRODUCTION_INTRO_SOURCE_SHA256 is d{64} in Atmos, e945fe9d\w+ in tools/],
+  ['intro-only drift', () => repo.guards.intro, () => repo.guards.intro, /PRODUCTION_INTRO_SOURCE_SHA256 is d{64} in Atmos, 727d639d\w+ in tools/],
   ['a commit that is not an ancestor of origin/master', () => repo.E, () => repo.C, /is not an ancestor of refs\/remotes\/origin\/master/],
 ]) test(`--set refuses ${name} and changes nothing`, () => {
   const root = pinnedCopy();repo.master(master());

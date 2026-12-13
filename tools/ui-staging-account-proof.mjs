@@ -43,6 +43,8 @@ const FAILURE_CATEGORIES = new Set(['invalid-url','external','account-session','
 const FAILURE_RESOURCE_TYPES = new Set(['document','stylesheet','image','media','font','script','texttrack','xhr','fetch',
   'eventsource','websocket','manifest','other']);
 const FAILURE_NETWORK_KINDS = new Set(['timed-out','aborted','reset','refused','other']);
+const LIFECYCLE_FIELDS = Object.freeze(['usedSize','backingStorageSize','documents','nodes','jsEventListeners']);
+const LIFECYCLE_STAGES = /^(?:warm-baseline|after-[0-9]{1,3}-measured-cycles)$/;
 
 function boundedRegularFile(path, limit, label) {
   let descriptor;
@@ -173,6 +175,20 @@ function safeFailure(failure) {
   return {kind,check,...(details.length?{details}:{})};
 }
 
+// Numbers only, under fixed names: without them a growth refusal cannot be told from a leak.
+function safeLifecycle(lifecycle) {
+  if (lifecycle === null || typeof lifecycle !== 'object' || Array.isArray(lifecycle)) return null;
+  const counts=value=>Object.fromEntries(LIFECYCLE_FIELDS.map(field=>
+    [field,Number.isSafeInteger(value?.[field])?value[field]:null]));
+  return {
+    measuredCycles:Number.isSafeInteger(lifecycle.measuredCycles)?lifecycle.measuredCycles:null,
+    growth:counts(lifecycle.growth),bounds:counts(lifecycle.bounds),
+    samples:(Array.isArray(lifecycle.samples)?lifecycle.samples:[]).slice(0,8).map(sample=>({
+      stage:typeof sample?.stage === 'string' && LIFECYCLE_STAGES.test(sample.stage) ? sample.stage : null,
+      ...counts(sample)})),
+  };
+}
+
 export function sanitizeAccountFailureReceipt(bytes, context) {
   assert.ok(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= ACCOUNT_PROOF_MAX_BYTES,
     'failed account proof exceeds its byte bound');
@@ -211,6 +227,7 @@ export function sanitizeAccountFailureReceipt(bytes, context) {
         && release?.product==='lab' && release?.platformAccount==='1' && release?.platformDataAuth==='public',
     },
     completedAccountCases:ACCOUNT_CASES.filter(name=>completed.has(name)),
+    lifecycle:safeLifecycle(receipt.lifecycle),
     failures:(Array.isArray(receipt.failures)?receipt.failures:[]).slice(0,4).map(safeFailure),
   };
   const safe=Buffer.from(`${JSON.stringify(diagnostic,null,2)}\n`);

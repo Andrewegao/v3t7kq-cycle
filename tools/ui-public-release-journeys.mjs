@@ -20,7 +20,6 @@ export const PUBLIC_JOURNEY_REQUIRED_STEPS = Object.freeze([
   'onboarding-purpose',
   'back-skip-resume',
   'onboarding-see',
-  'onboarding-check',
   'onboarding-windows',
   'onboarding-watch',
   'onboarding-complete',
