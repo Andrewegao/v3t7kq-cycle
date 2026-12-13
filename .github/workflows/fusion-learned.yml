@@ -841,7 +841,7 @@ jobs:
       # names. An atmos commit from before that record is refused here (the live index stays as it was, staging is
       # served): a byte copy of the staging index, as before, would open every staging field for visitors.
       # A live record naming a field the staging record does not name is refused.
-      # The made index's id must be the sha256 of its canonical body, and its size within atmos MAX_INDEX_BYTES.
+      # The made index's id must be the sha256 of its canonical body, its bytes that canonical form, and its size within atmos MAX_INDEX_BYTES.
       - name: Make the live index (live switch only; the fields of the live record, no key here)
         id: make_live
         if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
@@ -854,7 +854,7 @@ jobs:
           jq -e '.schemaVersion == 1 and .target == "live" and (.elements | type == "array")' "$record" >/dev/null || { echo "::error::$record is not a live record; the live index is not written."; exit 1; }
           jq -e --slurpfile staging ops/fusion/learned-owner-open.v1.json '.elements - $staging[0].elements == []' "$record" >/dev/null || { echo "::error::$record names a field the staging record does not; the live index is not written."; exit 1; }
           data/.venv/bin/python -I data/build_fusion_learned.py live-index --index "$RUNNER_TEMP/learned/built-index.json" --out "$made"
-          data/.venv/bin/python -I -c 'import hashlib, json, os, sys; sys.path.insert(0, os.path.join(os.getcwd(), "data")); from fusion_learned_tables import MAX_INDEX_BYTES, canonical_json; i = json.load(open(sys.argv[1], encoding="utf-8")); b = {k: v for k, v in i.items() if k != "id"}; sys.exit(0 if i.get("id") == hashlib.sha256(canonical_json(b).encode("utf-8")).hexdigest() and len(canonical_json(i).encode("utf-8")) <= MAX_INDEX_BYTES else 1)' "$made" || { echo "::error::the live index id is not the hash of its body, or it is over the atmos size limit (MAX_INDEX_BYTES); it is not written."; exit 1; }
+          data/.venv/bin/python -I -c 'import hashlib, json, os, sys; sys.path.insert(0, os.path.join(os.getcwd(), "data")); from fusion_learned_tables import MAX_INDEX_BYTES, canonical_json; i = json.load(open(sys.argv[1], encoding="utf-8")); b = {k: v for k, v in i.items() if k != "id"}; sys.exit(0 if i.get("id") == hashlib.sha256(canonical_json(b).encode("utf-8")).hexdigest() and open(sys.argv[1], "rb").read() == canonical_json(i).encode("utf-8") and len(canonical_json(i).encode("utf-8")) <= MAX_INDEX_BYTES else 1)' "$made" || { echo "::error::the live index id is not the hash of its body, the file is not in canonical form, or it is over the atmos size limit (MAX_INDEX_BYTES); it is not written."; exit 1; }
           test "$(jq -r '.runs.ecmwf_ifs' "$made")" = "$RUN"
           jq -e --slurpfile record "$record" '[.elements | to_entries[] | select(.value.verdict == "pass") | .key] - $record[0].elements == []' "$made" >/dev/null || { echo "::error::the live index opens a field the live record does not name; it is not written."; exit 1; }
           echo "Live index of run $RUN: fields shown $(jq -c '[.elements | to_entries[] | select(.value.verdict == "pass") | .key]' "$made"); live record: $(jq -c .elements "$record")" >> "$GITHUB_STEP_SUMMARY"

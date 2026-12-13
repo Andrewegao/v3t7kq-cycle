@@ -104,13 +104,14 @@ const [, script, command, ...args] = process.argv.slice(2), opt = name => args[a
 // -c: the made live index's id and size check, run by the real python3 against the stand-in tables module in data/
 if (script === '-c') process.exit(spawnSync('python3', ['-I', '-c', command, ...args], {stdio: 'inherit'}).status ?? 1);
 const canon = ${canon.toString()}, sealed = ${sealed.toString().replace('createHash', "require('node:crypto').createHash")};
-// live-index: the fields of the live record; more than staging's record is refused. FAKE_LIVE_INDEX is what it writes instead.
+// live-index: the fields of the live record, in canonical bytes as atmos writes them; more than staging's record is refused.
+// FAKE_LIVE_INDEX is what it writes instead.
 if (script === 'data/build_fusion_learned.py' && command === 'live-index') {
   const json = file => JSON.parse(fs.readFileSync(file, 'utf8')), index = json(opt('--index')), open = name => json('ops/fusion/' + name + '.v1.json').elements;
   const live = open('learned-live-open'), staging = open('learned-owner-open');
   if (live.some(field => !staging.includes(field))) { console.error('not open on staging'); process.exit(1); }
   for (const field of live) index.elements[field] = {verdict: 'pass'};
-  fs.writeFileSync(opt('--out'), process.env.FAKE_LIVE_INDEX || JSON.stringify(sealed(index))); process.exit(0);
+  fs.writeFileSync(opt('--out'), process.env.FAKE_LIVE_INDEX || canon(sealed(index))); process.exit(0);
 }
 if (script !== 'data/fusion_members_daily.py') process.exit(9);
 if (command !== 'plan' && process.env.FAKE_ATMOS === 'before') { console.error('invalid choice: ' + command); process.exit(2); }
@@ -858,13 +859,15 @@ test('without a live record that staging allows no live index is made, the older
   bad(store => local(store, 'data/build_fusion_learned.py', '# the live-index command comes later'), /no live-index command/);   // a mention is not the command
   bad(store => local(store, path, opened('staging', ['temp'])), /is not a live record/);
   bad(store => local(store, path, opened('live', ['temp', 'rh'])), /learned-live-open\.v1\.json names a field the staging record does not; the live index is not written/);
-  bad(() => {}, /opens a field the live record does not name/, {FAKE_LIVE_INDEX: JSON.stringify(sealed(tablesIndex(['temp', 'wind10'])))});
-  // the made index's id must be the sha256 of its canonical body, and the whole index within atmos MAX_INDEX_BYTES
-  const idOrSize = /the live index id is not the hash of its body, or it is over the atmos size limit \(MAX_INDEX_BYTES\); it is not written/;
-  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify({...sealed(tablesIndex(['temp'])), id: 'f'.repeat(64)})});
-  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify({...sealed(tablesIndex(['temp'])), lapse: {tempKPerKm: -3}})});
-  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify(sealed(tablesIndex(['temp'], {attribution: 'x'.repeat(4096)})))});
-  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify((({id, ...body}) => body)(sealed(tablesIndex(['temp']))))});
+  bad(() => {}, /opens a field the live record does not name/, {FAKE_LIVE_INDEX: canon(sealed(tablesIndex(['temp', 'wind10'])))});
+  // the made index's id must be the sha256 of its canonical body, its bytes that canonical form, and the whole index within atmos MAX_INDEX_BYTES
+  const idOrSize = /the live index id is not the hash of its body, the file is not in canonical form, or it is over the atmos size limit \(MAX_INDEX_BYTES\); it is not written/;
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon({...sealed(tablesIndex(['temp'])), id: 'f'.repeat(64)})});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon({...sealed(tablesIndex(['temp'])), lapse: {tempKPerKm: -3}})});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon(sealed(tablesIndex(['temp'], {attribution: 'x'.repeat(4096)})))});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon((({id, ...body}) => body)(sealed(tablesIndex(['temp']))))});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify(sealed(tablesIndex(['temp'])), null, 1)});        // a valid id, padded: not canonical bytes
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon(sealed(tablesIndex(['temp']))) + '\n'});                     // a valid id, a trailing newline
 });
 
 test('check 4: an index of other tiles, or that shows a field staging does not show now, is not written', t => {
