@@ -84,19 +84,33 @@ if (verb === 'cat') {
 } else { console.error('fake rclone: unknown verb ' + verb); process.exit(2); }
 `;
 
+// The canonical JSON of atmos data/fusion_learned_tables.py (sorted keys, no spaces), enough for the strings and
+// integers of these indexes; a live index's id is the sha256 of it over the index without id.
+const canon = value => Array.isArray(value) ? '[' + value.map(canon).join(',') + ']'
+  : value !== null && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canon(value[key])).join(',') + '}' : JSON.stringify(value);
+const sealed = ({id, ...body}) => ({...body, id: createHash('sha256').update(canon(body)).digest('hex')});
+const TABLES_MODULE = `import json
+MAX_INDEX_BYTES = 4 * 1024
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+`;
+
 // Stand-ins for the private checkout: its Python with the members commands these steps call, and its store module.
 // FAKE_ATMOS is 'before' for a checkout without needs-build and may-publish (argparse exits 2), FAKE_BREAK names one that
 // crashes. With ATMOS_CHECKOUT=<a checkout with data/.venv> the two commands are the real ones.
 const PYTHON = `#!${process.execPath}
 const fs = require('node:fs'), {spawnSync} = require('node:child_process');
 const [, script, command, ...args] = process.argv.slice(2), opt = name => args[args.indexOf(name) + 1];
+// -c: the made live index's id and size check, run by the real python3 against the stand-in tables module in data/
+if (script === '-c') process.exit(spawnSync('python3', ['-I', '-c', command, ...args], {stdio: 'inherit'}).status ?? 1);
+const canon = ${canon.toString()}, sealed = ${sealed.toString().replace('createHash', "require('node:crypto').createHash")};
 // live-index: the fields of the live record; more than staging's record is refused. FAKE_LIVE_INDEX is what it writes instead.
 if (script === 'data/build_fusion_learned.py' && command === 'live-index') {
   const json = file => JSON.parse(fs.readFileSync(file, 'utf8')), index = json(opt('--index')), open = name => json('ops/fusion/' + name + '.v1.json').elements;
   const live = open('learned-live-open'), staging = open('learned-owner-open');
   if (live.some(field => !staging.includes(field))) { console.error('not open on staging'); process.exit(1); }
   for (const field of live) index.elements[field] = {verdict: 'pass'};
-  fs.writeFileSync(opt('--out'), process.env.FAKE_LIVE_INDEX || JSON.stringify({...index, id: 'live ' + live.join()})); process.exit(0);
+  fs.writeFileSync(opt('--out'), process.env.FAKE_LIVE_INDEX || JSON.stringify(sealed(index))); process.exit(0);
 }
 if (script !== 'data/fusion_members_daily.py') process.exit(9);
 if (command !== 'plan' && process.env.FAKE_ATMOS === 'before') { console.error('invalid choice: ' + command); process.exit(2); }
@@ -155,6 +169,7 @@ class Store {
     writeFileSync(join(this.bin, 'rclone'), FAKE, {mode: 0o755});
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755}); writeFileSync(join(this.temp, 'data/fusion_learned_store.py'), STORE_MODULE);
+    writeFileSync(join(this.temp, 'data/fusion_learned_tables.py'), TABLES_MODULE);
   }
   path(name) { return join(this.bucket, PREFIX, name); }
   put(name, value) { mkdirSync(dirname(this.path(name)), {recursive: true}); writeFileSync(this.path(name), typeof value === 'object' && !Buffer.isBuffer(value) ? text(value) : value); }
@@ -777,7 +792,7 @@ const opened = (target, elements) => ({schemaVersion: target === 'staging' && el
 function tables(t, staging, live) {
   const store = new Store(t);
   store.put('index.json', tablesIndex(staging)); store.put(`runs/${RUN}/tile-1-1.bin.gz`, 'tile');
-  local(store, 'learned/built-index.json', tablesIndex([], {id: 'built'})); local(store, 'data/build_fusion_learned.py', 'has live-index');
+  local(store, 'learned/built-index.json', tablesIndex([], {id: 'built'})); local(store, 'data/build_fusion_learned.py', 'v = sub.add_parser("live-index", help="the index the live site reads")');
   local(store, 'ops/fusion/learned-owner-open.v1.json', opened('staging', staging)); local(store, 'ops/fusion/learned-live-open.v1.json', opened('live', live));
   return store;
 }
@@ -840,9 +855,16 @@ test('without a live record that staging allows no live index is made, the older
   const path = 'ops/fusion/learned-live-open.v1.json';
   bad(store => rmSync(join(store.temp, path)), /this atmos commit has no live record/);
   bad(store => local(store, 'data/build_fusion_learned.py', 'serve-copy only'), /no live-index command/);
+  bad(store => local(store, 'data/build_fusion_learned.py', '# the live-index command comes later'), /no live-index command/);   // a mention is not the command
   bad(store => local(store, path, opened('staging', ['temp'])), /is not a live record/);
-  bad(store => local(store, path, opened('live', ['temp', 'rh'])), /not open on staging/);
-  bad(() => {}, /opens a field the live record does not name/, {FAKE_LIVE_INDEX: JSON.stringify(tablesIndex(['temp', 'wind10']))});
+  bad(store => local(store, path, opened('live', ['temp', 'rh'])), /learned-live-open\.v1\.json names a field the staging record does not; the live index is not written/);
+  bad(() => {}, /opens a field the live record does not name/, {FAKE_LIVE_INDEX: JSON.stringify(sealed(tablesIndex(['temp', 'wind10'])))});
+  // the made index's id must be the sha256 of its canonical body, and the whole index within atmos MAX_INDEX_BYTES
+  const idOrSize = /the live index id is not the hash of its body, or it is over the atmos size limit \(MAX_INDEX_BYTES\); it is not written/;
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify({...sealed(tablesIndex(['temp'])), id: 'f'.repeat(64)})});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify({...sealed(tablesIndex(['temp'])), lapse: {tempKPerKm: -3}})});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify(sealed(tablesIndex(['temp'], {attribution: 'x'.repeat(4096)})))});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify((({id, ...body}) => body)(sealed(tablesIndex(['temp']))))});
 });
 
 test('check 4: an index of other tiles, or that shows a field staging does not show now, is not written', t => {

@@ -589,6 +589,15 @@ for (const workflowName of workflowNames) {
       // it holds no key of either store, refuses an atmos without the live record, and shows no field that record does not name
       assert.doesNotMatch(makeStep, /secrets\.|RCLONE_|rclone|curl|\$SERVED|weatherx:|\|\| true|index\.json" ?>/);
       assert.ok(serveSteps.indexOf(issuedStep) < serveSteps.indexOf(makeStep) && serveSteps.indexOf(makeStep) < serveSteps.indexOf(liveStep));
+      // the command is its registration, not a mention; the live record names no field the staging record does not
+      // name, before the command runs; the made index's id is the sha256 of its canonical body and its size within the
+      // atmos limit, before anything reads it
+      const makeAt = line => { const i = makeStep.indexOf(`\n          ${line}\n`); assert.ok(i >= 0, line); return i; };
+      const command = makeAt('data/.venv/bin/python -I data/build_fusion_learned.py live-index --index "$RUNNER_TEMP/learned/built-index.json" --out "$made"');
+      assert.ok(makeAt('if ! test -f "$record" || ! grep -q \'add_parser("live-index"\' data/build_fusion_learned.py; then echo "::error::this atmos commit has no live record ($record) or no live-index command; the live index is not written."; exit 1; fi') < command);
+      assert.ok(makeAt('jq -e --slurpfile staging ops/fusion/learned-owner-open.v1.json \'.elements - $staging[0].elements == []\' "$record" >/dev/null || { echo "::error::$record names a field the staging record does not; the live index is not written."; exit 1; }') < command);
+      const sealedAt = makeAt('data/.venv/bin/python -I -c \'import hashlib, json, os, sys; sys.path.insert(0, os.path.join(os.getcwd(), "data")); from fusion_learned_tables import MAX_INDEX_BYTES, canonical_json; i = json.load(open(sys.argv[1], encoding="utf-8")); b = {k: v for k, v in i.items() if k != "id"}; sys.exit(0 if i.get("id") == hashlib.sha256(canonical_json(b).encode("utf-8")).hexdigest() and len(canonical_json(i).encode("utf-8")) <= MAX_INDEX_BYTES else 1)\' "$made" || { echo "::error::the live index id is not the hash of its body, or it is over the atmos size limit (MAX_INDEX_BYTES); it is not written."; exit 1; }');
+      assert.ok(command < sealedAt && sealedAt < makeAt('test "$(jq -r \'.runs.ecmwf_ifs\' "$made")" = "$RUN"'));
       for (const step of [issuedStep, makeStep, liveStep]) {
         assert.match(step, /^        if: \$\{\{ vars\.FUSION_LEARNED_LIVE_SERVE == '1' && steps\.newest\.outputs\.run != 'none' \}\}$/m);
         assert.match(step, /^        run: \|\n          test "\$FUSION_LEARNED_LIVE_SERVE" = 1\n/m);
@@ -747,9 +756,11 @@ for (const workflowName of workflowNames) {
           "        run: |",
           "          test \"$FUSION_LEARNED_LIVE_SERVE\" = 1",
           "          record=ops/fusion/learned-live-open.v1.json made=\"$RUNNER_TEMP/learned/live-index.json\"",
-          "          if ! test -f \"$record\" || ! grep -q 'live-index' data/build_fusion_learned.py; then echo \"::error::this atmos commit has no live record ($record) or no live-index command; the live index is not written.\"; exit 1; fi",
+          "          if ! test -f \"$record\" || ! grep -q 'add_parser(\"live-index\"' data/build_fusion_learned.py; then echo \"::error::this atmos commit has no live record ($record) or no live-index command; the live index is not written.\"; exit 1; fi",
           "          jq -e '.schemaVersion == 1 and .target == \"live\" and (.elements | type == \"array\")' \"$record\" >/dev/null || { echo \"::error::$record is not a live record; the live index is not written.\"; exit 1; }",
+          "          jq -e --slurpfile staging ops/fusion/learned-owner-open.v1.json '.elements - $staging[0].elements == []' \"$record\" >/dev/null || { echo \"::error::$record names a field the staging record does not; the live index is not written.\"; exit 1; }",
           "          data/.venv/bin/python -I data/build_fusion_learned.py live-index --index \"$RUNNER_TEMP/learned/built-index.json\" --out \"$made\"",
+          "          data/.venv/bin/python -I -c 'import hashlib, json, os, sys; sys.path.insert(0, os.path.join(os.getcwd(), \"data\")); from fusion_learned_tables import MAX_INDEX_BYTES, canonical_json; i = json.load(open(sys.argv[1], encoding=\"utf-8\")); b = {k: v for k, v in i.items() if k != \"id\"}; sys.exit(0 if i.get(\"id\") == hashlib.sha256(canonical_json(b).encode(\"utf-8\")).hexdigest() and len(canonical_json(i).encode(\"utf-8\")) <= MAX_INDEX_BYTES else 1)' \"$made\" || { echo \"::error::the live index id is not the hash of its body, or it is over the atmos size limit (MAX_INDEX_BYTES); it is not written.\"; exit 1; }",
           "          test \"$(jq -r '.runs.ecmwf_ifs' \"$made\")\" = \"$RUN\"",
           "          jq -e --slurpfile record \"$record\" '[.elements | to_entries[] | select(.value.verdict == \"pass\") | .key] - $record[0].elements == []' \"$made\" >/dev/null || { echo \"::error::the live index opens a field the live record does not name; it is not written.\"; exit 1; }",
           "          echo \"Live index of run $RUN: fields shown $(jq -c '[.elements | to_entries[] | select(.value.verdict == \"pass\") | .key]' \"$made\"); live record: $(jq -c .elements \"$record\")\" >> \"$GITHUB_STEP_SUMMARY\"",],
