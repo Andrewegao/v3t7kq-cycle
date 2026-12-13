@@ -91,7 +91,7 @@
       ]
     },
     {
-      "pin": "c1510e13380d9e26f41971c072797c75c82e6eb9",
+      "pin": "79c24fa5560594f240b6b0fdde3aac17fcabbca5",
       "files": [
         "app/e2e/layer-switch-surface.mjs",
         "app/e2e/layer-switch-tint.mjs",
@@ -133,7 +133,7 @@
   ],
   "stagingBuild": {
     "profile": "production-account-ru-kk-wind100-onboarding-v2",
-    "pin": "c1510e13380d9e26f41971c072797c75c82e6eb9",
+    "pin": "79c24fa5560594f240b6b0fdde3aac17fcabbca5",
     "paths": [
       ".gitignore",
       "platform/edge/package.json",
@@ -141,6 +141,6 @@
       "ops/release/build-release-receipt.mjs"
     ],
     "coneMode": false,
-    "provenance": "Merged Atmos source c1510e13380d9e26f41971c072797c75c82e6eb9, tree 7fa95f6f5e6d86fbf13e2b2c1f7d1d7870fc8022, committed 2026-12-13T07:07:46Z; Merge pull request #1242 from weatherx-hq/claude/models-menu-plain. Supersedes d1bf7afe72518266902b7c3986c4d71fe0d7f469. Between pins, 3 commits and 10 files changed, 10 of them inside the UI closure. weatherx-hq/atmos#1242 changes the model comparison menu and the chart key of the point card in every profile: the captions that said which models are blended are gone, the order of the rows stays, and the credits of the models drawn sit in the same menu behind one closed word, \"Data sources\", with their text unchanged; three unused messages leave the four language files, and tests follow. It is an ancestor of Atmos refs/remotes/origin/master (c1510e13380d9e26f41971c072797c75c82e6eb9); all 25 controller inventory files and 4 sparse build paths are the same Git blobs as at the prior pin, and the intro digest and all 40 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
+    "provenance": "Merged Atmos source 79c24fa5560594f240b6b0fdde3aac17fcabbca5, tree 3a8c92facd7e8a04f3eb87b7c5db0808a8d1960d, committed 2026-12-13T19:19:23Z; Merge pull request #1239 from weatherx-hq/claude/journal-1212. Supersedes c1510e13380d9e26f41971c072797c75c82e6eb9. Between pins, 32 commits and 13 files changed, 6 of them inside the UI closure. weatherx-hq/atmos#1246 changes one test file of the point card's US warnings and nothing that is built: the case that a failed zone boundary is read again when the alert feed refreshes now sets the clock itself (the refresh comes five minutes after the first list) instead of relying on two reads falling in different milliseconds, counts the boundary requests before and after, and waits 4 s instead of 8 s so that a wait that never ends fails by its own assertion; #1245 changes no file of the app: the tables builder can make the live site's own index from a new record of the fields open there (ops/fusion/learned-live-open.v1.json, temperature alone, as the staging record), a staging record that names more than temperature must be schemaVersion 2, and a shadow pass on wind or humidity that a record does not name is served as pending, so those two open only through the records; only temperature is open in the records of both sites; tests, test registrations and a document follow; #1247 changes two test files of the phone intro and adds one test helper, and nothing that is built: in those files setTimeout and clearTimeout are faked for each case and pending timeouts are dropped after the unmount, so the intro's 400 ms step-guard timer, which its unmount does not clear, can no longer fire after a test file's window is gone and fail a run whose tests all passed; #1239 adds entries to the decisions log and the journal under docs/admin and changes nothing that is built. It is an ancestor of Atmos refs/remotes/origin/master (79c24fa5560594f240b6b0fdde3aac17fcabbca5); all 25 controller inventory files and 4 sparse build paths are the same Git blobs as at the prior pin, and the intro digest and all 40 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
   }
 }
