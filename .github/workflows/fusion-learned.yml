@@ -44,9 +44,10 @@
 # names the run, and keeps the tiles of the newest 3 run folders, never those of a run either index names
 # (members/ is the members job's). Behind a second switch, FUSION_LEARNED_LIVE_SERVE (unset: off), after the
 # staging copy it checks that the run's shadow issue is stored and that the staging copy of that run is complete,
-# then writes live-index.json, a byte copy of the staging index, last: the only object the live Worker reads that
-# staging does not. With the live switch unset, each serve run removes live-index.json (the live Worker then
-# answers 404 for its index and the card falls back).
+# then writes live-index.json, last: the same run and build as the staging index, with the fields that the atmos record
+# ops/fusion/learned-live-open.v1.json opens and no other (a field can be open on staging only). It is the only object
+# the live Worker reads that staging does not. With the live switch unset, each serve run removes live-index.json
+# (the live Worker then answers 404 for its index and the card falls back).
 #
 # No job names an environment (tests/lock-environment-invariant.mjs forbids a new lock holder behind a
 # reviewer-free environment), so ATMOS_DEPLOY_KEY and the two FUSION_LEARNED_R2_* keys must be repository
@@ -597,6 +598,8 @@ jobs:
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
+      # A record that opens more than temperature on staging is schemaVersion 2. The job from before the live record takes
+      # 1 only, so a re-run of an older run, which would copy the staging index to the live site, stops here instead.
       - name: Verify a clean atmos checkout that carries the served copy and the owner's record
         run: |
           git diff --exit-code HEAD
@@ -604,7 +607,7 @@ jobs:
             test -f "$f" || { echo "::error::$f is missing at $(git rev-parse HEAD): the served copy is not on this ref"; exit 1; }
           done
           grep -q 'serve-copy' data/build_fusion_learned.py || { echo '::error::build_fusion_learned.py has no serve-copy command on this ref'; exit 1; }
-          jq -e '.schemaVersion == 1 and .target == "staging" and (.elements | type == "array")' ops/fusion/learned-owner-open.v1.json >/dev/null
+          jq -e '.target == "staging" and (.elements | type == "array") and (.schemaVersion == 2 or (.schemaVersion == 1 and .elements - ["temp"] == []))' ops/fusion/learned-owner-open.v1.json >/dev/null || { echo '::error::the staging record is not schemaVersion 1 (temp at most) or 2'; exit 1; }
           echo "Atmos source: \`$(git rev-parse HEAD)\`; owner-opened elements: $(jq -c .elements ops/fusion/learned-owner-open.v1.json)" >> "$GITHUB_STEP_SUMMARY"
       # The newest build in the private store: one listing of the run folders and one read of that run's
       # index, both checked against the store's cap first and added to its monthly counter.
@@ -645,6 +648,10 @@ jobs:
               if not re.fullmatch(r"[0-9a-f]{32}", build):
                   ops.save()
                   sys.exit("the stored index carries no build id; nothing done")
+              # kept on the runner: the live index is made from it (no second read of the store)
+              os.makedirs(os.path.join(os.environ["RUNNER_TEMP"], "learned"), exist_ok=True)
+              with open(os.path.join(os.environ["RUNNER_TEMP"], "learned", "built-index.json"), "w", encoding="utf-8") as kept:
+                  kept.write(got.stdout)
           month = ops.save()
           print(json.dumps({"newestRun": run, "opsThisMonth": month}))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -680,11 +687,12 @@ jobs:
           else
             echo "serve=true" >> "$GITHUB_OUTPUT"
           fi
-      - if: ${{ steps.current.outputs.serve == 'true' }}
+      # With the live switch on, also when staging is up to date: the live index is made at every run.
+      - if: ${{ steps.current.outputs.serve == 'true' || (vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none') }}
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with: { python-version: '3.12' }
       - name: venv + python deps
-        if: ${{ steps.current.outputs.serve == 'true' }}
+        if: ${{ steps.current.outputs.serve == 'true' || (vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none') }}
         run: |
           python -m venv data/.venv
           data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
@@ -786,10 +794,10 @@ jobs:
           for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
             rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
           done
-      # The live index (task M3; proposal 3.3 checks 1 to 3, H1-lite: a byte copy of the staging index, nothing
-      # else copied). Check 1 is the switch FUSION_LEARNED_LIVE_SERVE; check 2, here, reads one key of the private
-      # store the way the run job does (the store module's target check and monthly counter, one listing); check 3
-      # and the write are in the next step, which alone holds the staging key.
+      # The live index (task M3; proposal 3.3 checks 1 to 3, H1-lite: one index, no tile copied). Check 1 is the
+      # switch FUSION_LEARNED_LIVE_SERVE; check 2, here, reads one key of the private store the way the run job does
+      # (the store module's target check and monthly counter, one listing); checks 3 and 4 and the write are in the
+      # last of the three steps, which alone holds the staging key.
       - name: Live check 2, the run's shadow issue is stored (live switch only; counted by the store module)
         id: issued
         if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
@@ -829,10 +837,32 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"exists={'true' if exists else 'false'}\n")
           PYCODE
-      # Check 3, then the write, last: the staging index as served now must name this run and this build, and the
-      # run folder must hold every tile it lists. Any failed check stops the job before the write (the live index
-      # stays as it was). An unchanged live index is not written again.
-      - name: Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)
+      # The fields open on the live site are a record of their own in atmos, which may name only what staging's record
+      # names. An atmos commit from before that record is refused here (the live index stays as it was, staging is
+      # served): a byte copy of the staging index, as before, would open every staging field for visitors.
+      # A live record naming a field the staging record does not name is refused.
+      # The made index's id must be the sha256 of its canonical body, its bytes that canonical form, and its size within atmos MAX_INDEX_BYTES.
+      - name: Make the live index (live switch only; the fields of the live record, no key here)
+        id: make_live
+        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
+        env:
+          RUN: ${{ steps.newest.outputs.run }}
+        run: |
+          test "$FUSION_LEARNED_LIVE_SERVE" = 1
+          record=ops/fusion/learned-live-open.v1.json made="$RUNNER_TEMP/learned/live-index.json"
+          if ! test -f "$record" || ! grep -q 'add_parser("live-index"' data/build_fusion_learned.py; then echo "::error::this atmos commit has no live record ($record) or no live-index command; the live index is not written."; exit 1; fi
+          jq -e '.schemaVersion == 1 and .target == "live" and (.elements | type == "array")' "$record" >/dev/null || { echo "::error::$record is not a live record; the live index is not written."; exit 1; }
+          jq -e --slurpfile staging ops/fusion/learned-owner-open.v1.json '.elements - $staging[0].elements == []' "$record" >/dev/null || { echo "::error::$record names a field the staging record does not; the live index is not written."; exit 1; }
+          data/.venv/bin/python -I data/build_fusion_learned.py live-index --index "$RUNNER_TEMP/learned/built-index.json" --out "$made"
+          data/.venv/bin/python -I -c 'import hashlib, json, os, sys; sys.path.insert(0, os.path.join(os.getcwd(), "data")); from fusion_learned_tables import MAX_INDEX_BYTES, canonical_json; i = json.load(open(sys.argv[1], encoding="utf-8")); b = {k: v for k, v in i.items() if k != "id"}; sys.exit(0 if i.get("id") == hashlib.sha256(canonical_json(b).encode("utf-8")).hexdigest() and open(sys.argv[1], "rb").read() == canonical_json(i).encode("utf-8") and len(canonical_json(i).encode("utf-8")) <= MAX_INDEX_BYTES else 1)' "$made" || { echo "::error::the live index id is not the hash of its body, the file is not in canonical form, or it is over the atmos size limit (MAX_INDEX_BYTES); it is not written."; exit 1; }
+          test "$(jq -r '.runs.ecmwf_ifs' "$made")" = "$RUN"
+          jq -e --slurpfile record "$record" '[.elements | to_entries[] | select(.value.verdict == "pass") | .key] - $record[0].elements == []' "$made" >/dev/null || { echo "::error::the live index opens a field the live record does not name; it is not written."; exit 1; }
+          echo "Live index of run $RUN: fields shown $(jq -c '[.elements | to_entries[] | select(.value.verdict == "pass") | .key]' "$made"); live record: $(jq -c .elements "$record")" >> "$GITHUB_STEP_SUMMARY"
+      # Check 3: the staging index as served now must name this run and this build, and the run folder must hold every
+      # tile it lists. Check 4: the live index is that index in everything but the fields and the id, and shows no field
+      # that staging does not show now. Then the write, last. Any failed check stops the job before the write (the live
+      # index stays as it was). An unchanged live index is not written again.
+      - name: Write the live index (live switch only; checks 1 to 4, then the one write, last)
         id: live
         if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}
         env:
@@ -852,13 +882,15 @@ jobs:
           test "$(jq -r '.buildId' "$live/index.json")" = "$BUILD" || { echo "::error::the staging index is not the newest build of run $RUN (live check 3); the live index is not written."; exit 1; }
           tiles="$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' "$SERVED/runs/$RUN/" | grep -c . || true)"
           test "$tiles" = "$(jq -r '.tiles.count' "$live/index.json")" || { echo "::error::runs/$RUN/ holds $tiles tiles, not the index's count (live check 3); the live index is not written."; exit 1; }
-          if rclone --s3-no-check-bucket cat "$SERVED/live-index.json" 2>/dev/null | cmp -s - "$live/index.json"; then
+          made="$RUNNER_TEMP/learned/live-index.json"
+          jq -e --slurpfile staging "$live/index.json" 'def shown: [.elements | to_entries[] | select(.value.verdict == "pass") | .key]; def rest: del(.elements, .id); rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == []' "$made" >/dev/null || { echo "::error::the live index is not the staging index with the same fields or fewer (live check 4); the live index is not written. A field just opened on staging is served there with the next build."; exit 1; }
+          if rclone --s3-no-check-bucket cat "$SERVED/live-index.json" 2>/dev/null | cmp -s - "$made"; then
             echo "::notice::The live index already names run $RUN with these bytes; nothing written."; exit 0
           fi
-          rclone --s3-no-check-bucket copyto "$live/index.json" "$SERVED/live-index.json"
-          rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$live/index.json"
+          rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"
+          rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$made"
           rclone --s3-no-check-bucket cat "$SERVED/index.json" | cmp - "$live/index.json"
-          echo "::notice::The live index now names run $RUN (a byte copy of the staging index, sha256 $(sha256sum "$live/index.json" | cut -c1-64))."
+          echo "::notice::The live index now names run $RUN (fields shown: $(jq -c '[.elements | to_entries[] | select(.value.verdict == "pass") | .key]' "$made"); sha256 $(sha256sum "$made" | cut -c1-64))."
       # Withdrawal (proposal 3.4 first row, M1 Worker: a missing live index answers 404 and the card shows the
       # release's plain Fusion): with the live switch off, every serve run removes the live index, whatever
       # happened before in this job. Run folders stay (staging reads them).
@@ -880,7 +912,7 @@ jobs:
       # now; older run folders lose their tiles only. members/ is never touched here (the members job keeps its two
       # newest; the members withdrawal above removes them all).
       - name: Keep the newest 3 run folders (never one either index names; tiles only)
-        if: ${{ !cancelled() && steps.newest.outputs.run != 'none' && (success() || steps.issued.outcome == 'failure' || steps.live.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.newest.outputs.run != 'none' && (success() || steps.issued.outcome == 'failure' || steps.make_live.outcome == 'failure' || steps.live.outcome == 'failure') }}
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

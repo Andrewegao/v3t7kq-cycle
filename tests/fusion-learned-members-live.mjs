@@ -2,7 +2,7 @@
 // runs/<run>/members/live-members-index.json, run as GitHub runs them (bash -e) against a fake store. The fake rclone
 // below keeps the staging bucket in a folder and answers a missing object the way the caller chooses, because an S3
 // store reads it as empty with exit 0 and other stores exit 3 or 4. The words of the steps are pinned in
-// scheduler/test-ui-release-contract.mjs.
+// scheduler/test-ui-release-contract.mjs. Near the end: the tables' own live index and the record that opens its fields.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -19,6 +19,8 @@ const LIVE = 'Live members index (live members switch only; checks, then a byte 
 const WITHDRAW = 'Withdraw every live members index (any of the four switches it needs is off)';
 const SERVED = "Does staging already have this run's layer (only with the publish switch on)";
 const TODO = 'What is left to do for this run (members prefix, counted)', FULLER = 'May the new layer replace the published one (no key here)';
+const MAKE = 'Make the live index (live switch only; the fields of the live record, no key here)';
+const WRITE = 'Write the live index (live switch only; checks 1 to 4, then the one write, last)';
 const SERVE_LAYER = "Serve the members layer to staging (owner's publish switch only)";
 const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
   FUSION_MEMBERS_LAYER_STAGING_SERVE: '1', FUSION_MEMBERS_LAYER_LIVE_SERVE: '1'};
@@ -82,12 +84,35 @@ if (verb === 'cat') {
 } else { console.error('fake rclone: unknown verb ' + verb); process.exit(2); }
 `;
 
+// The canonical JSON of atmos data/fusion_learned_tables.py (sorted keys, no spaces), enough for the strings and
+// integers of these indexes; a live index's id is the sha256 of it over the index without id.
+const canon = value => Array.isArray(value) ? '[' + value.map(canon).join(',') + ']'
+  : value !== null && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canon(value[key])).join(',') + '}' : JSON.stringify(value);
+const sealed = ({id, ...body}) => ({...body, id: createHash('sha256').update(canon(body)).digest('hex')});
+const TABLES_MODULE = `import json
+MAX_INDEX_BYTES = 4 * 1024
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+`;
+
 // Stand-ins for the private checkout: its Python with the members commands these steps call, and its store module.
 // FAKE_ATMOS is 'before' for a checkout without needs-build and may-publish (argparse exits 2), FAKE_BREAK names one that
 // crashes. With ATMOS_CHECKOUT=<a checkout with data/.venv> the two commands are the real ones.
 const PYTHON = `#!${process.execPath}
 const fs = require('node:fs'), {spawnSync} = require('node:child_process');
 const [, script, command, ...args] = process.argv.slice(2), opt = name => args[args.indexOf(name) + 1];
+// -c: the made live index's id and size check, run by the real python3 against the stand-in tables module in data/
+if (script === '-c') process.exit(spawnSync('python3', ['-I', '-c', command, ...args], {stdio: 'inherit'}).status ?? 1);
+const canon = ${canon.toString()}, sealed = ${sealed.toString().replace('createHash', "require('node:crypto').createHash")};
+// live-index: the fields of the live record, in canonical bytes as atmos writes them; more than staging's record is refused.
+// FAKE_LIVE_INDEX is what it writes instead.
+if (script === 'data/build_fusion_learned.py' && command === 'live-index') {
+  const json = file => JSON.parse(fs.readFileSync(file, 'utf8')), index = json(opt('--index')), open = name => json('ops/fusion/' + name + '.v1.json').elements;
+  const live = open('learned-live-open'), staging = open('learned-owner-open');
+  if (live.some(field => !staging.includes(field))) { console.error('not open on staging'); process.exit(1); }
+  for (const field of live) index.elements[field] = {verdict: 'pass'};
+  fs.writeFileSync(opt('--out'), process.env.FAKE_LIVE_INDEX || canon(sealed(index))); process.exit(0);
+}
 if (script !== 'data/fusion_members_daily.py') process.exit(9);
 if (command !== 'plan' && process.env.FAKE_ATMOS === 'before') { console.error('invalid choice: ' + command); process.exit(2); }
 if (!args.includes('--help')) fs.appendFileSync(process.env.FAKE_LOG, 'atmos ' + command + '\\n');
@@ -145,6 +170,7 @@ class Store {
     writeFileSync(join(this.bin, 'rclone'), FAKE, {mode: 0o755});
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755}); writeFileSync(join(this.temp, 'data/fusion_learned_store.py'), STORE_MODULE);
+    writeFileSync(join(this.temp, 'data/fusion_learned_tables.py'), TABLES_MODULE);
   }
   path(name) { return join(this.bucket, PREFIX, name); }
   put(name, value) { mkdirSync(dirname(this.path(name)), {recursive: true}); writeFileSync(this.path(name), typeof value === 'object' && !Buffer.isBuffer(value) ? text(value) : value); }
@@ -747,12 +773,116 @@ test('the serve job never overwrites or deletes a live copy: its syncs and its t
   assert.equal(put.code, 0, put.log); assert.equal(put.writes.filter(line => line.startsWith('sync')).length, 2);
   assert.equal(store.get(`runs/${RUN}/tile-9-9.bin.gz`), null, 'the sync does remove tiles'); assert.equal(store.get('tile-9-9.bin.gz'), null);
   assert.deepEqual(members(), before);
-  const live = store.step('serve', 'Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)', {steps});
+  writeFileSync(join(store.temp, 'learned/live-index.json'), text({...index, elements: {}}));
+  store.put('index.json', {...index, elements: {}});
+  const live = store.step('serve', WRITE, {steps});
   assert.equal(live.code, 0, live.log);
   const retain = store.step('serve', 'Keep the newest 3 run folders (never one either index names; tiles only)', {steps});
   assert.equal(retain.code, 0, retain.log); assert.match(retain.log, /removed: the tiles of run 2026120700/);
   assert.deepEqual(members(), before);
   assert.equal(store.step('serve', WITHDRAW, {steps}).ran, false);
+});
+
+// The tables' live index. Staging serves the fields of its record; the run's built index has every field pending.
+const FIELDS = ['precip6h', 'rh', 'temp', 'wind10'], TABLES = {newest: {outputs: {run: RUN, build: md('tables')}, outcome: 'success'}, issued: {outputs: {exists: 'true'}, outcome: 'success'}};
+const tablesIndex = (open, more = {}) => ({id: `staging ${open}`, buildId: md('tables'), runs: {ecmwf_ifs: RUN}, tiles: {count: 1, sha256: 'tiles'}, lapse: {tempKPerKm: -2},
+  elements: Object.fromEntries(FIELDS.map(field => [field, {verdict: open.includes(field) ? 'pass' : 'pending'}])), ...more});
+const shown = index => Object.entries(JSON.parse(index).elements).filter(([, {verdict}]) => verdict === 'pass').map(([field]) => field);
+const local = (store, name, value) => { mkdirSync(dirname(join(store.temp, name)), {recursive: true}); writeFileSync(join(store.temp, name), typeof value === 'string' ? value : text(value)); };
+const opened = (target, elements) => ({schemaVersion: target === 'staging' && elements.some(field => field !== 'temp') ? 2 : 1, target, elements});
+function tables(t, staging, live) {
+  const store = new Store(t);
+  store.put('index.json', tablesIndex(staging)); store.put(`runs/${RUN}/tile-1-1.bin.gz`, 'tile');
+  local(store, 'learned/built-index.json', tablesIndex([], {id: 'built'})); local(store, 'data/build_fusion_learned.py', 'v = sub.add_parser("live-index", help="the index the live site reads")');
+  local(store, 'ops/fusion/learned-owner-open.v1.json', opened('staging', staging)); local(store, 'ops/fusion/learned-live-open.v1.json', opened('live', live));
+  return store;
+}
+
+test('a field open on staging only never reaches the live index; it does once the live record names it', t => {
+  const store = tables(t, ['temp', 'wind10'], ['temp']), staged = store.snapshot();
+  const slot = () => { const made = store.step('serve', MAKE, {steps: TABLES}); assert.equal(made.code, 0, made.log); assert.deepEqual(made.calls, []); return store.step('serve', WRITE, {steps: TABLES}); };
+  const first = slot();
+  assert.equal(first.code, 0, first.log); assert.match(first.log, /now names run 2026121200 \(fields shown: \["temp"\]/);
+  assert.equal(first.writes.length, 1); assert.match(first.writes[0], /^copyto .*\/learned\/live-index\.json weatherx:.*\/v1\/live-index\.json$/);
+  const live = store.get('live-index.json'), {elements, id, ...rest} = JSON.parse(live), {elements: _, id: __, ...staging} = JSON.parse(store.get('index.json'));
+  assert.deepEqual(shown(live), ['temp']); assert.deepEqual(shown(store.get('index.json')), ['temp', 'wind10']); assert.deepEqual(rest, staging);
+  const after = store.snapshot(); delete after['live-index.json']; assert.deepEqual(after, staged);
+  const again = slot(); assert.deepEqual(again.writes, []); assert.match(again.log, /nothing written/);
+  local(store, 'ops/fusion/learned-live-open.v1.json', opened('live', ['temp', 'wind10']));
+  assert.equal(slot().writes.length, 1); assert.deepEqual(shown(store.get('live-index.json')), ['temp', 'wind10']);
+  local(store, 'ops/fusion/learned-live-open.v1.json', opened('live', []));                        // and taken out again
+  assert.equal(slot().writes.length, 1); assert.deepEqual(shown(store.get('live-index.json')), []);
+});
+
+test('the staging record is schemaVersion 1 or, for more than temperature, 2, which the job from before the live record refuses', t => {
+  const store = tables(t, ['temp'], ['temp']), path = 'ops/fusion/learned-owner-open.v1.json';
+  local(store, 'data/build_fusion_learned.py', 'serve-copy live-index'); local(store, 'data/fusion_learned_store.py', '');
+  writeFileSync(join(store.bin, 'git'), '#!/bin/sh\necho 0000000\n', {mode: 0o755});
+  // the check as it was on main until the live index had a record of its own
+  const OLD = `jq -e '.schemaVersion == 1 and .target == "staging" and (.elements | type == "array")' ${path} >/dev/null`;
+  const taken = record => {
+    local(store, path, record);
+    return [store.step('serve', "Verify a clean atmos checkout that carries the served copy and the owner's record").code === 0,
+      spawnSync('/bin/bash', ['-e', '-c', OLD], {cwd: store.temp}).status === 0];
+  };
+  const record = (schemaVersion, elements, target = 'staging') => ({schemaVersion, target, elements});
+  assert.deepEqual(taken(record(1, ['temp'])), [true, true]);                                     // today's record
+  for (const open of [['temp'], ['temp', 'wind10'], ['temp', 'rh', 'wind10'], []]) assert.deepEqual(taken(record(2, open)), [true, false]);
+  for (const field of ['wind10', 'rh']) assert.deepEqual(taken(record(1, ['temp', field])), [false, true]);      // the dangerous ones: never written
+  for (const bad of [record(3, ['temp']), record('2', ['temp']), record(2, 'temp'), record(2, ['temp'], 'live'), {target: 'staging', elements: ['temp']}]) assert.deepEqual(taken(bad), [false, false]);
+  const steps = jobs.serve.steps.map(({name, run}) => ({name, writes: /rclone\b.*\b(?:copy|copyto|sync|delete|deletefile)\b/.test(String(run))}));
+  const check = steps.findIndex(({name}) => name.startsWith('Verify a clean atmos checkout that carries'));
+  assert.ok(check > 0 && steps.slice(0, check).every(({writes}) => !writes));
+});
+
+test('the live index the old job left, a byte copy of the staging index, is taken over without a write', t => {
+  const store = tables(t, ['temp'], ['temp']), made = store.step('serve', MAKE, {steps: TABLES});
+  assert.equal(made.code, 0, made.log);
+  const same = readFileSync(join(store.temp, 'learned/live-index.json'));                         // equal records, equal bytes
+  store.put('index.json', same); store.put('live-index.json', same);
+  const before = store.snapshot(), done = store.step('serve', WRITE, {steps: TABLES});
+  assert.equal(done.code, 0, done.log); assert.match(done.log, /nothing written/); assert.deepEqual(done.writes, []); assert.deepEqual(store.snapshot(), before);
+});
+
+test('without a live record that staging allows no live index is made, the older one stays, and retention still runs', t => {
+  const bad = (change, why, env = {}) => {
+    const store = tables(t, ['temp', 'wind10'], ['temp']); store.put('live-index.json', 'the older one'); change(store);
+    const before = store.snapshot(), done = store.step('serve', MAKE, {steps: TABLES, env});
+    assert.equal(done.code === 0, false, done.log); assert.match(done.log, why); assert.deepEqual(store.snapshot(), before);
+    const steps = {...TABLES, make_live: {outcome: 'failure'}};
+    assert.equal(store.step('serve', WRITE, {steps, success: false}).ran, false);
+    assert.equal(store.step('serve', 'Keep the newest 3 run folders (never one either index names; tiles only)', {steps, success: false}).ran, true);
+  };
+  const path = 'ops/fusion/learned-live-open.v1.json';
+  bad(store => rmSync(join(store.temp, path)), /this atmos commit has no live record/);
+  bad(store => local(store, 'data/build_fusion_learned.py', 'serve-copy only'), /no live-index command/);
+  bad(store => local(store, 'data/build_fusion_learned.py', '# the live-index command comes later'), /no live-index command/);   // a mention is not the command
+  bad(store => local(store, path, opened('staging', ['temp'])), /is not a live record/);
+  bad(store => local(store, path, opened('live', ['temp', 'rh'])), /learned-live-open\.v1\.json names a field the staging record does not; the live index is not written/);
+  bad(() => {}, /opens a field the live record does not name/, {FAKE_LIVE_INDEX: canon(sealed(tablesIndex(['temp', 'wind10'])))});
+  // the made index's id must be the sha256 of its canonical body, its bytes that canonical form, and the whole index within atmos MAX_INDEX_BYTES
+  const idOrSize = /the live index id is not the hash of its body, the file is not in canonical form, or it is over the atmos size limit \(MAX_INDEX_BYTES\); it is not written/;
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon({...sealed(tablesIndex(['temp'])), id: 'f'.repeat(64)})});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon({...sealed(tablesIndex(['temp'])), lapse: {tempKPerKm: -3}})});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon(sealed(tablesIndex(['temp'], {attribution: 'x'.repeat(4096)})))});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon((({id, ...body}) => body)(sealed(tablesIndex(['temp']))))});
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: JSON.stringify(sealed(tablesIndex(['temp'])), null, 1)});        // a valid id, padded: not canonical bytes
+  bad(() => {}, idOrSize, {FAKE_LIVE_INDEX: canon(sealed(tablesIndex(['temp']))) + '\n'});                     // a valid id, a trailing newline
+});
+
+test('check 4: an index of other tiles, or that shows a field staging does not show now, is not written', t => {
+  const write = (made, why) => {
+    const store = tables(t, ['temp'], ['temp']); store.put('live-index.json', 'the older one'); if (made) local(store, 'learned/live-index.json', made);
+    const before = store.snapshot();
+    const done = store.step('serve', WRITE, {steps: TABLES}); assert.notEqual(done.code, 0); assert.match(done.log, why);
+    assert.deepEqual(done.writes, []); assert.deepEqual(store.snapshot(), before);
+  };
+  const why = /live check 4\); the live index is not written/;
+  write(null, why);
+  write('not json', why);
+  write(tablesIndex(['temp', 'wind10']), why);
+  write(tablesIndex(['temp'], {tiles: {count: 1, sha256: 'other'}}), why);
+  write(tablesIndex(['temp'], {elements: {temp: {verdict: 'pass'}}}), why);
 });
 
 test('only these steps name the live copy, and the fake store really holds files', t => {
