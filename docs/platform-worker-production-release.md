@@ -42,7 +42,13 @@ Every run, in both modes:
 6. The Worker preflight runs with the Worker token only:
    - The active version and the latest uploaded settings must both equal the reviewed config
      exactly (bindings, secret names, compatibility date and flags). Crons must equal the reviewed
-     set.
+     set. The only exception is `REVIEWED_ADDITIONS` in the controller: plain-text settings listed
+     by exact name and value (today `WEEKLY_RECAP_ENABLED`, `STRIPE_MONTHLY_PRICE_ID`,
+     `STRIPE_FOUNDING_COUPON_ID`, `STRIPE_PASS_PAYMENT_METHODS`). The predecessor may lack each
+     one; if it has one, it must hold exactly the listed value, and the source must declare exactly
+     that value too. The plan receipt (`reviewedAdditions`) and job summary name the additions
+     the release will make. The uploaded and the activated candidate must still equal the full
+     reviewed config, additions included. Remove an entry once every live version carries it.
    - If the active version carries a reviewed release tag (`wind100-…` or `production-…`), the
      candidate must descend from that source, so production never moves backwards.
    - Health must be exactly
