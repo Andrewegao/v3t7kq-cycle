@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "ae2faae4f9abf38a3706881b0b66332e4655a8db",
+  "to": "d1bf7afe72518266902b7c3986c4d71fe0d7f469",
+  "files": {
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "1fcb21ffae3bb10f26861d430e19b411202d9c78",
+      "to": "95a1aca244831882473aeffd2c8a9217961082d4",
+      "review": "The Atmos build guard (weatherx-hq/atmos#1227). Two constants and their comments: FUSION_LEARNED_LIVE_HOST_SHAPE and FUSION_LEARNED_LIVE_HOST now name one exact host, fusion-learned.weatherx.org, the custom domain of the live tables Worker, in place of a workers.dev name. Both are read only to route and admit a learned production build, which still needs ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE, VITE_FUSION_LEARNED, the AIFS member switch and an exact https origin equal to that host; a build without those flags (this profile) takes none of it. A workers.dev origin is no longer a live host and meets the same refusals as any other. No digest, module list, flag rule or other refusal changes. Safe."
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "ed084b04e3aed326cc860044c18a8f90157fed4c",
+      "to": "ef919c61f4f6a4f2c46db67b59883f0f4c3f4c15",
+      "review": "Sparse build path and controller inventory (weatherx-hq/atmos#1227). The same host shape and pin as the build guard, fusion-learned.weatherx.org, with the comment, so the receipt and the guard keep agreeing, and equal to FUSION_LEARNED_LIVE_HOST in tools/ui-public-combined-learned.mjs here. The host is used only to issue or verify a production-live-v1 learned receipt; a receipt without the learned flags keeps the same fields and refusals. Safe."
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "9bba29397f88257cd55b380bb916049e95c1ba11",
+      "to": "7e0484573fc9f203bbd18a0bb8e4df7d570dc882",
+      "review": "Controller fixture suite (weatherx-hq/atmos#1227). Follows the pin: guard and receipt must hold the same product host and the same exact shape; the near-miss origins that must be refused are rewritten around it, and the staging origin uses an example account. New: it reads platform/edge/wrangler.fusion-learned-live.jsonc and requires that the live Worker has that host as its only route, with no workers.dev or preview address. No workflow here runs this suite, so the sparse build checkout does not need that file. Test only. Safe."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {},
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent: Merge pull request #1241 from weatherx-hq/claude/show-models-1213; Merge pull request #1227 from weatherx-hq/feat/fusion-learned-own-address-1212; Merge pull request #1240 from weatherx-hq/claude/land-1212-over-budget; Merge pull request #1215 from weatherx-hq/feat/fusion-member-credits-1211; Merge pull request #1237 from weatherx-hq/claude/land-1212-assistant-map; Merge pull request #1236 from weatherx-hq/docs/fusion-decisions-1212b. Besides the files above: #1236 changes two documents only; #1237 fixes the assistant (its fallback when the model is unavailable, old airport reports, time words, the reader's units, a notice when the history is not saved), uses one rule for the layer that is named and read under pressure lines and warnings, places markers and cards near the date line on the visible copy of the map, and lets the rain sign of the phone card and the iOS headline follow the printed rain, with tests; #1215 adds the credit lines of four more members and their translations, draws a licence name as a link to the licence or writes its address out, dates one line by the model run, and lays out the phone paywall's first step so that every credit can be reached, all behind the learned switch this profile leaves off (the build drops the new texts when it is off); in the members data jobs a failed read stops the reads still waiting, and those four members stay switched off; a layout test, test registrations, tests and documents follow; #1240 fixes the web app outside the intro's own files: the zones and map shapes of US warnings, station, airport, route and point cards, the hourly table, Russian and Kazakh dates and texts, the time words of the search, the phone shell (time bar, landscape layout, model names, rounding, Back after a language change), the space weather strip (now loaded with the layer drawer), tides, the assistant's note that something was saved, the retries of downloads, of the map after a model switch and of a reload pressed offline, and the Pro paywall's way back and welcome text, which this profile compiles off; the phone layer menu no longer offers the route tile and the route key does nothing on a narrow window; the static landing page carries its figures without scripts; tests, two lint lists and a document follow; #1227 also gives the live learned tables Worker that address as its only one (a custom domain, no workers.dev name) and makes its owner-run deploy script stop when the address already has a DNS record and keep the Cloudflare key from its tests; the Worker now answers the staging site from the staging index, kept by no cache, and the live site from the live index as before; tests, test registrations and a document follow; #1241 opens the desktop point card and the phone's full forecast with the other models already drawn beside WeatherX Fusion (they were already loaded; the reader can still turn the comparison off); the model menu and the chart key put the models WeatherX Fusion blends and the others under their own captions only where the result names every blended model, the button counts single models only, the menu credits each drawn model, and the phone chart lists the models' readings only once the cursor leaves the present; the assistant's product facts and one line of its server prompt describe the blend, gusts and weights more exactly; translations and tests follow. None of these is in the controller closure or a reviewed digest."
+  ]
+}
