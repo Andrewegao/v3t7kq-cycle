@@ -773,7 +773,7 @@ const tablesIndex = (open, more = {}) => ({id: `staging ${open}`, buildId: md('t
   elements: Object.fromEntries(FIELDS.map(field => [field, {verdict: open.includes(field) ? 'pass' : 'pending'}])), ...more});
 const shown = index => Object.entries(JSON.parse(index).elements).filter(([, {verdict}]) => verdict === 'pass').map(([field]) => field);
 const local = (store, name, value) => { mkdirSync(dirname(join(store.temp, name)), {recursive: true}); writeFileSync(join(store.temp, name), typeof value === 'string' ? value : text(value)); };
-const opened = (target, elements) => ({schemaVersion: 1, target, elements});
+const opened = (target, elements) => ({schemaVersion: target === 'staging' && elements.some(field => field !== 'temp') ? 2 : 1, target, elements});
 function tables(t, staging, live) {
   const store = new Store(t);
   store.put('index.json', tablesIndex(staging)); store.put(`runs/${RUN}/tile-1-1.bin.gz`, 'tile');
@@ -796,6 +796,27 @@ test('a field open on staging only never reaches the live index; it does once th
   assert.equal(slot().writes.length, 1); assert.deepEqual(shown(store.get('live-index.json')), ['temp', 'wind10']);
   local(store, 'ops/fusion/learned-live-open.v1.json', opened('live', []));                        // and taken out again
   assert.equal(slot().writes.length, 1); assert.deepEqual(shown(store.get('live-index.json')), []);
+});
+
+test('the staging record is schemaVersion 1 or, for more than temperature, 2, which the job from before the live record refuses', t => {
+  const store = tables(t, ['temp'], ['temp']), path = 'ops/fusion/learned-owner-open.v1.json';
+  local(store, 'data/build_fusion_learned.py', 'serve-copy live-index'); local(store, 'data/fusion_learned_store.py', '');
+  writeFileSync(join(store.bin, 'git'), '#!/bin/sh\necho 0000000\n', {mode: 0o755});
+  // the check as it was on main until the live index had a record of its own
+  const OLD = `jq -e '.schemaVersion == 1 and .target == "staging" and (.elements | type == "array")' ${path} >/dev/null`;
+  const taken = record => {
+    local(store, path, record);
+    return [store.step('serve', "Verify a clean atmos checkout that carries the served copy and the owner's record").code === 0,
+      spawnSync('/bin/bash', ['-e', '-c', OLD], {cwd: store.temp}).status === 0];
+  };
+  const record = (schemaVersion, elements, target = 'staging') => ({schemaVersion, target, elements});
+  assert.deepEqual(taken(record(1, ['temp'])), [true, true]);                                     // today's record
+  for (const open of [['temp'], ['temp', 'wind10'], ['temp', 'rh', 'wind10'], []]) assert.deepEqual(taken(record(2, open)), [true, false]);
+  assert.deepEqual(taken(record(1, ['temp', 'wind10'])), [false, true]);                          // the dangerous one: never written
+  for (const bad of [record(3, ['temp']), record('2', ['temp']), record(2, 'temp'), record(2, ['temp'], 'live'), {target: 'staging', elements: ['temp']}]) assert.deepEqual(taken(bad), [false, false]);
+  const steps = jobs.serve.steps.map(({name, run}) => ({name, writes: /rclone\b.*\b(?:copy|copyto|sync|delete|deletefile)\b/.test(String(run))}));
+  const check = steps.findIndex(({name}) => name.startsWith('Verify a clean atmos checkout that carries'));
+  assert.ok(check > 0 && steps.slice(0, check).every(({writes}) => !writes));
 });
 
 test('the live index the old job left, a byte copy of the staging index, is taken over without a write', t => {

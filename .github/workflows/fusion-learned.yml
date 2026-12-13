@@ -598,6 +598,8 @@ jobs:
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
+      # A record that opens more than temperature on staging is schemaVersion 2. The job from before the live record takes
+      # 1 only, so a re-run of an older run, which would copy the staging index to the live site, stops here instead.
       - name: Verify a clean atmos checkout that carries the served copy and the owner's record
         run: |
           git diff --exit-code HEAD
@@ -605,7 +607,7 @@ jobs:
             test -f "$f" || { echo "::error::$f is missing at $(git rev-parse HEAD): the served copy is not on this ref"; exit 1; }
           done
           grep -q 'serve-copy' data/build_fusion_learned.py || { echo '::error::build_fusion_learned.py has no serve-copy command on this ref'; exit 1; }
-          jq -e '.schemaVersion == 1 and .target == "staging" and (.elements | type == "array")' ops/fusion/learned-owner-open.v1.json >/dev/null
+          jq -e '.target == "staging" and (.elements | type == "array") and (.schemaVersion == 2 or (.schemaVersion == 1 and .elements - ["temp"] == []))' ops/fusion/learned-owner-open.v1.json >/dev/null || { echo '::error::the staging record is not schemaVersion 1 (temp at most) or 2'; exit 1; }
           echo "Atmos source: \`$(git rev-parse HEAD)\`; owner-opened elements: $(jq -c .elements ops/fusion/learned-owner-open.v1.json)" >> "$GITHUB_STEP_SUMMARY"
       # The newest build in the private store: one listing of the run folders and one read of that run's
       # index, both checked against the store's cap first and added to its monthly counter.
