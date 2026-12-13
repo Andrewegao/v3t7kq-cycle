@@ -517,7 +517,7 @@ for (const workflowName of workflowNames) {
         'name: Compare with the copy staging has now',
         'name: Put the copy where the staging Worker reads it',
         'name: Withdraw every members layer from staging (members publish switch off)',
-        'name: Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)',
+        'name: Write the live index (live switch only; checks 1 to 4, then the one write, last)',
         'name: Withdraw the live index (live switch off)',
         'name: Keep the newest 3 run folders (never one either index names; tiles only)',
         'name: Withdraw every live members index (any of the four switches it needs is off)']);
@@ -533,7 +533,7 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude \'/runs/**\' --checksum --transfers 8',
         'rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"',
         'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
-        'rclone --s3-no-check-bucket copyto "$live/index.json" "$SERVED/live-index.json"',
+        'rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include \'/tile-*.bin.gz\'',
         'if rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/live-members-index.json"; then'];
@@ -580,11 +580,16 @@ for (const workflowName of workflowNames) {
       assert.match(retainStep, /^              \[\[ "\$run" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| \{ echo "::error::\$name names no readable run; nothing removed"; exit 1; \}$/m);
       assert.match(retainStep, /^          for old in \$\(tail -n \+4 <<<"\$folders"\); do\n            if grep -qx "\$old" <<<"\$\(tr ' ' '\\n' <<<"\$named"\)"; then echo "kept: run \$old \(an index names it\)"; continue; fi\n            rclone --s3-no-check-bucket delete "\$SERVED\/runs\/\$old" --include '\/tile-\*\.bin\.gz'\n/m);
       // the live switch: tested first in each switched step; live-index.json is written only in the live step,
-      // after checks 1 to 3, as a byte copy of the staging index, and only after the put step and check 2
+      // after checks 1 to 4, as the index the step before it made from the live record, and only after the put step and check 2
       const issuedStep = serveSteps[stepNamed('Live check 2, the run\'s shadow issue is stored (live switch only; counted by the store module)')];
       assert.ok(issuedStep, 'live check 2 step');
       assert.doesNotMatch(issuedStep, /secrets\.R2_|RCLONE_CONFIG_WEATHERX|\$SERVED|weatherx:/);
-      for (const step of [issuedStep, liveStep]) {
+      const makeStep = serveSteps[stepNamed('Make the live index (live switch only; the fields of the live record, no key here)')];
+      assert.ok(makeStep, 'the step that makes the live index');
+      // it holds no key of either store, refuses an atmos without the live record, and shows no field that record does not name
+      assert.doesNotMatch(makeStep, /secrets\.|RCLONE_|rclone|curl|\$SERVED|weatherx:|\|\| true|index\.json" ?>/);
+      assert.ok(serveSteps.indexOf(issuedStep) < serveSteps.indexOf(makeStep) && serveSteps.indexOf(makeStep) < serveSteps.indexOf(liveStep));
+      for (const step of [issuedStep, makeStep, liveStep]) {
         assert.match(step, /^        if: \$\{\{ vars\.FUSION_LEARNED_LIVE_SERVE == '1' && steps\.newest\.outputs\.run != 'none' \}\}$/m);
         assert.match(step, /^        run: \|\n          test "\$FUSION_LEARNED_LIVE_SERVE" = 1\n/m);
       }
@@ -604,14 +609,25 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket cat "$SERVED/index.json" > "$live/index.json"',                // the staging index, once
         'test "$(jq -r \'.runs.ecmwf_ifs\' "$live/index.json")" = "$RUN" || { ',                     // check 3: it names the run
         'test "$(jq -r \'.buildId\' "$live/index.json")" = "$BUILD" || { ',                          // and the newest build
-        'test "$tiles" = "$(jq -r \'.tiles.count\' "$live/index.json")" || { ']) {                  // and its run folder is complete
+        'test "$tiles" = "$(jq -r \'.tiles.count\' "$live/index.json")" || { ',                     // and its run folder is complete
+        'rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == []\' "$made" >/dev/null || { ']) { // check 4
         assert.ok(at(check) < liveWrite, check);
       }
       assert.match(liveRun, /^          tiles="\$\(rclone --s3-no-check-bucket lsf --files-only --include '\/tile-\*\.bin\.gz' "\$SERVED\/runs\/\$RUN\/" \| grep -c \. \|\| true\)"$/m);
-      assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$live/index.json"') > liveWrite);
+      assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/live-index.json" | cmp - "$made"') > liveWrite);
       assert.ok(at('rclone --s3-no-check-bucket cat "$SERVED/index.json" | cmp - "$live/index.json"') > liveWrite);
-      // the live index is the staging index's bytes: one download, never edited on the runner
+      // one download of the staging index, to check against; the made index is never edited, and never the staging bytes
       assert.equal((liveRun.match(/>\|?\s*"\$live\/index\.json"/g) || []).length, 1);
+      assert.doesNotMatch(liveRun, />\|?\s*"\$(?:made|RUNNER_TEMP)/);
+      assert.deepEqual(liveRun.match(/\bmade=.*$/gm), ['made="$RUNNER_TEMP/learned/live-index.json"']);
+      assert.equal((workflow.match(/copyto "\$live\/index\.json"/g) || []).length, 0);
+      // the index it is made from is the one the newest build was read from
+      assert.equal((serveJob.match(/built-index\.json/g) || []).length, 2);
+      assert.match(serveSteps[stepNamed('Find the newest stored tables (counted by the store module)')], /"built-index\.json"\), "w", encoding="utf-8"\) as kept:\n                  kept\.write\(got\.stdout\)$/m);
+      for (const line of ['uses: actions/setup-python@', 'name: venv + python deps']) {                 // the interpreter it runs is there too
+        const step = serveSteps.find(entry => entry.includes(line));
+        assert.match(step, /if: \$\{\{ steps\.current\.outputs\.serve == 'true' \|\| \(vars\.FUSION_LEARNED_LIVE_SERVE == '1' && steps\.newest\.outputs\.run != 'none'\) \}\}$/m);
+      }
       // Word for word (review 2026-12-10): every step of the serve job that holds the staging pair, and live check 2,
       // is pinned whole (comment lines aside), so a check that no longer stops, a variable reassigned after its check,
       // a reset or re-sorted retention list, or a withdrawal that never deletes fails here. Retention and the
@@ -723,7 +739,21 @@ for (const workflowName of workflowNames) {
           "          with open(os.environ[\"GITHUB_OUTPUT\"], \"a\", encoding=\"utf-8\") as out:",
           "              out.write(f\"exists={'true' if exists else 'false'}\\n\")",
           "          PYCODE",],
-        "Write the live index (live switch only; checks 1 to 3, then a byte copy of the staging index, last)": [
+        "Make the live index (live switch only; the fields of the live record, no key here)": [
+          "        id: make_live",
+          "        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}",
+          "        env:",
+          "          RUN: ${{ steps.newest.outputs.run }}",
+          "        run: |",
+          "          test \"$FUSION_LEARNED_LIVE_SERVE\" = 1",
+          "          record=ops/fusion/learned-live-open.v1.json made=\"$RUNNER_TEMP/learned/live-index.json\"",
+          "          if ! test -f \"$record\" || ! grep -q 'live-index' data/build_fusion_learned.py; then echo \"::error::this atmos commit has no live record ($record) or no live-index command; the live index is not written.\"; exit 1; fi",
+          "          jq -e '.schemaVersion == 1 and .target == \"live\" and (.elements | type == \"array\")' \"$record\" >/dev/null || { echo \"::error::$record is not a live record; the live index is not written.\"; exit 1; }",
+          "          data/.venv/bin/python -I data/build_fusion_learned.py live-index --index \"$RUNNER_TEMP/learned/built-index.json\" --out \"$made\"",
+          "          test \"$(jq -r '.runs.ecmwf_ifs' \"$made\")\" = \"$RUN\"",
+          "          jq -e --slurpfile record \"$record\" '[.elements | to_entries[] | select(.value.verdict == \"pass\") | .key] - $record[0].elements == []' \"$made\" >/dev/null || { echo \"::error::the live index opens a field the live record does not name; it is not written.\"; exit 1; }",
+          "          echo \"Live index of run $RUN: fields shown $(jq -c '[.elements | to_entries[] | select(.value.verdict == \"pass\") | .key]' \"$made\"); live record: $(jq -c .elements \"$record\")\" >> \"$GITHUB_STEP_SUMMARY\"",],
+        "Write the live index (live switch only; checks 1 to 4, then the one write, last)": [
           "        id: live",
           "        if: ${{ vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none' }}",
           "        env:",
@@ -743,13 +773,15 @@ for (const workflowName of workflowNames) {
           "          test \"$(jq -r '.buildId' \"$live/index.json\")\" = \"$BUILD\" || { echo \"::error::the staging index is not the newest build of run $RUN (live check 3); the live index is not written.\"; exit 1; }",
           "          tiles=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' \"$SERVED/runs/$RUN/\" | grep -c . || true)\"",
           "          test \"$tiles\" = \"$(jq -r '.tiles.count' \"$live/index.json\")\" || { echo \"::error::runs/$RUN/ holds $tiles tiles, not the index's count (live check 3); the live index is not written.\"; exit 1; }",
-          "          if rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" 2>/dev/null | cmp -s - \"$live/index.json\"; then",
+          "          made=\"$RUNNER_TEMP/learned/live-index.json\"",
+          "          jq -e --slurpfile staging \"$live/index.json\" 'def shown: [.elements | to_entries[] | select(.value.verdict == \"pass\") | .key]; def rest: del(.elements, .id); rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == []' \"$made\" >/dev/null || { echo \"::error::the live index is not the staging index with the same fields or fewer (live check 4); the live index is not written. A field just opened on staging is served there with the next build.\"; exit 1; }",
+          "          if rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" 2>/dev/null | cmp -s - \"$made\"; then",
           "            echo \"::notice::The live index already names run $RUN with these bytes; nothing written.\"; exit 0",
           "          fi",
-          "          rclone --s3-no-check-bucket copyto \"$live/index.json\" \"$SERVED/live-index.json\"",
-          "          rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" | cmp - \"$live/index.json\"",
+          "          rclone --s3-no-check-bucket copyto \"$made\" \"$SERVED/live-index.json\"",
+          "          rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" | cmp - \"$made\"",
           "          rclone --s3-no-check-bucket cat \"$SERVED/index.json\" | cmp - \"$live/index.json\"",
-          "          echo \"::notice::The live index now names run $RUN (a byte copy of the staging index, sha256 $(sha256sum \"$live/index.json\" | cut -c1-64)).\"",],
+          "          echo \"::notice::The live index now names run $RUN (fields shown: $(jq -c '[.elements | to_entries[] | select(.value.verdict == \"pass\") | .key]' \"$made\"); sha256 $(sha256sum \"$made\" | cut -c1-64)).\"",],
         "Withdraw the live index (live switch off)": [
           "        if: ${{ !cancelled() && vars.FUSION_LEARNED_LIVE_SERVE != '1' }}",
           "        env:",
@@ -764,7 +796,7 @@ for (const workflowName of workflowNames) {
           "            echo \"::notice::withdrawn: the live index (FUSION_LEARNED_LIVE_SERVE is off)\"",
           "          fi",],
         "Keep the newest 3 run folders (never one either index names; tiles only)": [
-          "        if: ${{ !cancelled() && steps.newest.outputs.run != 'none' && (success() || steps.issued.outcome == 'failure' || steps.live.outcome == 'failure') }}",
+          "        if: ${{ !cancelled() && steps.newest.outputs.run != 'none' && (success() || steps.issued.outcome == 'failure' || steps.make_live.outcome == 'failure' || steps.live.outcome == 'failure') }}",
           "        env:",
           "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
           "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
@@ -816,10 +848,10 @@ for (const workflowName of workflowNames) {
         assert.ok(step, name);
         assert.equal(step.replace(/\n+$/, ''), [`name: ${name}`, ...pinnedServeSteps[name]].join('\n'), `serve step not as pinned: ${name}`);
       }
-      // in this order, the last six closing the job; nothing in serve may continue after its own failure
+      // in this order, the last seven closing the job; nothing in serve may continue after its own failure
       const pinnedAt = pinnedNames.map(stepNamed);
       assert.deepEqual(pinnedAt, [...pinnedAt].sort((a, b) => a - b));
-      assert.deepEqual(pinnedAt.slice(2), [serveSteps.length - 6, serveSteps.length - 5, serveSteps.length - 4, serveSteps.length - 3, serveSteps.length - 2, serveSteps.length - 1]);
+      assert.deepEqual(pinnedAt.slice(2), [serveSteps.length - 7, serveSteps.length - 6, serveSteps.length - 5, serveSteps.length - 4, serveSteps.length - 3, serveSteps.length - 2, serveSteps.length - 1]);
       assert.doesNotMatch(serveJob.replace(/^\s*#.*\n/gm, ''), /continue-on-error/);
       // the stored-issue answer: in the run job's skip of an issued run and live check 2 (then the members jobs' own), only these
       assert.deepEqual([...workflow.matchAll(/^\s*exists = .*$/gm)].map(match => match[0].trim()),
@@ -829,8 +861,8 @@ for (const workflowName of workflowNames) {
       // write-once (proposal 3.2): before the run-folder write, a full run folder of another build an index names stops the
       // whole put step with nothing written
       assert.ok(putStep.indexOf('                exit 0\n') < putStep.indexOf(stagingWrites[0]));
-      assert.match(retainStep, /^        if: \$\{\{ !cancelled\(\) && steps\.newest\.outputs\.run != 'none' && \(success\(\) \|\| steps\.issued\.outcome == 'failure' \|\| steps\.live\.outcome == 'failure'\) \}\}$/m);
-      assert.doesNotMatch(liveRun, /\bsed\b|\btee\b|>>|\bmv\b|\bcp\b|\bprintf\b[^\n]*\$live|\bjq\b(?![^\n]*"\$live\/index\.json"\)")/);
+      assert.match(retainStep, /^        if: \$\{\{ !cancelled\(\) && steps\.newest\.outputs\.run != 'none' && \(success\(\) \|\| steps\.issued\.outcome == 'failure' \|\| steps\.make_live\.outcome == 'failure' \|\| steps\.live\.outcome == 'failure'\) \}\}$/m);
+      assert.doesNotMatch(liveRun, /\bsed\b|\btee\b|>>|\bmv\b|\bcp\b|\bprintf\b[^\n]*\$live|\bjq\b(?![^\n]*(?:"\$live\/index\.json"\)"|"\$made"))/);
       assert.doesNotMatch(workflow, /secrets:\s*inherit|^\s+environment:/m);
       assert.match(workflow, /^permissions: \{\}$/m);
       assert.doesNotMatch(workflow, /^\s+permissions:/m);

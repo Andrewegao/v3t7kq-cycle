@@ -142,12 +142,14 @@ Activation order is strict: merge both source repositories, set the exact review
 | Variable | What `1` does | What happens when it is off |
 | --- | --- | --- |
 | `FUSION_LEARNED_STAGING_SERVE` | The `serve` job copies the newest learned tables for the staging site. | The `serve` job does not run. |
-| `FUSION_LEARNED_LIVE_SERVE` | The `serve` job also writes `live-index.json`, the run the live site may read. | The next `serve` run removes `live-index.json` and every `live-members-index.json`. |
+| `FUSION_LEARNED_LIVE_SERVE` | The `serve` job also writes `live-index.json`: the run the live site may read and the fields it may show. | The next `serve` run removes `live-index.json` and every `live-members-index.json`. |
 | `FUSION_MEMBERS_LAYER` | The `members` job runs: it keeps the extra models' history and builds their layer on the runner. | The `members` job does not run. The next `serve` run removes every `live-members-index.json`; the staging layers stay. |
 | `FUSION_MEMBERS_LAYER_STAGING_SERVE` | The `members` job publishes the extra-models layer for the staging site. | The next `serve` or `members` run removes every `runs/<run>/members/` folder, copies for the live site included: the live site loses the extra models too. |
 | `FUSION_MEMBERS_LAYER_LIVE_SERVE` | The `members` job also writes `runs/<run>/members/live-members-index.json`, which lets the live site read that run's extra models. | The next `serve` or `members` run removes that file from every run folder. Nothing else changes. |
 
 The last one is the separate yes for the extra models on the live site. It also needs `FUSION_LEARNED_LIVE_SERVE`, `FUSION_MEMBERS_LAYER` and `FUSION_MEMBERS_LAYER_STAGING_SERVE` at `1`; if one of them is off, the step writes nothing and says which, and the next `serve` or `members` run removes every copy made before.
+
+**Which fields show is not a switch here.** Two Atmos records say it, one per site: `ops/fusion/learned-owner-open.v1.json` for staging and `ops/fusion/learned-live-open.v1.json` for the live site, which may name only fields that staging's record names. `live-index.json` is made from the live record, so a field opened for staging alone never reaches the live site. With `FUSION_LEARNED_LIVE_SERVE` at `1`, an Atmos commit without the live record turns the `serve` job red and leaves `live-index.json` as it was; staging is served as usual. A field added to staging's record shows there with the next build; a change of the live record takes effect at the next `serve` run, but a field that staging does not serve yet is refused until it does.
 
 **The live copies share the run folders with staging.** This is an accepted decision for now, not an oversight, and it has two consequences:
 
