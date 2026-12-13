@@ -91,7 +91,7 @@
       ]
     },
     {
-      "pin": "08b4eb96cb9f4ae3f2f42c67aceab7d6deab8fe2",
+      "pin": "02b913b5115a347e297539f24ef323182c7fbc1c",
       "files": [
         "app/e2e/layer-switch-surface.mjs",
         "app/e2e/layer-switch-tint.mjs",
@@ -133,7 +133,7 @@
   ],
   "stagingBuild": {
     "profile": "production-account-ru-kk-wind100-onboarding-v2",
-    "pin": "08b4eb96cb9f4ae3f2f42c67aceab7d6deab8fe2",
+    "pin": "02b913b5115a347e297539f24ef323182c7fbc1c",
     "paths": [
       ".gitignore",
       "platform/edge/package.json",
@@ -141,6 +141,6 @@
       "ops/release/build-release-receipt.mjs"
     ],
     "coneMode": false,
-    "provenance": "Merged Atmos source 08b4eb96cb9f4ae3f2f42c67aceab7d6deab8fe2, tree bdb54b1459985fe1b4de08e897d0ac934a9fa92f, committed 2026-12-13T20:16:14Z; Merge pull request #1244 from weatherx-hq/fix/fusion-learned-late-correction. Supersedes 79c24fa5560594f240b6b0fdde3aac17fcabbca5. Between pins, 9 commits and 14 files changed, 13 of them inside the UI closure. weatherx-hq/atmos#1244 changes when a build with the learned correction asks for its tables and how long the point card waits for them; a build without the correction keeps its bytes: the correction's code and the table index are asked for when the map has finished loading and again when a place is about to be opened, a place opened before the tables host has answered in the page session may wait 2.5 s instead of 1.5 s, a point whose correction was merely late is composed again the next time its card is opened and never under an open card, a late AIFS read is kept for that retry, and one local performance mark per composition says which case it was; the fallbacks and their order stay; tests, test registrations and a document follow. It is an ancestor of Atmos refs/remotes/origin/master (08b4eb96cb9f4ae3f2f42c67aceab7d6deab8fe2); all 25 controller inventory files and 4 sparse build paths are the same Git blobs as at the prior pin, and the intro digest and all 40 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
+    "provenance": "Merged Atmos source 02b913b5115a347e297539f24ef323182c7fbc1c, tree 3a8c92facd7e8a04f3eb87b7c5db0808a8d1960d, committed 2026-12-13T21:19:50Z; Merge pull request #1248 from weatherx-hq/revert/fusion-learned-late-correction. Supersedes 08b4eb96cb9f4ae3f2f42c67aceab7d6deab8fe2. Between pins, 2 commits and 14 files changed, 13 of them inside the UI closure. weatherx-hq/atmos#1248 takes weatherx-hq/atmos#1244 out again (git revert of its merge), so the source is byte for byte the tree of Atmos 79c24fa5, the pin before the last one: the first staging build with #1244 failed its account qualification on one check (one aborted fetch to another origin; the receipt names no address and the abort was not reproduced; the only new request to another origin is the read of the table index that #1244 starts when the map has finished loading, and what aborted it is not established), and the workflow rolled that deploy back. It is an ancestor of Atmos refs/remotes/origin/master (02b913b5115a347e297539f24ef323182c7fbc1c); all 25 controller inventory files and 4 sparse build paths are the same Git blobs as at the prior pin, and the intro digest and all 40 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
   }
 }
