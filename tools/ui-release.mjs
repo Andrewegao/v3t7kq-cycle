@@ -605,7 +605,9 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   return Object.assign(result,fusionLearned);
 }
 // The staging origin secret's one read: build() takes it first, and it is deleted from this process's environment at
-// once, so no child (git, npm, Wrangler, the receipt builder) can inherit it. Only publicBuildEnvironment gets the value.
+// once, so no child (git, npm, Wrangler, the receipt builder) can inherit it under that name. The value itself still
+// goes on, by design: publicBuildEnvironment passes it, checked, to the app build and to the receipt writer as
+// VITE_FUSION_LEARNED_ORIGIN.
 export function takeStagingOrigin(env=process.env){const value=env[STAGING_ORIGIN_SECRET];delete env[STAGING_ORIGIN_SECRET];return value;}
 export function publicBuildEnvironment(profile,selection,env=process.env,stagingOrigin=null) {
   validateProfile(profile);

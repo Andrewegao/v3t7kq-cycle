@@ -482,6 +482,9 @@ function assertBuildJobFiles(workflow,readText=readRepo,exists=repoHas){
     const text=readText(path);
     assertStagingOriginReads(path,text);
     assert.deepEqual(environmentUses(path,text),BUILD_JOB_ENVIRONMENT_USES[path],`${path}: environment uses`);
+    // No file the build job runs writes the job's environment, path or bash startup file: an earlier step could
+    // otherwise set NODE_OPTIONS or PATH for the secret step (tests/ui-job-isolation.mjs refuses the same in the job).
+    assert.doesNotMatch(text,/GITHUB_ENV|GITHUB_PATH|BASH_ENV/,`${path}: no write to the job's environment files`);
   }
   return files;
 }
@@ -522,6 +525,9 @@ test('every file the build job executes is walked: no other read of the staging 
     ['tools/ui-verify.sh','\nenv | base64 -w0\n'],
     ['tools/ui-verify.sh','\nprintenv\n'],
     ['tools/ui-verify.sh','\necho "$UI_STAGING_FUSION_LEARNED_ORIGIN"\n'],
+    ['tools/ui-release-profile-preflight.mjs',"\nappendFileSync(process.env.GITHUB_ENV,'NODE_OPTIONS=--require ./x.cjs\\n');\n"],
+    ['tools/ui-staging-preflight.mjs',"\nappendFileSync(process.env.GITHUB_PATH,'./bin\\n');\n"],
+    ['tools/ui-verify.sh','\necho "NODE_OPTIONS=--require ./x.cjs" >> "$GITHUB_ENV"\n'],
   ];
   for(const [path,added] of mutants)
     assert.throws(()=>assertBuildJobFiles(workflow,inFile(path,added)),Error,`${path}: ${added.trim()}`);
