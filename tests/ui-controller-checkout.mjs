@@ -45,7 +45,7 @@ test('all four reviewed controller dependency inventories fit the sparse selecti
     assert.ok(record.externalPackages.includes('pngjs'));
     assert.ok(record.externalPackages.includes('pixelmatch'));
   }
-  const combined=fixture.controllers.find(row=>row.pin==='772b7e5eca13315cf7aa7309a4aed3352005e77c');
+  const combined=fixture.controllers.find(row=>row.pin==='bacafc52fdfb9216943105a7783f41b09877686d');
   assert.ok(combined.files.includes('app/e2e/public-release-journeys.mjs'));
   assert.ok(combined.files.includes('app/e2e/staging-account-qualification.mjs'));
   assert.equal(combined.files.length,25);
@@ -77,7 +77,7 @@ const buildController=staging.split('      - name: checkout reviewed release con
 const buildClosure=fixture.stagingBuild;
 const LEARNED='public-combined-learned-v1';
 const controllerRefs=[
-  ['production-account-ru-kk-wind100-onboarding-v2','772b7e5eca13315cf7aa7309a4aed3352005e77c'],
+  ['production-account-ru-kk-wind100-onboarding-v2','bacafc52fdfb9216943105a7783f41b09877686d'],
   ['production-account-ru-kk-beta-v1','b9db38dd22eed1da56c6c4dd4140480da7e89153'],
   ['production-account-billing-v1','6fcec22638f6696be71daa2f2e974ebc4b24318e'],
   ['none','25c402db5149daa018e349a34a4beeba1f2dca45'],

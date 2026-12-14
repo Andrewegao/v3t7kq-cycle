@@ -10,8 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Reviewed merged source: Merge pull request #1302 from weatherx-hq/claude/member-display-app-1214; fresh staging qualification remains required.
-export const UI_SOURCE = '772b7e5eca13315cf7aa7309a4aed3352005e77c';
+// Reviewed merged source: Merge pull request #1296 from weatherx-hq/claude/api-bash-1214-batch6; fresh staging qualification remains required.
+export const UI_SOURCE = 'bacafc52fdfb9216943105a7783f41b09877686d';
 export const REVIEWED_MASTER = UI_SOURCE;
 /** Exact extra paths allowed to differ between the pin and master (none at this pin). */
 export const EDGE_ONLY_DIFF = Object.freeze([]);

@@ -91,7 +91,7 @@
       ]
     },
     {
-      "pin": "772b7e5eca13315cf7aa7309a4aed3352005e77c",
+      "pin": "bacafc52fdfb9216943105a7783f41b09877686d",
       "files": [
         "app/e2e/layer-switch-surface.mjs",
         "app/e2e/layer-switch-tint.mjs",
@@ -133,7 +133,7 @@
   ],
   "stagingBuild": {
     "profile": "production-account-ru-kk-wind100-onboarding-v2",
-    "pin": "772b7e5eca13315cf7aa7309a4aed3352005e77c",
+    "pin": "bacafc52fdfb9216943105a7783f41b09877686d",
     "paths": [
       ".gitignore",
       "platform/edge/package.json",
@@ -141,6 +141,6 @@
       "ops/release/build-release-receipt.mjs"
     ],
     "coneMode": false,
-    "provenance": "Merged Atmos source 772b7e5eca13315cf7aa7309a4aed3352005e77c, tree cdf2de7fd9c659249460e9bacfedcd32dbac1c6d, committed 2026-12-14T19:01:31Z; Merge pull request #1302 from weatherx-hq/claude/member-display-app-1214. Supersedes 46eea6f85bc4e395925e7365b18a48d51c33c377. Between pins, 237 commits and 269 files changed, 81 of them inside the UI closure. What merged between the pins is in ops/ui-source-reviews/46eea6f85bc4-772b7e5eca13.json. It is an ancestor of Atmos refs/remotes/origin/master (772b7e5eca13315cf7aa7309a4aed3352005e77c). Reviewed, not mechanical: 3 controller closure files changed, joined or left the closure (app/src/build/publicReleaseGuard.ts, ops/release/build-release-receipt.mjs, ops/release/test-build-release-receipt.mjs) and 0 reviewed source digests moved (none); ops/ui-source-reviews/46eea6f85bc4-772b7e5eca13.json reviews each one and records its old and new Git blob ids, which tools/ui-source-pin.mjs checked against Atmos Git, with every SHA-256 recomputed from the blobs. The controller inventory now lists 25 files and the release layer and public journey harness hashes are re-derived from the blobs at this commit; the intro digest and all 40 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
+    "provenance": "Merged Atmos source bacafc52fdfb9216943105a7783f41b09877686d, tree a254b3508460e7d3db759f02a0c6e421ac04980e, committed 2026-12-14T22:46:02Z; Merge pull request #1296 from weatherx-hq/claude/api-bash-1214-batch6. Supersedes 772b7e5eca13315cf7aa7309a4aed3352005e77c. Between pins, 33 commits and 35 files changed, 21 of them inside the UI closure. What merged between the pins is in ops/ui-source-reviews/772b7e5eca13-bacafc52fdfb.json. It is an ancestor of Atmos refs/remotes/origin/master (bacafc52fdfb9216943105a7783f41b09877686d). Reviewed, not mechanical: 2 controller closure files changed, joined or left the closure (ops/release/build-release-receipt.mjs, ops/release/test-build-release-receipt.mjs) and 0 reviewed source digests moved (none); ops/ui-source-reviews/772b7e5eca13-bacafc52fdfb.json reviews each one and records its old and new Git blob ids, which tools/ui-source-pin.mjs checked against Atmos Git, with every SHA-256 recomputed from the blobs. The controller inventory now lists 25 files and the release layer and public journey harness hashes are re-derived from the blobs at this commit; the intro digest and all 40 account/onboarding source digests equal PRODUCTION_INTRO_SOURCE_SHA256, STAGING_ACCOUNT_SOURCE_SHA256 and PRODUCTION_ONBOARDING_SOURCE_SHA256 in Atmos app/src/build/publicReleaseGuard.ts at this commit (tools/ui-source-pin.mjs). Fresh controller CI, clean exact-source admission and a new guarded staging run remain required."
   }
 }
