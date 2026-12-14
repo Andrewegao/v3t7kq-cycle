@@ -319,6 +319,92 @@ test('failed account receipt retains only controller-typed diagnostic metadata',
   assert.equal(boundedValue.failures.length,4);
   assert.ok(boundedValue.failures.every(row=>row.details.length===8));
 });
+const OLD_DETAIL={category:'external',kind:'aborted',resourceType:'fetch'};
+const projectFailure=(details,count=1)=>{
+  const {bytes}=sanitizeAccountFailureReceipt(Buffer.from(typeof details==='string'?details:JSON.stringify(proof({ok:false,
+    failures:Array.from({length:count},()=>({kind:'Error:qualification',
+      check:'unexpected failed requests were observed',details}))}))),
+  {sourceSha:SOURCE,releaseId:RELEASE,harnessSha256:HARNESS});
+  assert.ok(bytes.length<=ACCOUNT_FAILURE_RECEIPT_MAX_BYTES);
+  return bytes.toString();
+};
+const projectDetail=extra=>JSON.parse(projectFailure([{...OLD_DETAIL,assetName:null,...extra}])).failures[0].details[0];
+test('failed account receipt names the failed host and path in the public vocabulary only',()=>{
+  const full={host:'fusion-learned.weatherx.org',path:'/fusion-learned/v1/index.json',status:302,locationHost:':other',elapsedMs:184};
+  assert.deepEqual(projectDetail({...full,locationHost:'login.example.com'}),{...OLD_DETAIL,...full});
+  assert.deepEqual(Object.keys(projectDetail(full)),['category','kind','resourceType','host','path','status','elapsedMs']);
+  for(const host of ['weatherx.org','staging.weatherx.org','fusion-learned.weatherx.org','road.weatherx.org',
+    ':redacted',':redacted.weatherx.org',':redacted.pages.dev',':redacted.workers.dev',':redacted.cloudflareaccess.com'])
+    assert.deepEqual(projectDetail({host,locationHost:host}),{...OLD_DETAIL,host,locationHost:host});
+  // An external or unlisted host is never named, whatever the harness kept of it.
+  for(const host of ['cdn.example.com',':redacted.example.com','api.:redacted.example.com:8443','unlisted.weatherx.org',
+    'team.cloudflareaccess.com','cloudflareaccess.com','login.:redacted.cloudflareaccess.com',
+    'weatherx.org:8443','fusion-learned.weatherx.org.example.org','deadbeefdeadbeef.example.com'])
+    assert.deepEqual(projectDetail({host,locationHost:host}),{...OLD_DETAIL,host:':other',locationHost:':other'});
+  for(const path of ['/','/:redacted','/basemap-overview/3/6/3.pbf','/fusion-learned/v1/runs/2026121300/tile-12-340.bin.gz',
+    '/data/gfs/runs/20261213/:redacted/members/members-index.json','/api/:redacted/v1/:redacted/:redacted/1/2/3/:truncated'])
+    assert.deepEqual(projectDetail({path}),{...OLD_DETAIL,path});
+  for(const [status,elapsedMs] of [[100,0],[599,ACCOUNT_QUALIFICATION_TIMEOUT_MS]])
+    assert.deepEqual(projectDetail({status,elapsedMs}),{...OLD_DETAIL,status,elapsedMs});
+  // The longest admitted details still fit the receipt's own byte bound.
+  const longest=`/${Array(6).fill('live-members-index.json').join('/')}/:redacted/:truncated`;
+  const largest={category:'optional-overview-pbf',kind:'timed-out',resourceType:'eventsource',
+    host:'fusion-learned.weatherx.org',path:longest,status:302,locationHost:'fusion-learned.weatherx.org',elapsedMs:900000};
+  const rows=JSON.parse(projectFailure(Array(20).fill(largest),20)).failures;
+  assert.equal(rows.length,4);
+  for(const row of rows)assert.deepEqual(row.details,Array(8).fill(largest));
+});
+test('a failure record without host evidence keeps its exact earlier bytes',()=>{
+  const bare=projectFailure([OLD_DETAIL]);
+  assert.ok(bare.endsWith(`  "failures": [
+    {
+      "kind": "Error:qualification",
+      "check": "unexpected failed requests were observed",
+      "details": [
+        {
+          "category": "external",
+          "kind": "aborted",
+          "resourceType": "fetch"
+        }
+      ]
+    }
+  ]
+}
+`));
+  assert.equal(projectFailure([{...OLD_DETAIL,assetName:null}]),bare);
+  assert.equal(projectFailure([{...OLD_DETAIL,host:null,path:null,status:null,locationHost:null,elapsedMs:null}]),bare);
+});
+test('hostile host evidence is dropped whole from the failed account receipt, never shortened or thrown on',()=>{
+  const bare=projectFailure([OLD_DETAIL]);
+  const wrongTypes=[undefined,true,{},{toString:'SECRET'},['weatherx.org'],['/data'],1.5,-1,'',' '];
+  const hosts=['ghp_SECRETcredentialshaped123456789','ghp_secret.example.com',`${'a1'.repeat(16)}.example.com`,
+    'user:SECRET@weatherx.org','https://user:SECRET@weatherx.org','https://weatherx.org','weatherx.org/SECRET','weatherx.org?t=SECRET',
+    'weatherx.org#SECRET','weatherx.org\n','weatherx.org ','WEATHERX.ORG','192.0.2.7','192.0.2.7:8443','127.0.0.1','[2001:db8::1]','[::1]:80',
+    'wеatherx.org','天气.example','localhost','__proto__','constructor','toString',':other',':redacted:SECRET',
+    `${'a.'.repeat(4000)}com`,`weatherx.org:${'9'.repeat(400)}`,200,...wrongTypes];
+  for(const host of hosts){
+    assert.equal(projectFailure([{...OLD_DETAIL,host}]),bare,`host ${JSON.stringify(host)}`);
+    assert.equal(projectFailure([{...OLD_DETAIL,locationHost:host}]),bare,`locationHost ${JSON.stringify(host)}`);
+  }
+  const paths=['data','//data','/data/','/data?t=SECRET','/data#SECRET','/data/index.json?sig=SECRET','/data/SECRET','/data/../api','/data/%2e%2e',
+    '/__proto__','/constructor','/data/toString','/dаta','/data/天气','/data\n','/data/1/2/3/4','/data/1234','/data/20261399',
+    '/data/tile-123456.bin','/data/1.bin.gz.json','/:truncated/data','/:truncated','https://user:SECRET@weatherx.org/data',
+    `/${Array(9).fill('data').join('/')}`,`/${Array(8).fill('live-members-index.json').join('/')}`,`/${'data/'.repeat(4000)}data`,
+    `/data/${'a'.repeat(8000)}`,200,...wrongTypes];
+  for(const path of paths)assert.equal(projectFailure([{...OLD_DETAIL,path}]),bare,`path ${JSON.stringify(path)?.slice(0,80)}`);
+  for(const status of [0,99,600,302.5,1e21,'302','SECRET',[302],{},true])
+    assert.equal(projectFailure([{...OLD_DETAIL,status}]),bare,`status ${JSON.stringify(status)}`);
+  for(const elapsedMs of [-1,0.5,1e9,Number.MAX_SAFE_INTEGER,'184','SECRET',[184],{},true])
+    assert.equal(projectFailure([{...OLD_DETAIL,elapsedMs}]),bare,`elapsedMs ${JSON.stringify(elapsedMs)}`);
+  // One bad field never hides its valid neighbours, and prototype-named keys carry nothing through.
+  assert.deepEqual(projectDetail({host:'SECRET',path:'/data',status:'SECRET',elapsedMs:5}),{...OLD_DETAIL,path:'/data',elapsedMs:5});
+  const polluted=JSON.stringify(proof({ok:false,failures:[{kind:'Error:qualification',
+    check:'unexpected failed requests were observed',details:[OLD_DETAIL]}]}))
+    .replace('"category"','"__proto__":{"host":"weatherx.org","status":302},"constructor":{"path":"/data"},"category"');
+  assert.match(polluted,/__proto__/);
+  assert.equal(projectFailure(polluted),bare);
+  assert.equal({}.host,undefined);
+});
 test('failed account receipt keeps the dialog growth numbers and nothing else from the lifecycle',()=>{
   const context={sourceSha:SOURCE,releaseId:RELEASE,harnessSha256:HARNESS};
   const read=lifecycle=>{
