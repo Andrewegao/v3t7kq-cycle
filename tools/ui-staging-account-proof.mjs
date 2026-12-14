@@ -43,6 +43,22 @@ const FAILURE_CATEGORIES = new Set(['invalid-url','external','account-session','
 const FAILURE_RESOURCE_TYPES = new Set(['document','stylesheet','image','media','font','script','texttrack','xhr','fetch',
   'eventsource','websocket','manifest','other']);
 const FAILURE_NETWORK_KINDS = new Set(['timed-out','aborted','reset','refused','other']);
+// Where a failed request went, for a public log. The harness already reduces these; every value is checked again here,
+// and one that does not match is dropped, never shortened. Hosts: only names this repository already publishes, and the
+// harness's fixed ':redacted' forms (an access-login redirect shows its provider, never the team). Any other host-shaped value prints as ':other', so no external name is ever shown.
+const FAILURE_HOSTS = new Set(['weatherx.org','staging.weatherx.org','fusion-learned.weatherx.org','road.weatherx.org',
+  ':redacted',':redacted.weatherx.org',':redacted.pages.dev',':redacted.workers.dev',':redacted.cloudflareaccess.com']);
+const FAILURE_HOST_SHAPE = /^(?:(?:[a-z0-9-]{1,30}|:redacted)\.){1,8}[a-z][a-z0-9-]{1,29}(?::[0-9]{1,5})?$/;
+// Paths: the harness's fixed words, run stamps, small numbers and tile names; anything else arrives as ':redacted'.
+const FAILURE_PATH_WORDS = new Set([':redacted','api','assets','basemap-overview','data','data-atmos','ecmwf',
+  'fusion-correction','fusion-learned','gfs','health','hrrr','icon','index.json','live-index.json',
+  'live-members-index.json','members','members-index.json','platform','point-series','release.json','run','runs','v1','verify']);
+const FAILURE_PATH_STAMP = /^20[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])(?:[01][0-9]|2[0-3])?$/;
+const FAILURE_PATH_NUMBER = /^(?:[0-9]{1,3}|tile-[0-9]{1,5}(?:-[0-9]{1,5})?)(?:\.(?:bin|gz|json|pbf|png|wxb)){0,2}$/;
+const FAILURE_PATH_TRUNCATED = '/:truncated';
+const FAILURE_PATH_MAX_CHARS = 160;
+const FAILURE_PATH_MAX_SEGMENTS = 8;
+const FAILURE_PATH_MAX_NUMBERS = 3;
 const LIFECYCLE_FIELDS = Object.freeze(['usedSize','backingStorageSize','documents','nodes','jsEventListeners']);
 const LIFECYCLE_STAGES = /^(?:warm-baseline|after-[0-9]{1,3}-measured-cycles)$/;
 
@@ -157,11 +173,38 @@ function safeInstant(value) {
   return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : null;
 }
 
+function safeFailureHost(value) {
+  if (typeof value !== 'string') return null;
+  if (FAILURE_HOSTS.has(value)) return value;
+  return FAILURE_HOST_SHAPE.test(value) ? ':other' : null;
+}
+
+function safeFailurePath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/')
+    || value.length > FAILURE_PATH_MAX_CHARS + FAILURE_PATH_TRUNCATED.length) return null;
+  if (value === '/') return value;
+  const kept=value.endsWith(FAILURE_PATH_TRUNCATED)?value.slice(0,-FAILURE_PATH_TRUNCATED.length):value;
+  const segments=kept.slice(1).split('/');
+  return kept.length <= FAILURE_PATH_MAX_CHARS && segments.length <= FAILURE_PATH_MAX_SEGMENTS
+    && segments.every(segment=>FAILURE_PATH_WORDS.has(segment) || FAILURE_PATH_STAMP.test(segment)
+      || FAILURE_PATH_NUMBER.test(segment))
+    && segments.filter(segment=>/^[0-9]/.test(segment)).length <= FAILURE_PATH_MAX_NUMBERS ? value : null;
+}
+
+function boundedInteger(value, minimum, maximum) {
+  return Number.isSafeInteger(value) && value >= minimum && value <= maximum ? value : null;
+}
+
 function safeFailureDetail(detail) {
   if (detail === null || typeof detail !== 'object' || Array.isArray(detail)
     || !FAILURE_CATEGORIES.has(detail.category) || !FAILURE_NETWORK_KINDS.has(detail.kind)
     || !FAILURE_RESOURCE_TYPES.has(detail.resourceType)) return null;
-  return {category:detail.category,kind:detail.kind,resourceType:detail.resourceType};
+  const host=safeFailureHost(detail.host),path=safeFailurePath(detail.path);
+  const status=boundedInteger(detail.status,100,599),locationHost=safeFailureHost(detail.locationHost);
+  const elapsedMs=boundedInteger(detail.elapsedMs,0,ACCOUNT_PROOF_MAX_DURATION_MS);
+  return {category:detail.category,kind:detail.kind,resourceType:detail.resourceType,
+    ...(host===null?{}:{host}),...(path===null?{}:{path}),...(status===null?{}:{status}),
+    ...(locationHost===null?{}:{locationHost}),...(elapsedMs===null?{}:{elapsedMs})};
 }
 
 function safeFailure(failure) {
