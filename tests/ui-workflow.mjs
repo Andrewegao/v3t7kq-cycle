@@ -80,7 +80,7 @@ test('staging Wind100 pin comes only from protected profile outputs and producti
     assert.match(build,new RegExp(`STAGING_WIND100_UI_${suffix}: \\\$\\{\\{ needs\\.profile\\.outputs\\.wind100_${suffix.toLowerCase()} \\}\\}`));
     assert.match(qualify,new RegExp(`STAGING_WIND100_UI_${suffix}: \\\$\\{\\{ needs\\.profile\\.outputs\\.wind100_${suffix.toLowerCase()} \\}\\}`));
   }
-  assert.match(profile,/\['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1'\]\.includes\(selection\)[\s\S]*?STAGING_WIND100_UI_ENABLED: ''[\s\S]*?resolveWind100BuildPin\(profileFor\(selection\), windEnvironment\)/,
+  assert.match(profile,/\['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1', 'staging-member-display-v1'\]\.includes\(selection\)[\s\S]*?STAGING_WIND100_UI_ENABLED: ''[\s\S]*?resolveWind100BuildPin\(profileFor\(selection\), windEnvironment\)/,
     'the production-account profile must clear ambient staging-only Wind100 approvals');
   assert.match(source,/validateWind100BuildReceipt\(c\.profile,JSON\.parse\(bytes\),process\.env\)/,
     'the deployed live release receipt must be compared with the current protected tuple');

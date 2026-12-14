@@ -27,7 +27,9 @@ export const WIND={STAGING_WIND100_UI_ENABLED:'true',STAGING_WIND100_UI_CATALOG_
 const CONTEXT=/needs\.profile\.outputs\.model_selection_sha256|env\.MODEL_SELECTION_SHA256/g;
 
 // GitHub's expression language, for the few operators these lines use. Anything else is refused, never guessed.
-export function evaluate(expression,selection){
+// With secrets, a secret reads as the marker '<secret NAME>' (the staging origin line, tested on its own).
+export function evaluate(expression,selection,{secrets=false}={}){
+  if(secrets)expression=expression.replace(/\bsecrets\.([A-Z0-9_]+)\b/g,"'<secret $1>'");
   const rest=expression.replace(/'[^']*'/g,'').replace(CONTEXT,'').replace(/==|!=|&&|\|\||[()\s]/g,'');
   assert.equal(rest,'',`unsupported workflow expression: ${expression}`);
   const value=Function('selection',`return (${expression.replace(CONTEXT,'selection').replace(/==/g,'===').replace(/!=/g,'!==')});`)(selection);
@@ -40,6 +42,9 @@ export function expressionsOf(root,selection){
   for(const name of ['ui-staging.yml','ui-release.yml'])for(const line of read(root,name).split('\n'))
     for(const match of line.matchAll(/\$\{\{ (.+?) \}\}/g)){
       if(!/==|!=/.test(match[1])||!/needs\.profile\.outputs\.model_selection_sha256|env\.MODEL_SELECTION_SHA256 /.test(match[1]))continue;
+      // The staging origin secret's one line is not a selection behaviour of the existing profiles: it gives each of them
+      // '', which tests/ui-release-learned-wiring.mjs checks, so the committed fixture stays the bytes it was.
+      if(match[1].includes('secrets.UI_STAGING_FUSION_LEARNED_ORIGIN'))continue;
       const label=`${name} ${line.trim().match(/^([\w-]+):/)?.[1]??'sparse-checkout'}`,count=Object.keys(seen).filter(key=>key.startsWith(`${label} #`)).length;
       seen[`${label} #${count+1}`]=evaluate(match[1],selection);
     }

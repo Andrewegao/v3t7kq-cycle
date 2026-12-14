@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       model_selection_sha256:
-        description: default (omitted) qualifies the armed UI_AUTO_PROMOTE_PROFILE while UI_AUTO_PROMOTE_ENABLED is true, otherwise approved; approved/hash uses a pinned selection; production-account-billing-v1 selects the reviewed production account UI; production-account-ru-kk-beta-v1 adds the exact RU/KK public locale beta; production-account-ru-kk-wind100-onboarding-v2 adds native production Wind100 and onboarding with billing UI off; public-combined-learned-v1 is that same UI with the learned temperature blend, separately approved; release-roster-core-v1 enables reviewed core expansion plus release roster; release-roster-core-br11-v1 adds separately approved staging-only static compression; release-roster-core-account-v1 preserves separately approved staging accounts with standard compression; none selects baseline
+        description: default (omitted) qualifies the armed UI_AUTO_PROMOTE_PROFILE while UI_AUTO_PROMOTE_ENABLED is true, otherwise approved; approved/hash uses a pinned selection; production-account-billing-v1 selects the reviewed production account UI; production-account-ru-kk-beta-v1 adds the exact RU/KK public locale beta; production-account-ru-kk-wind100-onboarding-v2 adds native production Wind100 and onboarding with billing UI off; public-combined-learned-v1 is that same UI with the learned temperature blend, separately approved; release-roster-core-v1 enables reviewed core expansion plus release roster; release-roster-core-br11-v1 adds separately approved staging-only static compression; release-roster-core-account-v1 preserves separately approved staging accounts with standard compression; staging-member-display-v1 is that staging account profile plus the learned staging tables and the regional models' own display, staging only; none selects baseline
         required: false
         default: default
         type: string
@@ -71,7 +71,7 @@ jobs:
           // Wind100 approval belongs only to the staging account profile. Protected
           // environment variables may remain enabled while a production-account
           // candidate is built, so remove them before resolving that distinct profile.
-          const windEnvironment = ['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1'].includes(selection)
+          const windEnvironment = ['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1', 'staging-member-display-v1'].includes(selection)
             ? {
                 ...process.env,
                 STAGING_WIND100_UI_ENABLED: '',
@@ -231,6 +231,10 @@ jobs:
           LIVE_DATA: '1'
         run: bash ops/weather-lab-ready.sh
       - name: build final public-only shell and Functions exactly once
+        # The one reference to this secret: only staging-member-display-v1 receives it, every other profile gets ''. The
+        # tool reads it once, then deletes it from its environment before any child process starts.
+        env:
+          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' && secrets.UI_STAGING_FUSION_LEARNED_ORIGIN || '' }}
         run: node cycle/tools/ui-release.mjs build
       - name: encrypt unqualified build for the isolated publisher (public key only)
         run: node cycle/tools/ui-release.mjs pack-build

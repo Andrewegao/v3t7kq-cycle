@@ -12,7 +12,7 @@ import {
 } from './production-account-contract.mjs';
 import {PUBLIC_LOCALE_BETA_REQUEST,PUBLIC_LOCALE_BETA_APPROVAL,assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {PUBLIC_COMBINED_REQUEST,PUBLIC_COMBINED_APPROVAL,PUBLIC_COMBINED_WIND100_RECEIPT,assertPublicCombinedReady} from './ui-public-combined.mjs';
-import {PUBLIC_COMBINED_LEARNED_REQUEST,PUBLIC_COMBINED_LEARNED_APPROVAL,FUSION_LEARNED_RECEIPT,fusionLearnedLiveOrigin} from './ui-public-combined-learned.mjs';
+import {PUBLIC_COMBINED_LEARNED_REQUEST,PUBLIC_COMBINED_LEARNED_APPROVAL,FUSION_LEARNED_RECEIPT,FUSION_LEARNED_LIVE_HOST_SHAPE,fusionLearnedLiveOrigin} from './ui-public-combined-learned.mjs';
 
 export {PRODUCTION_ACCOUNT_APPROVAL,PRODUCTION_ACCOUNT_REQUEST,PUBLIC_LOCALE_BETA_REQUEST,PUBLIC_LOCALE_BETA_APPROVAL};
 
@@ -23,6 +23,11 @@ export const CORE_RELEASE_REQUEST='release-roster-core-v1';
 export const STATIC_COMPRESSION_REQUEST='release-roster-core-br11-v1';
 export const ACCOUNT_CORE_REQUEST='release-roster-core-account-v1';
 export const TC_RELEASE_REQUEST='release-roster-core-tc-v1';
+export const MEMBER_DISPLAY_REQUEST='staging-member-display-v1';
+// The staging learned tables Worker's host shape, the same shape the Atmos public release guard accepts.
+// The origin itself is the ui-staging build step's environment secret STAGING_ORIGIN_SECRET, never in this repository.
+export const FUSION_LEARNED_STAGING_HOST_SHAPE=/^weatherx-fusion-learned-staging\.[a-z0-9-]+\.workers\.dev$/;
+export const STAGING_ORIGIN_SECRET='UI_STAGING_FUSION_LEARNED_ORIGIN';
 export const ACCOUNT_APPROVAL='staging-account-v1';
 export const TC_APPROVAL='staging-tc-guidance-v1';
 export const TC_SELECTION_SHA256='4f39b84b86bcf3e90bb5e54f8296f7231ddfc74363c5e2830a7324a5327a21c7';
@@ -50,6 +55,25 @@ export const PUBLIC_COMBINED_LEARNED_PROFILE=Object.freeze({...PUBLIC_COMBINED_P
 // TC release flags require account=0. Keep this separate from the existing account-enabled
 // staging profile and qualify it only as an isolated, non-deployed build artifact.
 export const TC_RELEASE_PROFILE=Object.freeze({...CORE_RELEASE_PROFILE,tcGuidance:TC_APPROVAL,tcSelectionSha256:TC_SELECTION_SHA256});
+// The staging account roster plus the learned staging tables and the regional models' own display in the Atmos
+// app. Staging only and never promotable: it is not in RELEASE_PROFILES nor a release choice,
+// and requireUiProductionProfile refuses it as it refuses every staging experiment.
+export const MEMBER_DISPLAY_PROFILE=Object.freeze({...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST});
+export function memberDisplayProfile(profile){validateProfile(profile);return profile.memberDisplay===MEMBER_DISPLAY_REQUEST;}
+// Checks the secret's value. Every message is a fixed string that names the secret: never the value or any part of it.
+export function stagingLearnedOrigin(value){
+  if(typeof value!=='string'||value==='')throw new Error(`the staging origin secret ${STAGING_ORIGIN_SECRET} is not set`);
+  let url=null;try{url=new URL(value);}catch{url=null;}
+  // A DNS name: at most 253 characters, every label at most 63, and no punycode (xn--) label.
+  const labels=url?.hostname.split('.')??[];
+  const ok=url!==null&&url.protocol==='https:'&&url.username===''&&url.password===''&&url.port===''
+    &&url.pathname==='/'&&url.search===''&&url.hash===''&&url.origin===value
+    &&url.hostname.length<=253&&labels.every(label=>label.length>=1&&label.length<=63&&!/^xn--/i.test(label))
+    &&FUSION_LEARNED_STAGING_HOST_SHAPE.test(url.hostname)&&!FUSION_LEARNED_LIVE_HOST_SHAPE.test(url.hostname);
+  let live=null;try{live=fusionLearnedLiveOrigin();}catch{live=null;}
+  if(!ok||value===live)throw new Error(`the staging origin secret ${STAGING_ORIGIN_SECRET} is not an exact https origin on the staging learned tables Worker host`);
+  return value;
+}
 const rawSelectionProfile=profile=>typeof profile?.modelSelectionSha256==='string';
 export function selectionProfile(profile){validateProfile(profile);return rawSelectionProfile(profile);}
 export function coreReleaseProfile(profile){validateProfile(profile);return profile.releaseRosterCore===CORE_RELEASE_REQUEST;}
@@ -121,7 +145,7 @@ export function resolveDispatchSelection(requested,autoPromoteEnabled,autoPromot
   return autoPromoteProfile;
 }
 export function resolveSelectionRequest(requested='approved',approved,approvedCore,approvedStaticCompression,approvedAccount,approvedTc,approvedProductionAccount,options={}){
-  assert.ok(requested==='approved'||requested==='none'||requested===CORE_RELEASE_REQUEST||requested===STATIC_COMPRESSION_REQUEST||requested===ACCOUNT_CORE_REQUEST||requested===TC_RELEASE_REQUEST||requested===PRODUCTION_ACCOUNT_REQUEST||requested===PUBLIC_LOCALE_BETA_REQUEST||requested===PUBLIC_COMBINED_REQUEST||requested===PUBLIC_COMBINED_LEARNED_REQUEST||HASH.test(requested??''),'invalid staging selection request');
+  assert.ok(requested==='approved'||requested==='none'||requested===CORE_RELEASE_REQUEST||requested===STATIC_COMPRESSION_REQUEST||requested===ACCOUNT_CORE_REQUEST||requested===TC_RELEASE_REQUEST||requested===MEMBER_DISPLAY_REQUEST||requested===PRODUCTION_ACCOUNT_REQUEST||requested===PUBLIC_LOCALE_BETA_REQUEST||requested===PUBLIC_COMBINED_REQUEST||requested===PUBLIC_COMBINED_LEARNED_REQUEST||HASH.test(requested??''),'invalid staging selection request');
   if(requested==='none')return 'none';
   if(requested===PUBLIC_COMBINED_LEARNED_REQUEST){
     requireLearnedApproval(options.approvedPublicCombinedLearned);
@@ -157,6 +181,11 @@ export function resolveSelectionRequest(requested='approved',approved,approvedCo
     assertLaneBContractReady(options);
     return PRODUCTION_ACCOUNT_REQUEST;
   }
+  if(requested===MEMBER_DISPLAY_REQUEST){
+    assert.equal(approvedCore,CORE_RELEASE_REQUEST,'protected staging core profile approval required');
+    assert.equal(approvedAccount,ACCOUNT_APPROVAL,'protected staging account profile approval required');
+    return MEMBER_DISPLAY_REQUEST;
+  }
   if(requested===ACCOUNT_CORE_REQUEST){
     assert.equal(approvedCore,CORE_RELEASE_REQUEST,'protected staging core profile approval required');
     assert.equal(approvedAccount,ACCOUNT_APPROVAL,'protected staging account profile approval required');
@@ -187,6 +216,7 @@ export function profileFor(selection='none'){
   if(selection===PUBLIC_COMBINED_LEARNED_REQUEST)return PUBLIC_COMBINED_LEARNED_PROFILE;
   if(selection===CORE_RELEASE_REQUEST)return CORE_RELEASE_PROFILE;
   if(selection===ACCOUNT_CORE_REQUEST)return ACCOUNT_CORE_PROFILE;
+  if(selection===MEMBER_DISPLAY_REQUEST)return MEMBER_DISPLAY_PROFILE;
   if(selection===STATIC_COMPRESSION_REQUEST)return STATIC_COMPRESSION_PROFILE;
   assert.match(selection,HASH);return {...BASELINE_PROFILE,expandedModels:true,stagingOnly:true,modelSelectionSha256:selection};
 }
@@ -196,6 +226,7 @@ export function validateProfile(profile){
   if(profile?.productionWind100Intro!==undefined){assert.deepEqual(profile,PUBLIC_COMBINED_PROFILE);return profile;}
   if(profile?.publicLocaleBeta!==undefined){assert.deepEqual(profile,PUBLIC_LOCALE_BETA_PROFILE);return profile;}
   if(profile?.productionAccount!==undefined||profile?.accountContractSha256!==undefined){assert.deepEqual(profile,PRODUCTION_ACCOUNT_PROFILE);return profile;}
+  if(profile?.memberDisplay!==undefined){assert.deepEqual(profile,MEMBER_DISPLAY_PROFILE);return profile;}
   if(profile?.stagingAccount!==undefined){assert.deepEqual(profile,ACCOUNT_CORE_PROFILE);return profile;}
   if(profile?.staticCompression!==undefined){assert.deepEqual(profile,STATIC_COMPRESSION_PROFILE);return profile;}
   if(profile?.expandedModels===false){assert.deepEqual(profile,BASELINE_PROFILE);return profile;}

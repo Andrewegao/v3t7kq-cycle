@@ -52,6 +52,17 @@ test('every selection that existed before does exactly what it did before the le
     assert.deepEqual(selectProfile(ROOT,pinned(HOST),{...APPROVED,...APPROVAL,REQUESTED_SELECTION:selection}),before[selection].profileJob.approved,selection);
 });
 
+test('the staging origin secret reaches only staging-member-display-v1: every other selection gets an empty value',()=>{
+  const lines=staging.split('\n').filter(line=>line.includes('secrets.UI_STAGING_FUSION_LEARNED_ORIGIN'));
+  assert.equal(lines.length,1,'one line names the secret');
+  const expression=lines[0].match(/\$\{\{ (.+?) \}\}/)[1];
+  for(const selection of [...EXISTING,LEARNED,'public-combined-learned-v1','staging-member-display-v2',''])
+    assert.equal(evaluate(expression,selection,{secrets:true}),'',JSON.stringify(selection));
+  assert.equal(evaluate(expression,'staging-member-display-v1',{secrets:true}),'<secret UI_STAGING_FUSION_LEARNED_ORIGIN>');
+  // The fixture's expressions leave out exactly this line, nothing else.
+  for(const selection of EXISTING)assert.equal(Object.keys(expressionsOf(ROOT,selection)).length,14,selection);
+});
+
 test('the learned profile takes the combined profile\'s path through both workflows',()=>{
   const learned=expressionsOf(ROOT,LEARNED);
   assert.deepEqual(learned,expressionsOf(ROOT,COMBINED));
@@ -156,10 +167,18 @@ test('the approval variable reaches exactly the jobs that check it, and no workf
     assert.ok(block.includes(`      UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED: ${variable}\n`));
   assert.equal(staging.split(variable).length-1,2);
   assert.equal(release.split(variable).length-1,1);
-  for(const workflow of [staging,release]){
-    assert.doesNotMatch(workflow,/UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED[^\n]*(?:\|\||'public)/,'no fallback value');
-    assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|workers\.dev|fusion-learned\.weatherx/i);
-  }
+  // The one counted exception: staging-member-display-v1's build step reads the staging origin from its env secret.
+  const allowed="          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' && secrets.UI_STAGING_FUSION_LEARNED_ORIGIN || '' }}\n";
+  const noLearned=(workflow,count)=>{
+    assert.equal(workflow.split(allowed).length-1,count,'the allowed staging line, counted');
+    assert.doesNotMatch(workflow.split(allowed).join(''),/UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED[^\n]*(?:\|\||'public)/,'no fallback value');
+    assert.doesNotMatch(workflow.split(allowed).join(''),/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|workers\.dev|fusion-learned\.weatherx/i);
+  };
+  noLearned(staging,1);noLearned(release,0);
+  for(const [mutant,count] of [[staging+allowed,1],[staging+'          X: ${{ vars.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n',1],
+    [staging+'          Y: https://weatherx-fusion-learned-staging.example.workers.dev\n',1],[release+allowed,0],
+    [staging.replace(allowed,'          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ secrets.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n'),1]])
+    assert.throws(()=>noLearned(mutant,count));
   // Manual promotion offers the four armable profiles and this one.
   const choices=release.split('        options:\n')[1].split('\n  workflow_run:')[0].split('\n').map(line=>line.replace(/^ {10}- /,''));
   assert.deepEqual(choices,[...RELEASE_PROFILES,LEARNED]);
