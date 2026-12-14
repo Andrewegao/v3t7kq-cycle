@@ -10,8 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Reviewed merged source: Merge pull request #1248 from weatherx-hq/revert/fusion-learned-late-correction; fresh staging qualification remains required.
-export const UI_SOURCE = '02b913b5115a347e297539f24ef323182c7fbc1c';
+// Reviewed merged source: Merge pull request #1259 from weatherx-hq/feat/learned-wind-rh-b-5; fresh staging qualification remains required.
+export const UI_SOURCE = '1c38310d5a5e68f1e81fcc218f58ce617d4f523d';
 export const REVIEWED_MASTER = UI_SOURCE;
 /** Exact extra paths allowed to differ between the pin and master (none at this pin). */
 export const EDGE_ONLY_DIFF = Object.freeze([]);
