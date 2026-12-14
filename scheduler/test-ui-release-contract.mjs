@@ -619,7 +619,7 @@ for (const workflowName of workflowNames) {
         'test "$(jq -r \'.runs.ecmwf_ifs\' "$live/index.json")" = "$RUN" || { ',                     // check 3: it names the run
         'test "$(jq -r \'.buildId\' "$live/index.json")" = "$BUILD" || { ',                          // and the newest build
         'test "$tiles" = "$(jq -r \'.tiles.count\' "$live/index.json")" || { ',                     // and its run folder is complete
-        'rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == []\' "$made" >/dev/null || { ']) { // check 4
+        'def rest: del(.elements, .id, .blend); rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == [] and ((has("blend") | not) or (($staging[0].blend.members // []) as $s | all(.blend.members[]; . as $m | any($s[]; .id == $m.id and .join == $m.join and ($m.fields - .fields == [])))))\' "$made" >/dev/null || { ']) { // check 4
         assert.ok(at(check) < liveWrite, check);
       }
       assert.match(liveRun, /^          tiles="\$\(rclone --s3-no-check-bucket lsf --files-only --include '\/tile-\*\.bin\.gz' "\$SERVED\/runs\/\$RUN\/" \| grep -c \. \|\| true\)"$/m);
@@ -785,7 +785,7 @@ for (const workflowName of workflowNames) {
           "          tiles=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/tile-*.bin.gz' \"$SERVED/runs/$RUN/\" | grep -c . || true)\"",
           "          test \"$tiles\" = \"$(jq -r '.tiles.count' \"$live/index.json\")\" || { echo \"::error::runs/$RUN/ holds $tiles tiles, not the index's count (live check 3); the live index is not written.\"; exit 1; }",
           "          made=\"$RUNNER_TEMP/learned/live-index.json\"",
-          "          jq -e --slurpfile staging \"$live/index.json\" 'def shown: [.elements | to_entries[] | select(.value.verdict == \"pass\") | .key]; def rest: del(.elements, .id); rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == []' \"$made\" >/dev/null || { echo \"::error::the live index is not the staging index with the same fields or fewer (live check 4); the live index is not written. A field just opened on staging is served there with the next build.\"; exit 1; }",
+          "          jq -e --slurpfile staging \"$live/index.json\" 'def shown: [.elements | to_entries[] | select(.value.verdict == \"pass\") | .key]; def rest: del(.elements, .id, .blend); rest == ($staging[0] | rest) and (.elements | keys) == ($staging[0].elements | keys) and shown - ($staging[0] | shown) == [] and ((has(\"blend\") | not) or (($staging[0].blend.members // []) as $s | all(.blend.members[]; . as $m | any($s[]; .id == $m.id and .join == $m.join and ($m.fields - .fields == [])))))' \"$made\" >/dev/null || { echo \"::error::the live index is not the staging index with the same fields or fewer and no blend member of its own (live check 4); the live index is not written. A field just opened on staging is served there with the next build.\"; exit 1; }",
           "          if rclone --s3-no-check-bucket cat \"$SERVED/live-index.json\" 2>/dev/null | cmp -s - \"$made\"; then",
           "            echo \"::notice::The live index already names run $RUN with these bytes; nothing written.\"; exit 0",
           "          fi",
