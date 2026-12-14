@@ -240,9 +240,21 @@ The secret. The staging tables origin is read from one secret, `UI_STAGING_FUSIO
 
 What the workflow pin covers. `tests/ui-job-isolation.mjs` pins the text of the whole build job by digest. It pins the workflow text only. Code that the job runs from its trusted sources (the candidate's install scripts, the pinned controller's tools) runs in the same job and can read the value. GitHub masks the exact secret value in logs. A bare hostname printed by such code would not be masked.
 
-Redaction in this repository's tools, for this profile only. The qualify browser harnesses this profile runs print their output through `runRedacted`. The account harness runs through it too: this profile is an account profile, so the account harness runs. Before the core browser receipt `ui-model-browser.json` is written, every string in it goes through the same `redactStagingHosts`. That file is uploaded when the qualify job fails. Every other profile writes and prints exactly what it did before.
+Redaction in this repository's tools, for this profile only. The qualify browser harnesses this profile runs print their output through `runRedacted`. The account harness runs through it too: this profile is an account profile, so the account harness runs. Before the core browser receipt `ui-model-browser.json` is written, every string in it goes through the same `redactStagingHosts`. That file is uploaded when the qualify job fails. For every other profile, what is written and printed is unchanged. The code path is not: the core browser harness now imports the redaction for every core profile, and it redacts only when this profile sets the flag.
 
-What the secret does not hide. Once such a build is on the test address, the host is visible in the page's own files. The secret only keeps it out of this repository, its logs and its artifacts.
+What the redaction does not catch. It replaces host names that match one pattern. It does not catch:
+
+- the host directly followed by a word character;
+- a host cut short, or split by a line wrap or by colour codes;
+- escaped or doubly encoded dots or hyphens;
+- base64 or any other encoding of the host;
+- the account label printed on its own.
+
+The receipt JSON's own escapes are no gap: strings are redacted before the file is serialised.
+
+Not covered by this repository's redaction, because it comes from the pinned controller's code: the account qualification record uploaded on success, the incident records, and the output of the production verifier. Confirm each from the controller's source before the first run with the secret set.
+
+What the secret does not hide. Once such a build is on the test address, the host is visible in the page's own files. The secret keeps the host out of this repository. Logs and artifacts are redacted by pattern only in the places listed in this section. Code from the trusted sources that runs in the build job can still print it.
 
 The receipt. The build's `health/release.json` comes from the older controller pin that this profile builds with. That receipt does not name the display or the learned origin.
 
