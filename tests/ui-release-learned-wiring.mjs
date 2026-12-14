@@ -175,6 +175,9 @@ test('the approval variable reaches exactly the jobs that check it, and no workf
     assert.doesNotMatch(workflow.split(allowed).join(''),/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|workers\.dev|fusion-learned\.weatherx/i);
   };
   noLearned(staging,1);noLearned(release,0);
+  // The scheduler contract pins the same literal (scheduler/test-ui-release-contract.mjs): exactly once, the same bytes.
+  assert.equal(read('scheduler/test-ui-release-contract.mjs').split(`const STAGING_ORIGIN_LINE = ${JSON.stringify(allowed)};`).length-1,1,
+    'the scheduler contract allows the same one line');
   for(const [mutant,count] of [[staging+allowed,1],[staging+'          X: ${{ vars.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n',1],
     [staging+'          Y: https://weatherx-fusion-learned-staging.example.workers.dev\n',1],[release+allowed,0],
     [staging.replace(allowed,'          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ secrets.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n'),1]])
