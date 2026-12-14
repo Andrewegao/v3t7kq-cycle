@@ -53,6 +53,14 @@ const run = (command, args, options = {}) => execFileSync(command, args, { stdio
 // their output is printed as ':redacted.workers.dev', and a failure is a fixed message naming only the script.
 const WORKERS_DEV_HOSTS=/(?:[a-z0-9-]+(?:\.|%2e))+workers(?:\.|%2e)dev\b/gi;
 export function redactStagingHosts(text){return String(text).replace(WORKERS_DEV_HOSTS,':redacted.workers.dev');}
+// The same redaction for the two other places this profile's page text can reach a public log or artifact. The core
+// browser receipt (uploaded when the qualify job fails): the harness redacts every string of it before writing it.
+// The account harness, which runs on the same page with its output inherited: its output and its failure diagnostic
+// go through runRedacted and redactStagingHosts. Every other profile gets {}, so its calls are exactly as before.
+export function coreReceiptRedaction(profile){return memberDisplayProfile(profile)?{UI_REDACT_STAGING_HOSTS:'1'}:{};}
+export function accountHarnessRedaction(profile){
+  return memberDisplayProfile(profile)?{execute:runRedacted,logger:value=>console.error(redactStagingHosts(value))}:{};
+}
 export function runRedacted(command,args,options={},{spawn=spawnSync,stdout=process.stdout,stderr=process.stderr}={}){
   const result=spawn(command,args,{...options,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:256*1024*1024});
   if(result.stdout)stdout.write(redactStagingHosts(result.stdout));
@@ -954,9 +962,9 @@ export async function verifyPreparedSite(stage,c,phase) {
     }
     if(stage==='staging'&&coreReleaseProfile(c.profile))browserRun('node',[resolve(ROOT,'tools/ui-staging-core-browser.mjs')],{cwd:ROOT,env:browserEnvironment(process.env,{
       BASE:ORIGINS.staging,UI_CONTROL_ROOT:CONTROL,WEATHERX_EXPECTED_RELEASE_ID:validateCandidate(c).releaseId,UI_EXPECTED_SOURCE_SHA:c.sourceSha,
-      UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json')})});
+      UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json'),...coreReceiptRedaction(c.profile)})});
     if(accountQualificationRequired(stage,phase,c.profile))await runAccountQualification({candidate:c,
-      releaseId:validateCandidate(c).releaseId,runnerTemp:process.env.RUNNER_TEMP,controlRoot:CONTROL});
+      releaseId:validateCandidate(c).releaseId,runnerTemp:process.env.RUNNER_TEMP,controlRoot:CONTROL,...accountHarnessRedaction(c.profile)});
     if(publicCombinedProfile(c.profile))runPublicReleaseJourneys({runnerTemp:process.env.RUNNER_TEMP,
       controlRoot:CONTROL,stage,sourceSha:c.sourceSha,releaseId:validateCandidate(c).releaseId});
   }

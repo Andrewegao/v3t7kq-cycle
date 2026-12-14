@@ -9,6 +9,7 @@ import {pathToFileURL} from 'node:url';
 import {canonical,GRIDS,STAGING_ORIGIN,MODELS as REGIONAL_MODELS,variables} from './ui-staging-models.mjs';
 import {pointUrl,validatePointPayload} from './ui-staging-preflight.mjs';
 import {pixelDifference} from './ui-staging-model-browser.mjs';
+import {redactStagingHosts} from './ui-release.mjs';
 
 const HOUR=3_600_000;
 const CORE=Object.freeze({
@@ -25,6 +26,21 @@ const MANIFEST_KEYS=new Set(['schemaVersion','model','init_time','grid','variabl
 const MAX_CATALOG_BYTES=256*1024;
 class CatalogTransportError extends Error {}
 
+// staging-member-display-v1 only (tools/ui-release.mjs sets UI_REDACT_STAGING_HOSTS=1 for it, for no other profile): a
+// page error or a thrown message can name the learned staging tables Worker, and this receipt is uploaded when the job
+// fails. So every string in it, keys included, goes through the same redaction as the harness's stdout and stderr
+// before the file is written. Without the flag the receipt is written exactly as before.
+export function redactReceiptStrings(value){
+  if(typeof value==='string')return redactStagingHosts(value);
+  if(Array.isArray(value))return value.map(redactReceiptStrings);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[redactStagingHosts(key),redactReceiptStrings(item)]));
+  return value;
+}
+export function writeCoreReceipt(env,receipt){
+  const written=env.UI_REDACT_STAGING_HOSTS==='1'?redactReceiptStrings(receipt):receipt;
+  writeFileSync(env.UI_MODEL_BROWSER_OUTPUT,JSON.stringify(written)+'\n',{mode:0o600});
+  return written;
+}
 // The message alone cannot locate an intermittent browser exception after rollback. Preserve
 // Playwright's originating script/line and call stack; every recorded error still fails the gate.
 export function browserErrorDetail(error){
@@ -358,9 +374,9 @@ export async function runCoreMatrix(env,now=Date.now()){
       releaseId:env.WEATHERX_EXPECTED_RELEASE_ID,qualifiedAt:new Date(now).toISOString(),pointReleaseId:pointReleases[0]??null,
       releaseRoster:roster,models:rows,rapidModelSequence,finalModel,selectionRequests,errors};
     if(pointReleases.length){if(new Set(pointReleases).size!==1)errors.push({model:'core-point-release',error:'core point proofs span releases'});receipt.pointReleaseId=pointReleases[0];}
-    writeFileSync(env.UI_MODEL_BROWSER_OUTPUT,JSON.stringify(receipt)+'\n',{mode:0o600});
+    const written=writeCoreReceipt(env,receipt);
     assert.equal(errors.length,0,'one or more core models failed qualification');assert.deepEqual(rapidModelSequence,['aifs','hrrr']);
-    return receipt;
+    return written;
   }finally{await browser.close();}
 }
 

@@ -179,3 +179,89 @@ test('for this profile the qualify browser harnesses print every workers.dev hos
     assert.equal(source.split(call).length-1,1,call);
   assert.equal(source.split('browserRun(').length-1,3);
 });
+
+// The two other places this profile's page text can reach a public log or artifact, and how each is wired. The core
+// browser receipt (ui-model-browser.json, uploaded for 90 days when the qualify job fails) and the account harness, which
+// this profile runs because it is an account profile.
+const CORE_RECEIPT_WIRING=[
+  ['tools/ui-staging-core-browser.mjs',"  const written=env.UI_REDACT_STAGING_HOSTS==='1'?redactReceiptStrings(receipt):receipt;\n",1],
+  ['tools/ui-staging-core-browser.mjs',"  writeFileSync(env.UI_MODEL_BROWSER_OUTPUT,JSON.stringify(written)+'\\n',{mode:0o600});\n",1],
+  ['tools/ui-staging-core-browser.mjs','writeFileSync(',1],
+  ['tools/ui-staging-core-browser.mjs','    const written=writeCoreReceipt(env,receipt);\n',1],
+  ['tools/ui-staging-core-browser.mjs','writeCoreReceipt(',2],
+  ['tools/ui-release.mjs',"      UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json'),...coreReceiptRedaction(c.profile)})});\n",1],
+  ['tools/ui-release.mjs',"'ui-model-browser.json'",3],
+  ['tools/ui-release.mjs',"export function coreReceiptRedaction(profile){return memberDisplayProfile(profile)?{UI_REDACT_STAGING_HOSTS:'1'}:{};}\n",1],
+  ['tools/ui-release.mjs','      releaseId:validateCandidate(c).releaseId,runnerTemp:process.env.RUNNER_TEMP,controlRoot:CONTROL,...accountHarnessRedaction(c.profile)});\n',1],
+  ['tools/ui-release.mjs','runAccountQualification(',1],
+  ['tools/ui-release.mjs','  return memberDisplayProfile(profile)?{execute:runRedacted,logger:value=>console.error(redactStagingHosts(value))}:{};\n',1],
+];
+function assertRedactionWired(readText){
+  for(const [path,needle,count] of CORE_RECEIPT_WIRING)
+    assert.equal(readText(path).split(needle).length-1,count,`${path}: ${JSON.stringify(needle.trim())} exactly ${count} time(s)`);
+}
+test('for this profile the core browser receipt and the account harness output are redacted, and every other profile is unchanged',async()=>{
+  const {mkdtempSync,rmSync}=await import('node:fs');const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+  const {writeCoreReceipt}=await import('../tools/ui-staging-core-browser.mjs');
+  const {coreReceiptRedaction,accountHarnessRedaction}=await import('../tools/ui-release.mjs');
+  const {accountQualificationRequired}=await import('../tools/ui-staging-account-proof.mjs');
+  const host=ORIGIN.slice('https://'.length);
+  // What a failed model check records: an assert diff of raw page errors, a stack, a host after a line break, a host as a key.
+  const receipt={schemaVersion:1,origin:'https://staging.weatherx.org',models:[{model:'aifs',status:'error',
+    error:`browser emitted core model errors\n+ actual - expected\n\n+ [\n+   'TypeError: Failed to fetch ${ORIGIN}/tables/x.json\\n    at ${ORIGIN}/assets/a.js:1:2'\n+ ]\n- []`}],
+    errors:[{model:'aifs',error:`${host}\nat ${host.toUpperCase()}:443`},{model:'hrrr',error:`host=${host.replaceAll('.','%2E')}`}],
+    seen:{[host]:1},count:2,ok:false,none:null};
+  const dir=mkdtempSync(join(tmpdir(),'core-receipt-'));
+  try{
+    const out=join(dir,'ui-model-browser.json');
+    // This profile: the receipt object and the file carry the marker, never the host, and the file is still valid JSON.
+    const env={UI_MODEL_BROWSER_OUTPUT:out,...coreReceiptRedaction(MEMBER_DISPLAY_PROFILE)};
+    assert.deepEqual(coreReceiptRedaction(MEMBER_DISPLAY_PROFILE),{UI_REDACT_STAGING_HOSTS:'1'});
+    const written=writeCoreReceipt(env,receipt),bytes=readFileSync(out,'utf8');
+    for(const text of [JSON.stringify(written),bytes]){
+      assert.doesNotMatch(text,/example-account|weatherx-fusion-learned/i,text);
+      assert.equal(text.split(':redacted.workers.dev').length-1,6,text);
+    }
+    assert.equal(bytes,JSON.stringify(written)+'\n');
+    assert.deepEqual(JSON.parse(bytes),written);
+    assert.equal(written.origin,'https://staging.weatherx.org');assert.equal(written.count,2);assert.equal(written.none,null);
+    // Every other profile: no flag, and the same input is written byte for byte as main writes it.
+    for(const profile of [...RELEASE_PROFILES,...OTHERS].map(name=>profileFor(name)).concat([ACCOUNT_CORE_PROFILE])){
+      assert.deepEqual(coreReceiptRedaction(profile),{},JSON.stringify(profile));
+      assert.deepEqual(accountHarnessRedaction(profile),{},JSON.stringify(profile));
+    }
+    const plain=writeCoreReceipt({UI_MODEL_BROWSER_OUTPUT:out},receipt);
+    assert.equal(plain,receipt,'the same object');
+    assert.equal(readFileSync(out,'utf8'),JSON.stringify(receipt)+'\n','exactly main\'s bytes');
+    assert.match(readFileSync(out,'utf8'),/example-account/,'unredacted for every other profile, as on main');
+  }finally{rmSync(dir,{recursive:true,force:true});}
+  // The account harness: this profile runs it, so its output goes through runRedacted and its diagnostic through the
+  // same redaction.
+  assert.equal(accountQualificationRequired('staging','candidate',MEMBER_DISPLAY_PROFILE),true,'this profile runs the account harness');
+  const account=accountHarnessRedaction(MEMBER_DISPLAY_PROFILE);
+  assert.deepEqual(Object.keys(account),['execute','logger']);assert.equal(account.execute,runRedacted);
+  const seen={out:'',err:''},sink=key=>({write:text=>{seen[key]+=text;}});
+  const page="console.log('PAGE ERROR '+process.argv[1]);console.error('stack at '+process.argv[1]);process.exit(Number(process.argv[2]))";
+  assert.throws(()=>account.execute(process.execPath,['-e',page,ORIGIN,'1'],{stdio:'inherit'},{stdout:sink('out'),stderr:sink('err')}),
+    /^Error: -e failed \(output redacted\)$/);
+  assert.equal(seen.out+seen.err,'PAGE ERROR https://:redacted.workers.dev\nstack at https://:redacted.workers.dev\n');
+  const logged=[],original=console.error;console.error=value=>logged.push(value);
+  try{account.logger(`diagnostic ${ORIGIN}`);}finally{console.error=original;}
+  assert.deepEqual(logged,['diagnostic https://:redacted.workers.dev']);
+  // Wired at both call sites and in the writer: removing any of it fails.
+  const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+  assertRedactionWired(read);
+  const replaced=(target,from,to)=>path=>{const text=read(path);if(path!==target)return text;
+    assert.equal(text.split(from).length-1,1,from);return text.replace(from,()=>to);};
+  for(const mutant of [
+    replaced('tools/ui-staging-core-browser.mjs',"?redactReceiptStrings(receipt):receipt;",':receipt;'),
+    replaced('tools/ui-staging-core-browser.mjs',"env.UI_REDACT_STAGING_HOSTS==='1'?","false?"),
+    replaced('tools/ui-staging-core-browser.mjs','    const written=writeCoreReceipt(env,receipt);\n',
+      "    const written=receipt;writeFileSync(env.UI_MODEL_BROWSER_OUTPUT,JSON.stringify(receipt)+'\\n',{mode:0o600});\n"),
+    replaced('tools/ui-staging-core-browser.mjs','JSON.stringify(written)',"JSON.stringify(receipt)"),
+    replaced('tools/ui-release.mjs',",...coreReceiptRedaction(c.profile)})});\n",'})});\n'),
+    replaced('tools/ui-release.mjs',",...accountHarnessRedaction(c.profile)});\n",'});\n'),
+    replaced('tools/ui-release.mjs','{execute:runRedacted,','{'),
+    replaced('tools/ui-release.mjs',"{UI_REDACT_STAGING_HOSTS:'1'}:{}","{}:{}"),
+  ])assert.throws(()=>assertRedactionWired(mutant),assert.AssertionError);
+});
