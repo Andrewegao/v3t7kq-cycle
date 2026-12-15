@@ -97,10 +97,30 @@ const fs = require('node:fs'), path = require('node:path');
 const [, script, command, ...args] = process.argv.slice(2), opt = name => args[args.indexOf(name) + 1];
 fs.appendFileSync(process.env.FAKE_LOG, 'atmos ' + script + ' ' + command + ' ' + args.join(' ') + '\\n');
 if (script === 'data/fusion_members_daily.py' && command === 'daily') process.exit(0);
+if (script === 'data/fusion_members_daily.py' && command === 'plan') { console.log(JSON.stringify({ingest: ['dwd_icon_d2'], region: ['dwd_icon_d2']})); process.exit(0); }
 if (script !== 'data/fusion_members_display.py' || command !== 'export') process.exit(9);
 if (!fs.existsSync(opt('--out')) || fs.readdirSync(opt('--out')).length || !fs.existsSync(opt('--layer-index')) || !/Z$/.test(opt('--slot-started'))) process.exit(2);
 if (process.env.FAKE_EXPORT_CODE) process.exit(Number(process.env.FAKE_EXPORT_CODE));
 fs.cpSync(process.env.FAKE_EXPORT_FROM, opt('--out'), {recursive: true});
+`;
+
+// The stand-in for atmos's store module, for the members job's "What is left to do" step, whose own Python runs as
+// written: no member is stored yet (the fake rclone lists nothing there), and the counter never stops.
+const STORE = `RCLONE = ["rclone"]
+class BudgetStop(Exception):
+    pass
+class _Target:
+    def url(self, area):
+        return "weatherx:members-prefix/" + area
+def target_from_env():
+    return _Target()
+class OpsCounter:
+    def __init__(self, target, day):
+        self.spent = {"classA": 0, "classB": 0}
+    def check(self, want):
+        pass
+    def save(self):
+        pass
 `;
 
 const GIT_ENV = {GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
@@ -143,6 +163,7 @@ class Runner {
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755});
     writeFileSync(join(this.temp, 'data/fusion_members_display.py'), '# stand-in: the interpreter above answers\n');
+    writeFileSync(join(this.temp, 'data/fusion_learned_store.py'), STORE);
     git(this.temp, 'init', '-q');
     this.record(record);
   }
@@ -430,17 +451,102 @@ test('may-publish: a new build that lacks a (member, region) the published one s
   assert.equal(failed.code, 1); assert.deepEqual(failed.writes, []); assert.deepEqual(unread.snapshot(), unreadBefore);
 });
 
-test('needs-build is a notice only: it never asks for the learned state or a layer build', t => {
+test('needs-build is a notice only: a run with a display index never asks for the learned state or a layer build', t => {
   const runner = new Runner(t), made = build({members: [TWO[0]], absent: [{id: 'ncep_rrfs_conus', region: 'na', why: 'no-samples'}]});
   runner.local(made);
   const check = runner.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
   const done = runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}});
   assert.equal(done.code, 0, done.log); assert.match(done.log, /::notice::needs-build \(member display of run 2026121400\): na\/ncep_rrfs_conus \(no-samples\) could come at a later slot/);
   assert.deepEqual(done.outputs, {}, 'no output another step could read');
-  for (const step of jobs.members.steps.filter(entry => ['served', 'todo', 'pull', 'pullm'].includes(entry.id))) assert.doesNotMatch(JSON.stringify(step), /DISPLAY|display/, step.id);
+  for (const step of jobs.members.steps.filter(entry => ['pull', 'pullm'].includes(entry.id))) assert.doesNotMatch(JSON.stringify(step), /DISPLAY|display/, step.id);
   const daily = jobs.members.steps.find(entry => entry.id === 'daily');
   assert.equal(daily.env.LAYER, "${{ steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}", 'the layer is built as before');
   assert.match(daily.run, /if \[ "\$LAYER" != true \]; then args\+=\(--no-layer\)/);
+});
+
+// The day's layer is already on staging when the display switch is set: the next members run builds the layer again
+// once, so the display follows the same day. "served" reads the display index with the staging key; "todo" decides.
+const SERVED = "Does staging already have this run's layer (only with the publish switch on)";
+const TODO = 'What is left to do for this run (members prefix, counted)';
+const ISSUED = {issued: {outcome: 'success', outputs: {exists: 'true'}}};
+const published = runner => runner.put(`runs/${RUN}/members/members-index.json`, JSON.stringify({kind: 'weatherx-fusion-members-index', runId: RUN, buildId: 'a'.repeat(32)}));
+const decide = (runner, {vars = ON, ...fake} = {}) => {
+  const served = runner.step('members', SERVED, {vars, steps: ISSUED, ...fake});
+  const todo = runner.step('members', TODO, {vars, steps: {...ISSUED, served: outcome(served)}});
+  assert.equal(served.code, 0, served.log); assert.equal(todo.code, 0, todo.log);
+  return {served, todo};
+};
+
+test('switch on, layer on staging, no display index: the layer is built again and the display is exported and uploaded', t => {
+  for (const missing of [0, 3]) {
+    const runner = new Runner(t, {missing}); published(runner);
+    const {served, todo} = decide(runner);
+    assert.deepEqual(served.outputs, {publish: 'true', has: 'true', display: 'missing'});
+    assert.deepEqual(served.calls, [`cat runs/${RUN}/members/members-index.json`, `cat runs/${RUN}/members/display/display-index.json`]);
+    assert.deepEqual(served.writes, []);
+    assert.equal(todo.outputs.layer, 'true', todo.log);
+    assert.match(todo.log, /::notice::Run 2026121400 has its members layer on staging but no member display yet; the layer is built again/);
+    // the rest of the job as it runs with that layer: the export runs, and the display goes up
+    work(runner); const made = build({members: TWO});
+    const done = display(runner, made, {steps: {...BUILT, todo: outcome(todo)}});
+    assert.equal(done.display_export.outputs.index, 'true', done.display_export.log);
+    assert.equal(done.display_upload.code, 0, done.display_upload.log);
+    assert.deepEqual(displayOf(runner), Object.keys(made.files).sort());
+    // the next slot finds the display index: nothing is built again
+    const next = decide(runner);
+    assert.equal(next.served.outputs.display, 'present'); assert.equal(next.todo.outputs.layer, 'false', next.todo.log);
+  }
+});
+
+test('a display index on staging: the layer is not built again (once per run, not every slot)', t => {
+  const runner = new Runner(t); published(runner); runner.publish(build({members: TWO}));
+  const {served, todo} = decide(runner);
+  assert.equal(served.outputs.display, 'present');
+  assert.equal(todo.outputs.layer, 'false', todo.log); assert.doesNotMatch(todo.log, /built again/);
+  // an index that shows no member counts as one too
+  const none = new Runner(t); published(none); none.publish(build({members: []}));
+  assert.equal(decide(none).todo.outputs.layer, 'false');
+});
+
+test('the display switch unset: the two steps read and decide exactly as before', t => {
+  for (const value of OFF_VALUES) {
+    const vars = {...ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: value}, runner = new Runner(t); published(runner);
+    const {served, todo} = decide(runner, {vars});
+    assert.deepEqual(served.outputs, {publish: 'true', has: 'true'}, `switch ${JSON.stringify(value)}`);
+    assert.deepEqual(served.calls, [`cat runs/${RUN}/members/members-index.json`]);
+    assert.equal(todo.outputs.layer, 'false'); assert.doesNotMatch(todo.log, /display/);
+    // even an output that said missing builds nothing without the switch
+    const forced = runner.step('members', TODO, {vars, steps: {...ISSUED, served: {outcome: 'success', outputs: {publish: 'true', has: 'true', display: 'missing'}}}});
+    assert.equal(forced.outputs.layer, 'false', forced.log);
+  }
+  // the layer's own switch off: no display read, no rebuild (and the layer is not published at all)
+  const runner = new Runner(t); published(runner);
+  const {served, todo} = decide(runner, {vars: {...ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}});
+  assert.deepEqual(served.outputs, {publish: 'false', has: 'false'}); assert.deepEqual(served.calls, []);
+  assert.doesNotMatch(todo.log, /display/);
+});
+
+test('no rebuild for the display when the display index cannot be read, the layer index cannot be read, or the record names no member', t => {
+  // a read that fails, or a call killed at its 60 s: a warning, and a later slot asks again
+  for (const fake of [{fail: 'members/display/display-index\\.json$'}, {hang: 'members/display/display-index\\.json$'}]) {
+    const runner = new Runner(t); published(runner);
+    const {served, todo} = decide(runner, fake);
+    assert.equal(served.outputs.display, 'unknown');
+    assert.match(served.log, /::warning::the member display index of run 2026121400 could not be read \(rclone exit (?:1|124)\); the layer is not built again for the display at this slot/);
+    assert.equal(todo.outputs.layer, 'false', todo.log);
+  }
+  // the layer index unreadable: nothing is built at this slot, the display index is not read
+  const unread = new Runner(t); published(unread);
+  const {served} = decide(unread, {fail: 'members/members-index\\.json$'});
+  assert.equal(served.outputs.has, 'true'); assert.equal(served.outputs.display, undefined);
+  assert.deepEqual(served.calls, [`cat runs/${RUN}/members/members-index.json`]);
+  // a record that names no member (or is not a staging record): no read, no rebuild
+  for (const record of [[], null]) {
+    const runner = new Runner(t, {record: record ?? []}); published(runner);
+    if (record === null) writeFileSync(join(runner.temp, 'ops/fusion/members-display-staging.v1.json'), '{"schemaVersion": 1, "target": "live", "members": ["dwd_icon_d2"]}');
+    const decided = decide(runner);
+    assert.equal(decided.served.outputs.display, undefined); assert.equal(decided.todo.outputs.layer, 'false');
+  }
 });
 
 test('an empty record withdraws the member display of every run (one purge, the switch-off one); the upload writes nothing', t => {

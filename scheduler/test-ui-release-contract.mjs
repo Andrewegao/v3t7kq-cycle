@@ -96,6 +96,18 @@ function validateMembersCompleteness(workflow) {
       "          else",
       "            echo \"::warning::the published members index of run $RUN_ID could not be read (rclone exit $code); this slot builds and publishes no layer, a later slot asks again.\"",
       "            : > \"$published\"; echo \"has=true\" >> \"$GITHUB_OUTPUT\"",
+      "          fi",
+      "          if [ \"$FUSION_MEMBERS_DISPLAY_STAGING_SERVE\" != 1 ] || [ ! -s \"$published\" ] || ! jq -e \".runId == \\\"$RUN_ID\\\"\" \"$published\" >/dev/null 2>&1; then exit 0; fi",
+      "          jq -e '.schemaVersion == 1 and .target == \"staging\" and (.members | type == \"array\" and length > 0)' ops/fusion/members-display-staging.v1.json >/dev/null 2>&1 || exit 0",
+      "          shown=\"$RUNNER_TEMP/members-display-published.json\"",
+      "          code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/display/display-index.json\" > \"$shown\" 2>/dev/null || code=$?",
+      "          if [ -s \"$shown\" ] && [ \"$code\" = 0 ]; then",
+      "            echo \"display=present\" >> \"$GITHUB_OUTPUT\"",
+      "          elif [ ! -s \"$shown\" ] && [[ \"$code\" =~ ^(0|3|4)$ ]]; then",
+      "            echo \"display=missing\" >> \"$GITHUB_OUTPUT\"",
+      "          else",
+      "            echo \"::warning::the member display index of run $RUN_ID could not be read (rclone exit $code); the layer is not built again for the display at this slot, a later slot asks again.\"",
+      "            echo \"display=unknown\" >> \"$GITHUB_OUTPUT\"",
       "          fi",],
     "What is left to do for this run (members prefix, counted)": [
       "        id: todo",
@@ -104,6 +116,7 @@ function validateMembersCompleteness(workflow) {
       "          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members",
       "          HAS: ${{ steps.served.outputs.has }}",
       "          PUBLISH: ${{ steps.served.outputs.publish }}",
+      "          DISPLAY_MISSING: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && steps.served.outputs.display == 'missing' }}",
       "          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}",
       "          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}",
       "        run: |",
@@ -118,6 +131,10 @@ function validateMembersCompleteness(workflow) {
       "              echo \"::warning::needs-build failed; the published layer of run $RUN_ID stays as it is at this slot.\"",
       "            fi",
       "            if [ \"$AGAIN\" = true ]; then echo \"::notice::The published members layer of run $RUN_ID is incomplete; it is built again.\"; fi",
+      "          fi",
+      "          if [ \"$AGAIN\" != true ] && [ \"$DISPLAY_MISSING\" = true ] && [ \"$PUBLISH\" = true ] && [ \"$HAS\" = true ]; then",
+      "            AGAIN=true",
+      "            echo \"::notice::Run $RUN_ID has its members layer on staging but no member display yet; the layer is built again so the display can be exported (a later slot that finds a display index does not build it again).\"",
       "          fi",
       "          export AGAIN",
       "          python3 -I - <<'PYCODE'",
@@ -262,10 +279,17 @@ function validateMemberDisplay(job) {
   assert.match(daily, /^          DISPLAY: \$\{\{ vars\.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' \}\}$/m);
   assert.match(daily, /^          if \[ "\$DISPLAY" = true \] && \[ "\$LAYER" = true \]; then echo "the samples stay on the runner for the member display export"; else rm -rf "\$RUNNER_TEMP\/members\/work"; fi$/m);
   assert.equal(job.split('rm -rf "$RUNNER_TEMP/members/work"').length - 1, 2, 'the samples are removed in two places only');
-  // never a learned-state pull or a layer rebuild for the display
-  for (const i of [names.findIndex(name => name.startsWith('name: Restore the learned bake state')), names.findIndex(name => name.startsWith('name: What is left to do'))]) {
-    assert.doesNotMatch(steps[i], /DISPLAY/);
-  }
+  // one display need builds the layer again, and only that one: the layer is on staging but the run has no display
+  // index (both switches on; the served step read it). Otherwise no learned-state pull or layer build for the display.
+  assert.doesNotMatch(steps[names.findIndex(name => name.startsWith('name: Restore the learned bake state'))], /DISPLAY|display/);
+  const todo = steps[names.findIndex(name => name.startsWith('name: What is left to do'))];
+  assert.deepEqual(todo.match(/^.*(?:DISPLAY|display).*$/gm), [
+    `          DISPLAY_MISSING: \${{ ${switches} && steps.served.outputs.display == 'missing' }}`,
+    '          if [ "$AGAIN" != true ] && [ "$DISPLAY_MISSING" = true ] && [ "$PUBLISH" = true ] && [ "$HAS" = true ]; then',
+    '            echo "::notice::Run $RUN_ID has its members layer on staging but no member display yet; the layer is built again so the display can be exported (a later slot that finds a display index does not build it again)."'], 'the layer is built again for the display only when the run has no display index');
+  const served = steps[names.findIndex(name => name.startsWith("name: Does staging already have this run's layer"))];
+  assert.deepEqual(served.match(/^.*display=missing.*$/gm), ['            echo "display=missing" >> "$GITHUB_OUTPUT"'], 'display=missing is written in one place');
+  assert.ok(served.indexOf('\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 ] || [ ! -s "$published" ] ') > served.indexOf('            : > "$published"; echo "has=true"'), 'the display index is read only after the layer index, and only with the switch on');
   // the caps: 121 minutes of capped steps inside the job's 130
   assert.match(job, /^    timeout-minutes: 130$/m);
   assert.equal([...job.matchAll(/^        timeout-minutes: (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 121);
@@ -285,6 +309,10 @@ function validateMemberDisplay(job) {
     ['    timeout-minutes: 130\n', '    timeout-minutes: 125\n', /130/],
     ['        timeout-minutes: 3\n', '        timeout-minutes: 13\n', /not as pinned: Check/],
     ['          git cat-file blob HEAD:ops', '          cat ops/fusion/members-display-staging.v1.json > /dev/null; git cat-file blob HEAD:ops', /git cat-file|ok/],
+    ["          DISPLAY_MISSING: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && ", '          DISPLAY_MISSING: ${{ ', /built again for the display only/],
+    [' && [ "$PUBLISH" = true ] && [ "$HAS" = true ]; then\n            AGAIN=true\n', '; then\n            AGAIN=true\n', /built again for the display only/],
+    ['            echo "display=missing" >> "$GITHUB_OUTPUT"\n          else\n', '            echo "display=missing" >> "$GITHUB_OUTPUT"\n          else\n            echo "display=missing" >> "$GITHUB_OUTPUT"\n', /written in one place/],
+    ['          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 ] || [ ! -s "$published" ] ', '          if [ ! -s "$published" ] ', /only with the switch on/],
   ]) {
     assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from.slice(0, 80)}`);
     assert.throws(() => validateMemberDisplay(job(learned.replace(from, () => to))), why, `fault not caught: ${from.slice(0, 80)}`);
