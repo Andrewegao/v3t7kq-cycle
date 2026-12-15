@@ -405,6 +405,14 @@ for (const workflowName of workflowNames) {
       const displayListing = `          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?`;
       assert.equal(membersJob.split(`\n${displayListing}\n`).length - 1, 1);
       assert.equal(membersJob.split(`\n          for run in $(printf '%s\\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do\n`).length - 1, 1);
+      // and stays bounded (it must never block the ingest): each run's listing has its own timeout, the loop stops
+      // after 120 s, and every rclone call of the step is killed 10 s after its 60 s if it ignores TERM
+      assert.ok(membersStagingSteps[1].includes('\n          began=$SECONDS; code=0\n'));
+      assert.ok(membersStagingSteps[1].includes('\n            if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi\n'));
+      assert.equal(membersJob.split('\n            code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?\n').length - 1, 1);
+      const displayWithdrawalCalls = [...membersStagingSteps[1].replace(/^\s*#.*\n/gm, '').replaceAll('(rclone exit $code)', '').matchAll(/^.*\brclone\b.*$/gm)].map(match => match[0]);
+      assert.equal(displayWithdrawalCalls.length, 4, 'the withdrawal: one listing of the runs, then per run one listing and two removals');
+      for (const line of displayWithdrawalCalls) assert.equal(line.split(/\brclone\b/).length - 1, line.split('timeout -k 10 60 rclone ').length - 1, `unbounded rclone call: ${line.trim()}`);
       const liveMembersListing = `          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED_RUNS/")" || code=$?`;
       for (const step of membersStagingSteps) {
         for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) if (line !== liveMembersListing && line !== displayListing) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
