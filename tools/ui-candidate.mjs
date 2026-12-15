@@ -5,7 +5,7 @@ import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:
 import { lstatSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import {BASELINE_PROFILE,validateProfile,validateCandidateSelection,validateCandidateTcSelection,requireUiProductionProfile,
-  productionAccountProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,staticCompressionProfile,tcGuidanceProfile,validateWind100BuildProfile} from './ui-staging-models.mjs';
+  productionAccountProfile,publicLocaleBetaProfile,publicCombinedProfile,memberDisplayProfile,publicCombinedLearnedProfile,staticCompressionProfile,tcGuidanceProfile,validateWind100BuildProfile} from './ui-staging-models.mjs';
 import {LANE_B_CONTRACT} from './production-account-contract.mjs';
 import {PUBLIC_LOCALE_BETA_ATMOS_SHA,PUBLIC_LOCALE_BETA_RECEIPT,assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {PUBLIC_COMBINED_ATMOS_SHA,assertPublicCombinedReady,validateCombinedBuild} from './ui-public-combined.mjs';
@@ -60,6 +60,9 @@ export const PROFILE = BASELINE_PROFILE;
 export function controlShaFor(profile = PROFILE) {
   validateProfile(profile);
   if(publicCombinedProfile(profile)) return assertPublicCombinedReady();
+  // The staging-only member display profile runs its qualify harnesses from the combined profile's reviewed controller,
+  // the one the source pin moves (with its controller inventory), not from the September staging controller.
+  if(memberDisplayProfile(profile)) return assertPublicCombinedReady();
   if(publicLocaleBetaProfile(profile)) return assertPublicLocaleBetaReady();
   if(productionAccountProfile(profile)) return LANE_B_CONTRACT.requiredAtmosControllerSha;
   return tcGuidanceProfile(profile) ? TC_CONTROL_SHA : profile.stagingOnly ? STAGING_CONTROL_SHA : CONTROL_SHA;

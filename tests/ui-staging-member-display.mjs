@@ -9,6 +9,7 @@ import {ACCOUNT_CORE_PROFILE,ACCOUNT_APPROVAL,CORE_RELEASE_REQUEST,MEMBER_DISPLA
 import {publicBuildEnvironment,receiptVerificationEnvironment,releaseProfileName,releaseGate,autoRouteSummary,
   takeStagingOrigin,redactStagingHosts,runRedacted} from '../tools/ui-release.mjs';
 import {controlShaFor,STAGING_CONTROL_SHA} from '../tools/ui-candidate.mjs';
+import {PUBLIC_COMBINED_ATMOS_SHA} from '../tools/ui-public-combined.mjs';
 
 // A made-up account label. The real value is only the build step's environment secret.
 const ORIGIN='https://weatherx-fusion-learned-staging.example-account.workers.dev';
@@ -42,7 +43,11 @@ test('the profile is the staging account roster plus one exact marker and two na
     {...ACCOUNT_CORE_PROFILE,stagingStormPage:'v6'},{...ACCOUNT_CORE_PROFILE,stagingDisasterPanel:'1'}])
     assert.throws(()=>validateProfile(near),undefined,JSON.stringify(near));
   assert.equal(MEMBER_DISPLAY_PROFILE.stagingOnly,true);
-  assert.equal(controlShaFor(MEMBER_DISPLAY_PROFILE),STAGING_CONTROL_SHA);
+  // Its qualify harnesses run from the combined profile's reviewed controller (moved with each source pin), not the
+  // September staging controller every other staging-only profile keeps.
+  assert.equal(controlShaFor(MEMBER_DISPLAY_PROFILE),PUBLIC_COMBINED_ATMOS_SHA);
+  assert.notEqual(controlShaFor(MEMBER_DISPLAY_PROFILE),STAGING_CONTROL_SHA);
+  assert.equal(controlShaFor(ACCOUNT_CORE_PROFILE),STAGING_CONTROL_SHA);
   assert.equal(select(),MEMBER_DISPLAY_REQUEST);
   assert.throws(()=>select(null),/core profile approval/);
   assert.throws(()=>select(CORE_RELEASE_REQUEST,null),/account profile approval/);

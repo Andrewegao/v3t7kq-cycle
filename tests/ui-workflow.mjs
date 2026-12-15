@@ -37,7 +37,7 @@ test('staging workflow leaves release-mode activation to the exact-profile contr
   assert.match(source,/publicBuildEnvironment\(profile,selection/);
   assert.match(source,/merge-base','--is-ancestor',requiredSourceGuard\(profile\),'HEAD'/);
   assert.doesNotMatch(prod,/ATMOS_STAGING_EXPERIMENT_RELEASE|ATMOS_STAGING_RELEASE_ROSTER|VITE_STAGING_MODEL_ADMISSION|UI_STAGING_CORE_PROFILE_APPROVED/);
-  const stagedController="ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '" + COMBINED_ATMOS_SHA + "' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && '" + BETA_ATMOS_SHA + "' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '"
+  const stagedController="ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '" + COMBINED_ATMOS_SHA + "' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && '" + BETA_ATMOS_SHA + "' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '"
     + CONTROL_SHA + "' || '" + STAGING_CONTROL_SHA + "' }}";
   assert.equal(staging.split(stagedController).length-1,2);
   assert.match(STAGING_CONTROL_SHA,/^[a-f0-9]{40}$/);

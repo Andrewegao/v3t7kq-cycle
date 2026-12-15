@@ -34,7 +34,7 @@ export function stagingOriginStepBlock(text){
 // literal not directly preceded by `@` becomes a placeholder before hashing, and their count is pinned, so none can be
 // added or removed. Action pins (`uses: ...@<sha>`) stay inside the hash. No CR in the file (CRLF cannot hide a line),
 // no tab in the job.
-const BUILD_JOB_SHA256='324614c5af648975671d04dda981ade04d6f368435513d6d35385decb2469422';
+const BUILD_JOB_SHA256='0c199f5f8f3a74f925713146df11469f1d46bbb1279843beaf9ac6040234c843';
 const BUILD_JOB_SOURCE_PINS=5;
 const SOURCE_PIN=/(?<![@0-9a-f])[0-9a-f]{40}(?![0-9a-f])/g;
 export function buildJobText(workflow){
