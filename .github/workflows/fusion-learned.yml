@@ -810,7 +810,8 @@ jobs:
       # The member display (atmos docs/FUSION_MEMBERS_DISPLAY.md): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off, every
       # runs/<run>/members/display/ leaves staging at each serve run. Only below display/, and only names of the display's
       # own kinds (anchored, not recursive): the index first, then its files. A failed removal is a warning; the next serve
-      # or members run tries again. Bounded in the script (60 s per call, killed 10 s later if it ignores TERM; 120 s in all): this job has no step caps and must
+      # or members run tries again. Bounded in the script (each call 60 s, killed 10 s later if it ignores TERM; no new run started after 120 s, so a run
+      # already started can still take its three calls): this job has no step caps and must
       # not fail. An empty staging record is withdrawn by the members job, which reads the record.
       - name: Withdraw every member display from staging (display switch off)
         if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}
@@ -1106,7 +1107,8 @@ jobs:
       # reads the record of the checked-out atmos commit, so it sits after the checkout; it needs the first step's checks.
       # Every runs/<run>/members/display/ goes (also done by the serve job when the switch is off). Only below display/,
       # only names of the display's own kinds (anchored, not recursive): the index first, then its files. Never a failure
-      # of the job: continue-on-error, a removal that fails is a warning, bounded in the script (60 s a call, killed 10 s later if it ignores TERM; 120 s in all).
+      # of the job: continue-on-error, a removal that fails is a warning, bounded in the script (each call 60 s, killed 10 s
+      # later if it ignores TERM; no new run started after 120 s, so a run already started can still take its three calls).
       - name: Withdraw every member display from staging (display switch off, or a record that names no member)
         if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}
         continue-on-error: true
