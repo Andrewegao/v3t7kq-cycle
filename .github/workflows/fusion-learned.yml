@@ -73,6 +73,18 @@
 # switches off, every serve run and every members run removes those copies from every run folder. The copies share the
 # run folders with staging (accepted for now): FUSION_MEMBERS_LAYER_STAGING_SERVE off takes the extra models off the
 # live site too, and on again with this switch still '1' it puts the next build on the live site.
+#
+# Regional models on their own, for the staging site only (atmos docs/FUSION_MEMBERS_DISPLAY.md, the "member
+# display"): a switch of its own, FUSION_MEMBERS_DISPLAY_STAGING_SERVE (unset: off). Only with it exactly '1' and
+# FUSION_MEMBERS_LAYER_STAGING_SERVE exactly '1', and only in a members run whose own daily step built the layer, three
+# steps follow the layer's serve step: atmos exports the display files next to the members output (no key), a keyless
+# check holds them against the atmos record ops/fusion/members-display-staging.v1.json (the allowlist; empty means none),
+# and an rclone-only step uploads the approved files to runs/<run>/members/display/, the index last, read back (nothing
+# at all when staging already has that build id, or when the run is over 48 h old). An export that fails or a check that refuses means no display for
+# that run, a notice, and nothing changed on staging; none of the three can fail the job. A display need never makes this job pull the learned state or build the
+# layer again (needs-build is a notice only). Off: nothing is exported, and the next serve or members run removes
+# runs/<run>/members/display/ from every run folder (only display files; the layer, its indexes and the tiles stay).
+# With FUSION_MEMBERS_LAYER_STAGING_SERVE off the whole members folders go anyway, the display with them.
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -561,6 +573,7 @@ jobs:
       FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
       FUSION_LEARNED_LIVE_SERVE: ${{ vars.FUSION_LEARNED_LIVE_SERVE }}
       FUSION_MEMBERS_LAYER_LIVE_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_LIVE_SERVE }}
+      FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE }}
       SERVED: weatherx:weatherx-data-staging/fusion-learned-staging/v1
       RCLONE_CONFIG_WEATHERX_TYPE: s3
       RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
@@ -794,6 +807,26 @@ jobs:
           for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
             rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
           done
+      # The member display (atmos docs/FUSION_MEMBERS_DISPLAY.md): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off, every
+      # runs/<run>/members/display/ leaves staging at each serve run. Only below display/, and only names of the display's
+      # own kinds (anchored, not recursive): the index first, then its files. A failed removal is a warning; the next serve
+      # or members run tries again.
+      - name: Withdraw every member display from staging (display switch off)
+        if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1
+          test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
+          for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            code=0; held="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED/runs/$run/members/display/" 2>/dev/null)" || code=$?
+            if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
+            code=0
+            rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?
+            rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
+            if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
+          done
       # The live index (task M3; proposal 3.3 checks 1 to 3, H1-lite: one index, no tile copied). Check 1 is the
       # switch FUSION_LEARNED_LIVE_SERVE; check 2, here, reads one key of the private store the way the run job does
       # (the store module's target check and monthly counter, one listing); checks 3 and 4 and the write are in the
@@ -977,12 +1010,15 @@ jobs:
   # starts. The layer is built on the runner and leaves it only to staging, only with the publish switch on; it
   # never sits in the private store. With the publish switch off, every members folder on staging is removed.
   # The live site has a switch of its own, FUSION_MEMBERS_LAYER_LIVE_SERVE: see the last two steps.
+  # The member display (FUSION_MEMBERS_DISPLAY_STAGING_SERVE, staging only) adds three steps after the layer's serve
+  # step. The capped steps sum to 121 minutes (pull 20, members pull 10, daily 40, store 20, layer serve 10, display
+  # export 8, check 3 and upload 5, live 5), inside the job's 125, so the !cancelled() steps at the end still run.
   members:
     name: extra models at the pin (members layer)
     needs: [run, serve]
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && vars.FUSION_MEMBERS_LAYER == '1' && !cancelled() && (needs.run.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.task == 'members')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 125
     continue-on-error: true
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
@@ -992,6 +1028,7 @@ jobs:
       FUSION_MEMBERS_LAYER_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE }}
       FUSION_LEARNED_LIVE_SERVE: ${{ vars.FUSION_LEARNED_LIVE_SERVE }}
       FUSION_MEMBERS_LAYER_LIVE_SERVE: ${{ vars.FUSION_MEMBERS_LAYER_LIVE_SERVE }}
+      FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE }}
       MEMBERS_PREFIX: private/fusion-learned/v1-members
       SERVED_RUNS: weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
       LIVE_INDEX: weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json
@@ -1000,11 +1037,14 @@ jobs:
       RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
       RCLONE_CONFIG_WEATHERX_REGION: auto
     steps:
+      # It also notes when this members job started (the member display's slot.startedAt), once; later steps read it.
       - name: Require the switches, main and the credentials (presence only, values never printed)
+        id: start
         env:
           HAVE_DEPLOY_KEY: ${{ secrets.ATMOS_DEPLOY_KEY != '' }}
           HAVE_R2_KEY: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID != '' && secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY != '' }}
         run: |
+          echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           test "$FUSION_LEARNED_BAKE" = 1
           test "$FUSION_MEMBERS_LAYER" = 1
           test "$GITHUB_REF" = refs/heads/main
@@ -1036,6 +1076,27 @@ jobs:
           test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
           for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
             rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
+          done
+      # The member display's own withdrawal (also done by the serve job): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off,
+      # every runs/<run>/members/display/ goes. Only below display/, only names of the display's own kinds (anchored, not
+      # recursive): the index first, then its files. Never a failure of the job: a removal that fails is a warning.
+      - name: Withdraw every member display from staging (display switch off)
+        if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1
+          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: member displays on staging not checked"; exit 0; fi
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            code=0; held="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?
+            if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
+            code=0
+            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
+            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
+            if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
           done
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1208,7 +1269,9 @@ jobs:
           data/.venv/bin/python -I data/fusion_learned_store.py pull --area state --local "$RUNNER_TEMP/members/state"
       # Exit 0 whatever the members did (a member that is missing or errors is skipped for the day); exit 2 only
       # for a refused request (a place in or around the bake state). Counts only in the log. Capped at 40 minutes
-      # (ingest budget 25) so the store step after it always has room inside the job's 110.
+      # (ingest budget 25) so the store step after it always has room inside the job's 125. The samples (the work
+      # folder) are removed here as before, unless the member display export will read them: both its switches on and a
+      # layer built here (no --no-layer). Then the step right after the export removes them, also after a failure.
       - name: Ingest each scheduled member and build the layer when needed (on the runner)
         id: daily
         if: ${{ steps.pullm.outcome == 'success' }}
@@ -1216,6 +1279,7 @@ jobs:
         env:
           WANTED: ${{ steps.todo.outputs.layer }}
           LAYER: ${{ steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}
+          DISPLAY: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' }}
         run: |
           set -o pipefail
           args=()
@@ -1226,7 +1290,7 @@ jobs:
             --out "$RUNNER_TEMP/members/out" --work "$RUNNER_TEMP/members/work" --budget-minutes 25 "${args[@]}" \
             | tee "$RUNNER_TEMP/members/daily.log"
           grep -E '^members-weight .* model=all ' "$RUNNER_TEMP/members/daily.log" >> "$GITHUB_STEP_SUMMARY" || true
-          rm -rf "$RUNNER_TEMP/members/work"
+          if [ "$DISPLAY" = true ] && [ "$LAYER" = true ]; then echo "the samples stay on the runner for the member display export"; else rm -rf "$RUNNER_TEMP/members/work"; fi
       - name: Store the members state in its own prefix (also after a failure or timeout above)
         if: ${{ !cancelled() && steps.pullm.outcome == 'success' }}
         timeout-minutes: 20
@@ -1316,6 +1380,226 @@ jobs:
             echo "::warning::live-index.json names no readable run (rclone exit $code); no older members folder is removed this time."
           fi
           echo "::notice::Staging now has the members layer of run $RUN_ID ($(jq -c '.regions | keys' "$dir/members-index.json"))."
+      # The member display (atmos docs/FUSION_MEMBERS_DISPLAY.md), staging only, behind FUSION_MEMBERS_DISPLAY_STAGING_SERVE
+      # and the layer's own staging switch, and only where this run's daily step built the layer (the samples are on the
+      # runner). Three steps, each allowed to fail without failing the job: atmos exports (no key), a keyless check
+      # approves the files against the atmos record, and an rclone-only step uploads the approved files. The export writes
+      # to members/display, a fresh empty sibling of members/out (the layer serve step above refuses any other file there),
+      # from the samples, this slot's layer index and the job's start (written once by its first step). Any exit but 0, or
+      # no index: a notice, no display for this run, nothing changed on staging.
+      - name: Export the member display (display switch only; atmos code, no key here)
+        id: display_export
+        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          SLOT_STARTED: ${{ steps.start.outputs.started }}
+        run: |
+          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1
+          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1
+          [[ "$RUN_ID" =~ ^[0-9]{8}00$ ]] || { echo "::notice::'$RUN_ID' is not a 00 UTC run id; no member display for this run."; exit 0; }
+          [[ "$SLOT_STARTED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "::notice::the start of this members job was not recorded; no member display for this run."; exit 0; }
+          work="$RUNNER_TEMP/members/work" out="$RUNNER_TEMP/members/display" layer="$RUNNER_TEMP/members/out/$RUN_ID/members/members-index.json"
+          rm -rf "$out" "$RUNNER_TEMP/members/display-approved"; mkdir "$out"
+          if [ ! -f data/fusion_members_display.py ]; then echo "::notice::data/fusion_members_display.py is not on this atmos commit; no member display for this run."; exit 0; fi
+          if [ ! -d "$work" ] || [ ! -f "$layer" ]; then echo "::notice::The samples or the layer index of run $RUN_ID are not on the runner; no member display for this run."; exit 0; fi
+          code=0; data/.venv/bin/python -I data/fusion_members_display.py export --run "$RUN_ID" --work "$work" --record ops/fusion/members-display-staging.v1.json --out "$out" --layer-index "$layer" --slot-started "$SLOT_STARTED" --budget-min 6 || code=$?
+          if [ "$code" != 0 ]; then echo "::notice::the member display exporter ended with exit $code (2: request refused); no member display for this run, nothing changed on staging."; exit 0; fi
+          if [ ! -f "$out/display-index.json" ]; then echo "::notice::the exporter wrote no display-index.json; no member display for this run, nothing changed on staging."; exit 0; fi
+          echo "index=true" >> "$GITHUB_OUTPUT"
+          echo "member display of run $RUN_ID exported: $(find "$out" -type f | wc -l | tr -d ' ') files"
+      # The samples leave the runner here in every case (also after a failure above, and when the display is off).
+      - name: Remove the samples from the runner (always, after the member display export)
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/members/work"
+      # Keyless and without atmos code: bash, jq, git (to read the record from the checked-out commit) and sha256sum. It
+      # runs nothing from the display folder. Every member id of the index and of every file name must be in the record,
+      # every file the index and its manifests name must be there with exactly the stated bytes and SHA-256, nothing else
+      # may be there, and every name must be one of the format's three kinds. Then it writes the approved list.
+      - name: Check the member display against the staging record (no key here)
+        id: display_check
+        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && steps.display_export.outcome == 'success' && steps.display_export.outputs.index == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1
+          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1
+          [[ "$RUN_ID" =~ ^[0-9]{8}00$ ]] || { echo "::notice::'$RUN_ID' is not a 00 UTC run id; no member display for this run."; exit 1; }
+          out="$RUNNER_TEMP/members/display" ok="$RUNNER_TEMP/members/display-approved" index="$RUNNER_TEMP/members/display/display-index.json"
+          rm -rf "$ok"; mkdir -p "$ok"
+          no() { echo "::notice::the member display of run $RUN_ID is refused: $1; no member display for this run, nothing changed on staging."; rm -f "$ok/approved.txt"; exit 1; }
+          p1='^series-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.bin$'
+          p2='^(manifest-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.json|mask-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.png|frame-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}-[0-9]{3}\.png)$'
+          member='^[a-z]+-[a-z0-9]{1,8}-([a-z0-9_]{1,40})-'
+          git cat-file blob HEAD:ops/fusion/members-display-staging.v1.json > "$ok/record.json" || no "the atmos commit has no ops/fusion/members-display-staging.v1.json"
+          jq -e '.schemaVersion == 1 and .target == "staging" and (.members | type == "array") and all(.members[]; type == "string" and test("\\A[a-z0-9_]{1,40}\\z"))' "$ok/record.json" >/dev/null || no "the record is not a staging record of member ids"
+          jq -r '.members[]' "$ok/record.json" | sort -u > "$ok/record-members.txt"
+          { test -f "$index" && ! test -L "$index"; } || no "there is no display-index.json"
+          test "$(wc -c < "$index" | tr -d ' ')" -le 32768 || no "display-index.json is over 32768 bytes"
+          jq -e '.schemaVersion == 1 and .kind == "weatherx-member-display-index" and (.buildId | type == "string" and test("\\A[0-9a-f]{32}\\z"))' "$index" >/dev/null || no "display-index.json is not a display index of schema version 1 with a build id"
+          jq -e --arg run "$RUN_ID" '.runId == $run' "$index" >/dev/null || no "the index does not name run $RUN_ID"
+          build="$(jq -r .buildId "$index")"
+          jq -e --arg b "$build" 'def hex($n): type == "string" and test("\\A[0-9a-f]{\($n)}\\z");
+            def file($k; $cap): type == "object" and .key == $k and (.bytes | type == "number" and . >= 0 and . == floor and . <= $cap) and (.sha256 | hex(64));
+            (.members | type == "array") and ((.absent // []) | type == "array")
+            and all(.members[]; . as $m | ($m.id | type == "string" and test("\\A[a-z0-9_]{1,40}\\z")) and ($m.region | type == "string" and test("\\A[a-z0-9]{1,8}\\z"))
+              and ($m.series | file("series-\($m.region)-\($m.id)-\($b).bin"; 1000000000000))
+              and ($m.map.manifest | file("manifest-\($m.region)-\($m.id)-\($b).json"; 16384))
+              and ($m.map.mask | file("mask-\($m.region)-\($m.id)-\($b).png"; 8388608))
+              and ($m.leads | type == "array" and length >= 1 and length <= 1000))
+            and all((.absent // [])[]; .id | type == "string" and test("\\A[a-z0-9_]{1,40}\\z"))
+            and ([.members[] | [.region, .id]] | length == (unique | length))' "$index" >/dev/null || no "an entry of the index does not have the format's names, sizes, hashes and leads"
+          foreign="$(jq -r --slurpfile record "$ok/record.json" '[.members[].id, (.absent // [])[].id] - $record[0].members | unique | join(" ")' "$index")"
+          test -z "$foreign" || no "the index names member(s) the record does not: $foreign"
+          test -z "$(find "$out" -mindepth 1 ! -type f -print -quit)" || no "the display folder holds something that is not a plain file"
+          shopt -s nullglob dotglob
+          for f in "$out"/*; do echo "${f##*/}"; done | LC_ALL=C sort > "$ok/present.txt"
+          while read -r name; do
+            if [ "$name" = display-index.json ]; then continue; fi
+            [[ "$name" =~ $p1 || "$name" =~ $p2 ]] || no "a file name outside the format's three kinds"
+            [[ "$name" =~ $member ]] || no "a file name outside the format's three kinds"
+            grep -qxF "${BASH_REMATCH[1]}" "$ok/record-members.txt" || no "a file of member ${BASH_REMATCH[1]}, which the record does not name"
+          done < "$ok/present.txt"
+          same() {
+            { test -f "$out/$1" && ! test -L "$out/$1"; } || no "$1, which the index or a manifest names, is not there"
+            test "$(wc -c < "$out/$1" | tr -d ' ')" = "$2" || no "$1 does not have the bytes the index or its manifest states"
+            test "$(sha256sum < "$out/$1" | cut -c1-64)" = "$3" || no "$1 does not have the SHA-256 the index or its manifest states"
+          }
+          jq -r '.members[] | (.series, .map.manifest, .map.mask) | "\(.key) \(.bytes) \(.sha256)"' "$index" > "$ok/expected.txt"
+          while read -r name bytes sha; do same "$name" "$bytes" "$sha"; done < "$ok/expected.txt"
+          jq -r '.members[] | "\(.region) \(.id) \(.leads | length)"' "$index" > "$ok/members.txt"
+          : > "$ok/frames.txt"
+          while read -r region id count; do
+            jq -e --arg b "$build" --arg id "$id" --arg region "$region" --argjson n "$count" 'def hex($k): type == "string" and test("\\A[0-9a-f]{\($k)}\\z");
+              .memberDisplay.buildId == $b and .memberDisplay.id == $id and .memberDisplay.region == $region
+              and .variables.temp.file == "frame-\($region)-\($id)-\($b)-{i}.png" and .variables.mask.file == "mask-\($region)-\($id)-\($b).png"
+              and (.frames | type == "array" and length == $n) and ([.frames[].i] == [range(0; $n)])
+              and (.memberDisplay.frames | type == "array" and length == $n)
+              and all(.memberDisplay.frames[]; (.bytes | type == "number" and . >= 0 and . == floor and . <= 8388608) and (.sha256 | hex(64)))' "$out/manifest-$region-$id-$build.json" >/dev/null || no "manifest-$region-$id-$build.json does not name its frames as the format says"
+            jq -r --arg b "$build" --arg id "$id" --arg region "$region" '.memberDisplay.frames | to_entries[] | "frame-\($region)-\($id)-\($b)-\("00\(.key)" | .[-3:]).png \(.value.bytes) \(.value.sha256)"' "$out/manifest-$region-$id-$build.json" >> "$ok/frames.txt"
+          done < "$ok/members.txt"
+          while read -r name bytes sha; do same "$name" "$bytes" "$sha"; done < "$ok/frames.txt"
+          cat "$ok/frames.txt" >> "$ok/expected.txt"
+          { cut -d' ' -f1 "$ok/expected.txt"; echo display-index.json; } | LC_ALL=C sort > "$ok/named.txt"
+          test -z "$(uniq -d "$ok/named.txt")" || no "a file is named twice"
+          cmp -s "$ok/named.txt" "$ok/present.txt" || no "the display folder holds a file that neither the index nor a manifest names"
+          cut -d' ' -f1 "$ok/expected.txt" | LC_ALL=C sort > "$ok/approved.txt"
+          cp "$index" "$ok/display-index.json"
+          echo "member display of run $RUN_ID approved: $(jq '.members | length' "$index") shown, $(jq '(.absent // []) | length' "$index") absent, $(grep -c . "$ok/approved.txt" || true) files and the index"
+      # The staging key, and nothing but rclone and jq on the approved list (no atmos code, nothing run from the display
+      # folder). In this order (atmos docs/FUSION_MEMBERS_DISPLAY.md, "Write order"): (a) read and keep the published
+      # display index of this run and its manifests; (b) may-publish: the new index must show every (member, region) the
+      # published one shows, else stop with nothing changed; (c) each approved name again against the format and the
+      # record; (d) upload the files (each tried twice); (e) one write of the new index over the old one, never removing
+      # it first (every file name carries its build, so the old index stays valid meanwhile); (f) read it back: another
+      # build id removes the index (fail closed); (g) only then remove the files neither the new nor the replaced index
+      # (or their manifests) names. An empty record or an empty approved list uploads nothing and removes this run's
+      # display. needs-build is a notice only.
+      - name: Upload the member display to staging (display switch only; the approved files, then the index, read back)
+        id: display_upload
+        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && steps.display_check.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1
+          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1
+          test "$HAVE_STAGING_KEY" = true || { echo '::error::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY (staging data bucket) are not set'; exit 1; }
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          [[ "$RUN_ID" =~ ^[0-9]{8}00$ ]] || { echo "::error::'$RUN_ID' is not a 00 UTC run id; nothing uploaded."; exit 1; }
+          out="$RUNNER_TEMP/members/display" ok="$RUNNER_TEMP/members/display-approved" pub="$RUNNER_TEMP/members/display-published"
+          rm -rf "$pub"; mkdir -p "$pub"
+          p1='^series-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.bin$'
+          p2='^(manifest-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.json|mask-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.png|frame-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}-[0-9]{3}\.png)$'
+          jq -e '.schemaVersion == 1 and .target == "staging" and (.members | type == "array") and all(.members[]; type == "string" and test("\\A[a-z0-9_]{1,40}\\z"))' ops/fusion/members-display-staging.v1.json >/dev/null || { echo "::error::the staging display record is not a record of member ids; nothing uploaded."; exit 1; }
+          jq -r '.members[]' ops/fusion/members-display-staging.v1.json | sort -u > "$pub/record-members.txt"
+          cmp -s "$pub/record-members.txt" "$ok/record-members.txt" || { echo "::error::the staging display record is not the one the check read; nothing uploaded."; exit 1; }
+          jq -e --arg run "$RUN_ID" '.runId == $run and (.buildId | type == "string" and test("\\A[0-9a-f]{32}\\z"))' "$ok/display-index.json" >/dev/null || { echo "::error::the approved index does not name run $RUN_ID with a build id; nothing uploaded."; exit 1; }
+          build="$(jq -r .buildId "$ok/display-index.json")"
+          member="^[a-z]+-[a-z0-9]{1,8}-([a-z0-9_]{1,40})-$build[.-]"
+          # (a) the published index of this run and its manifests, kept (absent: empty with exit 0, or exit 3 or 4)
+          was=""; printf '%s\n' display-index.json > "$pub/keep.txt"
+          code=0; rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" > "$pub/display-index.json" || code=$?
+          if [ ! -s "$pub/display-index.json" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then
+            rm -f "$pub/display-index.json"
+          elif [ "$code" != 0 ]; then
+            echo "::error::the published display index of run $RUN_ID could not be read (rclone exit $code); nothing changed."; exit 1
+          fi
+          # (b0) the published index already carries this build id: nothing to do, nothing changed
+          if [ -s "$pub/display-index.json" ] && [ "$(jq -r .buildId "$pub/display-index.json" 2>/dev/null || true)" = "$build" ]; then
+            echo "::notice::Staging already has exactly this member display of run $RUN_ID (build $build); nothing uploaded or removed."; exit 0
+          fi
+          if [ ! -s "$pub/record-members.txt" ] || [ ! -s "$ok/approved.txt" ]; then
+            code=0
+            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$RUN_ID/members/display" --include /display-index.json 2>/dev/null || code=$?
+            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$RUN_ID/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' 2>/dev/null || code=$?
+            [[ "$code" =~ ^(0|3)$ ]] || { echo "::error::the member display of run $RUN_ID could not be removed whole (rclone exit $code)."; exit 1; }
+            echo "::notice::The record names no member, or no file was approved: nothing uploaded, and run $RUN_ID has no member display on staging."
+            exit 0
+          fi
+          # (age) a run more than 48 h past its 00 UTC is not uploaded; nothing changed
+          now="$(date -u +%s)"
+          jq -n -e --arg r "$RUN_ID" --argjson now "$now" '$now - ("\($r[0:4])-\($r[4:6])-\($r[6:8])T00:00:00Z" | fromdateiso8601) <= 172800' >/dev/null || { echo "::notice::Run $RUN_ID is more than 48 h old; its member display is not uploaded (nothing changed)."; exit 0; }
+          if [ -s "$pub/display-index.json" ]; then
+            jq -e --arg run "$RUN_ID" '.runId == $run and (.buildId | type == "string" and test("\\A[0-9a-f]{32}\\z")) and (.members | type == "array")
+              and all(.members[]; (.id | type == "string" and test("\\A[a-z0-9_]{1,40}\\z")) and (.region | type == "string" and test("\\A[a-z0-9]{1,8}\\z")))' "$pub/display-index.json" >/dev/null || { echo "::error::the published display index of run $RUN_ID is not one of this run; nothing changed."; exit 1; }
+            was="$(jq -r .buildId "$pub/display-index.json")"
+            jq -r '.members[] | .series.key, .map.manifest.key, .map.mask.key' "$pub/display-index.json" >> "$pub/keep.txt"
+            for name in $(jq -r '.members[].map.manifest.key' "$pub/display-index.json"); do
+              [[ "$name" =~ $p2 ]] || { echo "::error::the published display index of run $RUN_ID names a manifest outside the format; nothing changed."; exit 1; }
+              code=0; rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/$name" > "$pub/$name" || code=$?
+              if [ ! -s "$pub/$name" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then rm -f "$pub/$name"; continue; fi
+              test "$code" = 0 || { echo "::error::$name of the published display of run $RUN_ID could not be read (rclone exit $code); nothing changed."; exit 1; }
+              jq -r '.variables.mask.file, (.variables.temp.file as $f | .frames[].i | ("00\(.)" | .[-3:]) as $i | $f | sub("\\{i\\}"; $i))' "$pub/$name" >> "$pub/keep.txt" || { echo "::error::$name of the published display of run $RUN_ID is not a manifest; nothing changed."; exit 1; }
+            done
+            # (b) may-publish: every (member, region) the published index shows is in the new one
+            lost="$(jq -r --slurpfile new "$ok/display-index.json" '[.members[] | "\(.region)/\(.id)"] - [$new[0].members[] | "\(.region)/\(.id)"] | unique | join(" ")' "$pub/display-index.json")"
+            if [ -n "$lost" ]; then
+              echo "::notice::The new member display of run $RUN_ID does not show $lost, which the published one shows; the published one stays (nothing changed)."
+              late="$(jq -r '[(.absent // [])[] | select(.why == "no-samples" or .why == "refused" or .why == "time") | "\(.region)/\(.id) (\(.why))"] | join(" ")' "$pub/display-index.json")"
+              if [ -n "$late" ]; then echo "::notice::needs-build (member display of run $RUN_ID): $late could come at a later slot; the display never makes this job pull the learned state or build the layer again."; fi
+              exit 0
+            fi
+          fi
+          # (c) each approved name again: one of the format's kinds, of this build, of a member the record names, a plain file
+          for name in $(cat "$ok/approved.txt"); do
+            [[ "$name" =~ $p1 || "$name" =~ $p2 ]] || { echo "::error::an approved name is outside the format; nothing uploaded."; exit 1; }
+            [[ "$name" =~ $member ]] || { echo "::error::$name is not of build $build; nothing uploaded."; exit 1; }
+            grep -qxF "${BASH_REMATCH[1]}" "$pub/record-members.txt" || { echo "::error::$name is of member ${BASH_REMATCH[1]}, which the record does not name; nothing uploaded."; exit 1; }
+            { test -f "$out/$name" && ! test -L "$out/$name"; } || { echo "::error::$name is not a plain file on the runner; nothing uploaded."; exit 1; }
+          done
+          # (d) the files of the new build (names carry the build, so nothing published is overwritten by other bytes)
+          for name in $(cat "$ok/approved.txt"); do
+            rclone --s3-no-check-bucket copyto "$out/$name" "$SERVED_RUNS/$RUN_ID/members/display/$name" || rclone --s3-no-check-bucket copyto "$out/$name" "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::error::$name could not be uploaded; the published display stays as it is."; exit 1; }
+          done
+          # (e) one write of the new index over the published one, then (f) its read-back
+          rclone --s3-no-check-bucket copyto "$ok/display-index.json" "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::warning::the display index write of run $RUN_ID reported an error; it is read back."
+          got="$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" 2>/dev/null | jq -r .buildId 2>/dev/null || true)"
+          if [ "$got" != "$build" ]; then
+            echo "::error::the display index of run $RUN_ID does not read back as build $build; it is removed, and the run has no member display until the next good upload."
+            rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::error::the display index of run $RUN_ID could not be removed."
+            exit 1
+          fi
+          # (g) only now: the files that neither index names (nor their manifests), and never one of the replaced build
+          cat "$ok/approved.txt" >> "$pub/keep.txt"
+          removed=0; code=0; there="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/")" || code=$?
+          if [ "$code" != 0 ]; then
+            echo "::warning::the display folder of run $RUN_ID could not be listed (rclone exit $code); no older display file is removed this time."
+          else
+            for name in $(grep -E '^(series|manifest|mask|frame)-' <<<"$there" || true); do
+              [[ "$name" =~ $p1 || "$name" =~ $p2 ]] || continue
+              grep -qxF "$name" "$pub/keep.txt" && continue
+              if [ -n "$was" ] && [[ "$name" == *"-$was."* || "$name" == *"-$was-"* ]]; then continue; fi
+              rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::warning::$name could not be removed; a later upload tries again."; continue; }
+              removed=$((removed + 1))
+            done
+          fi
+          late="$(jq -r '[(.absent // [])[] | select(.why == "no-samples" or .why == "refused" or .why == "time") | "\(.region)/\(.id) (\(.why))"] | join(" ")' "$ok/display-index.json")"
+          if [ -n "$late" ]; then echo "::notice::needs-build (member display of run $RUN_ID): $late could come at a later slot; the display never makes this job pull the learned state or build the layer again."; fi
+          echo "::notice::Staging now has the member display of run $RUN_ID ($(jq '.members | length' "$ok/display-index.json") shown, $(grep -c . "$ok/approved.txt") files; $removed older files removed)."
       # The live site's extra models (owner's separate production switch). It asks nothing of the steps above, so it
       # also runs when the layer was served at an earlier slot (nothing left to do) or a step above failed: the live
       # index can move at a later slot, and serve always ends before this job starts. Not ready yet (no live index, it
