@@ -19,7 +19,10 @@ const EXPORT = 'Export the member display (display switch only; atmos code, no k
 const CLEANUP = 'Remove the samples from the runner (always, after the member display export)';
 const CHECK = 'Check the member display against the staging record (no key here)';
 const UPLOAD = 'Upload the member display to staging (display switch only; the approved files, then the index, read back)';
-const PURGE = 'Withdraw every member display from staging (display switch off)';
+// one withdrawal per job; the members job's also withdraws for a record that names no member
+const PURGE_OF = {serve: 'Withdraw every member display from staging (display switch off)',
+  members: 'Withdraw every member display from staging (display switch off, or a record that names no member)'};
+const purge = (runner, job, {steps = {start: {outcome: 'success'}}, ...rest} = {}) => runner.step(job, PURGE_OF[job], {steps, ...rest});
 const LIVE = 'Live members index (live members switch only; checks, then a byte copy of the staging members index)';
 const WITHDRAW = 'Withdraw every live members index (any of the four switches it needs is off)';
 const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
@@ -223,12 +226,17 @@ test('switch unset: the three steps never run, the daily step removes the sample
     const done = display(runner, build(), {vars});
     for (const key of ['display_export', 'display_check', 'display_upload']) assert.equal(done[key].ran, false, `${key} ran with ${JSON.stringify(value)}`);
     assert.equal(done.cleanup.ran, true);
-    for (const job of ['members', 'serve']) assert.equal(runner.step(job, PURGE, {vars}).ran, true, `${job} purge with ${JSON.stringify(value)}`);
+    for (const job of ['members', 'serve']) assert.equal(purge(runner, job, {vars}).ran, true, `${job} purge with ${JSON.stringify(value)}`);
     // forced, each display step stops at its first line
     for (const name of [EXPORT, CHECK, UPLOAD]) { const forced = runner.step('members', name, {vars, steps: BUILT, force: true}); assert.equal(forced.code, 1); assert.deepEqual(forced.calls, []); }
   }
   const runner = new Runner(t);
-  for (const job of ['members', 'serve']) assert.equal(runner.step(job, PURGE).ran, false, 'switch on: no purge');
+  // switch on: no purge in serve; the members job's runs, and with a record that names members changes nothing
+  runner.layer(); runner.publish(build({members: TWO})); const kept = runner.snapshot();
+  assert.equal(purge(runner, 'serve').ran, false, 'switch on: no purge in serve');
+  const on = purge(runner, 'members'); assert.equal(on.code, 0, on.log); assert.deepEqual(on.calls, []); assert.deepEqual(runner.snapshot(), kept);
+  // the members job's withdrawal needs the first step's checks (main, the keys)
+  assert.equal(purge(runner, 'members', {vars: {...ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ''}, steps: {start: {outcome: 'failure'}}}).ran, false);
   // the layer's own switch off: the display steps do not run either (the existing purge takes the whole members folders)
   const layerOff = {...ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''};
   const done = display(runner, build(), {vars: layerOff});
@@ -420,22 +428,53 @@ test('needs-build is a notice only: it never asks for the learned state or a lay
   assert.match(daily.run, /if \[ "\$LAYER" != true \]; then args\+=\(--no-layer\)/);
 });
 
-test('an empty record, or an empty approved list, uploads nothing and removes this run\'s display only', t => {
-  for (const [record, members, absent] of [[[], [], []], [['dwd_icon_d2'], [], [{id: 'dwd_icon_d2', region: 'eu', why: 'time'}]]]) {
-    const runner = new Runner(t, {record}); runner.layer(); runner.layer(YESTERDAY);
-    runner.publish(build({members: TWO, salt: 'published'})); const other = build({run: YESTERDAY, members: TWO}); runner.publish(other, YESTERDAY);
-    // decoys inside display/ that are not display files stay too
-    runner.put(`runs/${RUN}/members/display/layer-eu.bin`, 'decoy'); runner.put(`runs/${RUN}/members/display/members-index.json`, 'decoy');
-    runner.local(build({members, absent}));
+test('an empty record withdraws the member display of every run (one purge, the switch-off one); the upload writes nothing', t => {
+  for (const missing of [0, 3]) {
+    const runner = new Runner(t, {record: [], missing}); runner.layer(); runner.layer(YESTERDAY);
+    runner.publish(build({members: TWO, salt: 'published'})); runner.publish(build({run: YESTERDAY, members: TWO}), YESTERDAY);
+    const decoys = ['layer-eu.bin', 'members-index.json', 'live-members-index.json', 'tile-1-1.bin.gz', 'index.json', 'series-eu-x.bin.part', 'sub/series-eu-dwd_icon_d2-' + 'a'.repeat(32) + '.bin'];
+    for (const run of [RUN, YESTERDAY]) for (const name of decoys) runner.put(`runs/${run}/members/display/${name}`, 'decoy');
+    const before = runner.snapshot();
+    const done = purge(runner, 'members');
+    assert.equal(done.code, 0, done.log); assert.match(done.log, /::notice::The staging display record names no member: the member display of every run is withdrawn/);
+    const gone = Object.keys(before).filter(name => !existsSync(runner.path(name)));
+    for (const name of gone) assert.match(name, /^runs\/\d{10}\/members\/display\/(?:display-index\.json|series-[^/]*\.bin|manifest-[^/]*\.json|mask-[^/]*\.png|frame-[^/]*\.png)$/, name);
+    for (const run of [RUN, YESTERDAY]) {
+      assert.deepEqual(displayOf(runner, run), [...decoys].sort(), `every display file of ${run} went, the decoys stay`);
+      assert.match(done.log, new RegExp(`withdrawn: member display of run ${run}`));
+      for (const name of ['layer-eu.bin', 'layer-na.bin', 'members-index.json', 'live-members-index.json']) assert.ok(existsSync(runner.path(`runs/${run}/members/${name}`)));
+      assert.ok(existsSync(runner.path(`runs/${run}/tile-1-1.bin.gz`)));
+    }
+    assert.ok(existsSync(runner.path('index.json'))); assert.ok(existsSync(runner.path('live-index.json')));
+    // the upload, later in the same job, writes nothing for an empty record
+    runner.local(build({members: []}));
     const check = runner.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
-    assert.equal(check.code, 0, check.log); assert.equal(readFileSync(join(runner.temp, 'members/display-approved/approved.txt'), 'utf8'), '');
-    const done = runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}});
-    assert.equal(done.code, 0, done.log); assert.match(done.log, /nothing uploaded, and run 2026121400 has no member display on staging/);
-    assert.equal(done.writes.filter(line => line.startsWith('copyto')).length, 0);
-    assert.deepEqual(displayOf(runner), ['layer-eu.bin', 'members-index.json'], 'only the display files of this run went');
-    assert.deepEqual(displayOf(runner, YESTERDAY), Object.keys(other.files).sort(), 'another run keeps its display');
-    for (const name of ['layer-eu.bin', 'members-index.json', 'live-members-index.json']) assert.ok(existsSync(runner.path(`runs/${RUN}/members/${name}`)));
+    assert.equal(check.code, 0, check.log);
+    const after = runner.snapshot(), upload = runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}});
+    assert.equal(upload.code, 0, upload.log); assert.match(upload.log, /The record names no member: nothing uploaded/);
+    assert.deepEqual(upload.writes, []); assert.deepEqual(runner.snapshot(), after);
   }
+  // a record that cannot be read: a warning, nothing removed
+  const unread = new Runner(t); unread.publish(build({members: TWO})); writeFileSync(join(unread.temp, 'ops/fusion/members-display-staging.v1.json'), '{');
+  const kept = unread.snapshot(), warned = purge(unread, 'members');
+  assert.equal(warned.code, 0); assert.match(warned.log, /::warning::the staging display record could not be read/); assert.deepEqual(warned.calls, []); assert.deepEqual(unread.snapshot(), kept);
+});
+
+test('an empty approved list with a record that names members uploads nothing and removes this run\'s display only', t => {
+  const runner = new Runner(t, {record: ['dwd_icon_d2']}); runner.layer(); runner.layer(YESTERDAY);
+  runner.publish(build({members: TWO, salt: 'published'})); const other = build({run: YESTERDAY, members: TWO}); runner.publish(other, YESTERDAY);
+  runner.put(`runs/${RUN}/members/display/layer-eu.bin`, 'decoy'); runner.put(`runs/${RUN}/members/display/members-index.json`, 'decoy');
+  runner.local(build({members: [], absent: [{id: 'dwd_icon_d2', region: 'eu', why: 'time'}]}));
+  const check = runner.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
+  assert.equal(check.code, 0, check.log); assert.equal(readFileSync(join(runner.temp, 'members/display-approved/approved.txt'), 'utf8'), '');
+  const done = runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}});
+  assert.equal(done.code, 0, done.log); assert.match(done.log, /nothing uploaded, and run 2026121400 has no member display on staging/);
+  assert.equal(done.writes.filter(line => line.startsWith('copyto')).length, 0);
+  assert.deepEqual(displayOf(runner), ['layer-eu.bin', 'members-index.json'], 'only the display files of this run went');
+  assert.deepEqual(displayOf(runner, YESTERDAY), Object.keys(other.files).sort(), 'another run keeps its display');
+  for (const name of ['layer-eu.bin', 'members-index.json', 'live-members-index.json']) assert.ok(existsSync(runner.path(`runs/${RUN}/members/${name}`)));
+  // and the withdrawal step leaves every display alone: the record names a member
+  const kept = runner.snapshot(), quiet = purge(runner, 'members'); assert.deepEqual(quiet.calls, []); assert.deepEqual(runner.snapshot(), kept);
 });
 
 test('the upload checks each approved name again against the patterns, the build and the record', t => {
@@ -480,7 +519,7 @@ test('the purge filters cannot match the layer, its indexes, tiles or the tables
     for (const name of keep) runner.put(`runs/${RUN}/members/display/${name}`, 'decoy');
     runner.put(`runs/${OLDEST}/tile-1-1.bin.gz`, 'tile of a run without members');
     const before = runner.snapshot(), vars = {...ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ''};
-    const done = runner.step(job, PURGE, {vars});
+    const done = purge(runner, job, {vars});
     assert.equal(done.code, 0, done.log);
     const gone = Object.keys(before).filter(name => !existsSync(runner.path(name)));
     assert.ok(gone.length > 0);
@@ -494,10 +533,10 @@ test('the purge filters cannot match the layer, its indexes, tiles or the tables
     assert.deepEqual(removals.map(line => line.includes('--include /display-index.json')), [true, false, true, false]);
     assert.match(done.log, /withdrawn: member display of run 2026121400/);
     // the next run changes nothing more
-    const after = runner.snapshot(); assert.equal(runner.step(job, PURGE, {vars}).code, 0); assert.deepEqual(runner.snapshot(), after);
+    const after = runner.snapshot(); assert.equal(purge(runner, job, {vars}).code, 0); assert.deepEqual(runner.snapshot(), after);
     // a removal that fails is a warning, never a failure of the job
     const failing = new Runner(t); failing.publish(build({members: TWO}));
-    const warned = failing.step(job, PURGE, {vars, fail: '^--s3-no-check-bucket delete '});
+    const warned = purge(failing, job, {vars, fail: '^--s3-no-check-bucket delete '});
     assert.equal(warned.code, 0); assert.match(warned.log, /::warning::the member display of run 2026121400 was not withdrawn whole/);
   }
 });

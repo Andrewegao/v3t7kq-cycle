@@ -363,7 +363,7 @@ for (const workflowName of workflowNames) {
       const membersStagingSteps = membersJob.split(/^    steps:\n/m)[1].split(/^      - /m).filter(step => /secrets\.R2_/.test(step));
       assert.deepEqual(membersStagingSteps.map(step => step.split('\n')[0]), [
         'name: Withdraw every members layer from staging (publish switch off)',
-        'name: Withdraw every member display from staging (display switch off)',
+        'name: Withdraw every member display from staging (display switch off, or a record that names no member)',
         'name: Does staging already have this run\'s layer (only with the publish switch on)',
         'name: Serve the members layer to staging (owner\'s publish switch only)',
         'name: Upload the member display to staging (display switch only; the approved files, then the index, read back)',
@@ -371,6 +371,12 @@ for (const workflowName of workflowNames) {
         'name: Withdraw every live members index (any of the four switches it needs is off)']);
       for (const step of membersStagingSteps) assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE/);
       assert.match(membersStagingSteps[0], /^        if: \$\{\{ vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' \}\}$/m);
+      // the one member display withdrawal of this job: switch off, or (switch on) a valid record that names no member
+      assert.ok(membersStagingSteps[1].includes("\n        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}\n"));
+      assert.ok(membersStagingSteps[1].includes(`\n        run: |\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1 ]; then\n            test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n`));
+      assert.ok(membersStagingSteps[1].includes("\n            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0\n"));
+      assert.ok(membersJob.indexOf('\n      - name: Verify a clean atmos checkout that carries the members job\n') < membersJob.indexOf('\n      - name: Withdraw every member display from staging ('), 'it reads the checked-out record');
+      assert.equal(membersJob.split('--include /display-index.json').length - 1, 2, 'one purge of every run, one of this run (empty approved list)');
       assert.match(membersStagingSteps[2], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
       assert.match(membersStagingSteps[3], /^        if: \$\{\{ steps\.served\.outputs\.publish == 'true' && /m);
       assert.match(membersStagingSteps[3], /^          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1$/m);

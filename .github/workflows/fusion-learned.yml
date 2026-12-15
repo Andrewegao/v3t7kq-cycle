@@ -1080,24 +1080,6 @@ jobs:
       # The member display's own withdrawal (also done by the serve job): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off,
       # every runs/<run>/members/display/ goes. Only below display/, only names of the display's own kinds (anchored, not
       # recursive): the index first, then its files. Never a failure of the job: a removal that fails is a warning.
-      - name: Withdraw every member display from staging (display switch off)
-        if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}
-        env:
-          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
-        run: |
-          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1
-          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: member displays on staging not checked"; exit 0; fi
-          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
-          for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
-            code=0; held="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?
-            if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
-            code=0
-            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
-            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
-            if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
-          done
       - name: Checkout atmos (private, read-only deploy key)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -1118,6 +1100,32 @@ jobs:
           echo "Atmos source: \`$(git rev-parse HEAD)\`, members run $RUN_ID" >> "$GITHUB_STEP_SUMMARY"
       # The day's shadow issue first (the design's order: members work only after the issue is stored). Counted
       # by the store module on the LEARNED prefix's counter (its only write there), as the run job does.
+      # One withdrawal of the member display for both reasons: the display switch off, or (switch on) a staging record that
+      # names no member, which means no model may be shown at all (atmos docs/FUSION_MEMBERS_DISPLAY.md section 1a). It
+      # reads the record of the checked-out atmos commit, so it sits after the checkout; it needs the first step's checks.
+      - name: Withdraw every member display from staging (display switch off, or a record that names no member)
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1 ]; then
+            test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1
+            jq -e '.schemaVersion == 1 and .target == "staging" and (.members | type == "array")' ops/fusion/members-display-staging.v1.json >/dev/null 2>&1 || { echo "::warning::the staging display record could not be read; the member displays on staging are left as they are."; exit 0; }
+            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0
+            echo "::notice::The staging display record names no member: the member display of every run is withdrawn."
+          fi
+          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: member displays on staging not checked"; exit 0; fi
+          test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
+          for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            code=0; held="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?
+            if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
+            code=0
+            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
+            rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
+            if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
+          done
       - name: Go on only when this run's shadow issue is stored (counted by the store module)
         id: issued
         if: ${{ steps.code.outputs.present == 'true' }}
@@ -1493,8 +1501,9 @@ jobs:
       # record; (d) upload the files (each tried twice); (e) one write of the new index over the old one, never removing
       # it first (every file name carries its build, so the old index stays valid meanwhile); (f) read it back: another
       # build id removes the index (fail closed); (g) only then remove the files neither the new nor the replaced index
-      # (or their manifests) names. An empty record or an empty approved list uploads nothing and removes this run's
-      # display. needs-build is a notice only.
+      # (or their manifests) names. An empty record uploads nothing (the withdrawal step after the checkout removes the
+      # display of every run); an empty approved list uploads nothing and removes this run's display. needs-build is a
+      # notice only.
       - name: Upload the member display to staging (display switch only; the approved files, then the index, read back)
         id: display_upload
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && steps.display_check.outcome == 'success' }}
@@ -1532,12 +1541,15 @@ jobs:
           if [ -s "$pub/display-index.json" ] && [ "$(jq -r .buildId "$pub/display-index.json" 2>/dev/null || true)" = "$build" ]; then
             echo "::notice::Staging already has exactly this member display of run $RUN_ID (build $build); nothing uploaded or removed."; exit 0
           fi
-          if [ ! -s "$pub/record-members.txt" ] || [ ! -s "$ok/approved.txt" ]; then
+          if [ ! -s "$pub/record-members.txt" ]; then
+            echo "::notice::The record names no member: nothing uploaded; the withdrawal step removes the member display of every run."; exit 0
+          fi
+          if [ ! -s "$ok/approved.txt" ]; then
             code=0
             rclone --s3-no-check-bucket delete "$SERVED_RUNS/$RUN_ID/members/display" --include /display-index.json 2>/dev/null || code=$?
             rclone --s3-no-check-bucket delete "$SERVED_RUNS/$RUN_ID/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' 2>/dev/null || code=$?
             [[ "$code" =~ ^(0|3)$ ]] || { echo "::error::the member display of run $RUN_ID could not be removed whole (rclone exit $code)."; exit 1; }
-            echo "::notice::The record names no member, or no file was approved: nothing uploaded, and run $RUN_ID has no member display on staging."
+            echo "::notice::No file of run $RUN_ID was approved: nothing uploaded, and run $RUN_ID has no member display on staging."
             exit 0
           fi
           # (age) a run more than 48 h past its 00 UTC is not uploaded; nothing changed
