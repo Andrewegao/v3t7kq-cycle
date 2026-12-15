@@ -138,6 +138,7 @@ class Runner {
     for (const dir of [this.temp, this.bucket, this.bin]) mkdirSync(dir);
     writeFileSync(join(this.bin, 'rclone'), FAKE, {mode: 0o755});
     // the clock the upload's age stop reads: FAKE_NOW seconds for `date -u +%s`, the real date otherwise
+    writeFileSync(join(this.bin, 'timeout'), '#!/bin/bash\nshift\nif [ -n "${FAKE_TIMEOUT_FAIL:-}" ] && [[ "$*" =~ $FAKE_TIMEOUT_FAIL ]]; then exit 124; fi\nexec "$@"\n', {mode: 0o755});
     writeFileSync(join(this.bin, 'date'), '#!/bin/bash\nif [ -n "${FAKE_NOW:-}" ] && [ "$*" = "-u +%s" ]; then echo "$FAKE_NOW"; else exec /bin/date "$@"; fi\n', {mode: 0o755});
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755});
@@ -172,7 +173,7 @@ class Runner {
     for (const [name, bytes] of Object.entries(display.files)) writeFileSync(join(dir, name), bytes); return dir; }
   local(display) { const dir = join(this.temp, 'members/display'); rmSync(dir, {recursive: true, force: true}); mkdirSync(dir, {recursive: true});
     for (const [name, bytes] of Object.entries(display.files)) writeFileSync(join(dir, name), bytes); return dir; }
-  step(job, name, {vars = ON, env = {}, steps = {}, success = true, force = false, fail = '', spoil = '', readback = '', now = String(Date.UTC(2026, 11, 14, 10, 20) / 1000), exportFrom = '', exportCode = ''} = {}) {
+  step(job, name, {vars = ON, env = {}, steps = {}, success = true, force = false, fail = '', hang = '', spoil = '', readback = '', now = String(Date.UTC(2026, 11, 14, 10, 20) / 1000), exportFrom = '', exportCode = ''} = {}) {
     const step = jobs[job].steps.find(entry => entry.name === name);
     assert.ok(step, `${job}: ${name}`);
     const fill = value => String(value).replace(/\$\{\{ (.*?) \}\}/g, (_, expression) => evaluate(expression, {vars, steps, success}) ?? '');
@@ -184,7 +185,7 @@ class Runner {
     const filled = Object.fromEntries(Object.entries({...jobs[job].env, ...step.env}).map(([key, value]) => [key, fill(value)]));
     const done = spawnSync('/bin/bash', ['-e', '-c', step.run], {encoding: 'utf8', cwd: this.temp, env: {...GIT_ENV, ...filled, RUN_ID: RUN, RUN_DATE: '2026-12-14',
       GITHUB_WORKSPACE: this.temp, RUNNER_TEMP: this.temp, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(this.root, 'summary'), HOME: this.root,
-      PATH: `${this.bin}:${process.env.PATH}`, FAKE_STORE: this.bucket, FAKE_LOG: log, FAKE_MISSING: String(this.missing), FAKE_FAIL: fail, FAKE_SPOIL: spoil, FAKE_READBACK: readback, FAKE_NOW: now,
+      PATH: `${this.bin}:${process.env.PATH}`, FAKE_STORE: this.bucket, FAKE_LOG: log, FAKE_MISSING: String(this.missing), FAKE_FAIL: fail, FAKE_SPOIL: spoil, FAKE_READBACK: readback, FAKE_NOW: now, FAKE_TIMEOUT_FAIL: hang,
       FAKE_INDEX: `${PREFIX}/runs/${RUN}/members/display/display-index.json`, FAKE_EXPORT_FROM: exportFrom, FAKE_EXPORT_CODE: exportCode, ...env}});
     const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => line.replace('--s3-no-check-bucket ', '').replaceAll(`weatherx:${PREFIX}/`, ''));
     const calls = lines.filter(line => !line.startsWith('state '));
@@ -272,6 +273,18 @@ test('a layer not built in this run gives no export: no layer wanted, the learne
   }
 });
 
+test('an empty record in the commit: no export (a notice, no index output); the samples still leave right after', t => {
+  const runner = new Runner(t, {record: []}), dir = work(runner);
+  const done = display(runner, build({members: []}));
+  assert.equal(done.display_export.code, 0, done.display_export.log); assert.match(done.display_export.log, /::notice::The staging display record names no member; no member display is exported/);
+  assert.deepEqual(done.display_export.calls, []); assert.equal(done.display_export.outputs.index, undefined);
+  assert.equal(done.cleanup.ran, true); assert.equal(existsSync(dir), false); assert.equal(done.display_check.ran, false); assert.equal(done.display_upload.ran, false);
+  // the working tree does not count: a record emptied only there still exports
+  const tree = new Runner(t); work(tree); tree.record([], {commit: false});
+  const exported = display(tree, build({members: TWO}));
+  assert.equal(exported.display_export.calls.length, 1); assert.equal(exported.display_export.outputs.index, 'true');
+});
+
 test('with the layer built and both switches on, the exporter gets the run, the samples, the record and a sibling folder', t => {
   const runner = new Runner(t); work(runner);
   const made = build({members: TWO}), done = display(runner, made);
@@ -300,6 +313,8 @@ test('with the layer built and both switches on, the exporter gets the run, the 
 test('the check refuses each of: a foreign member id in the index, in a file name, wrong bytes, wrong hash, an unnamed file, another run, a name outside the patterns', t => {
   const cases = {
     'foreign id in the index': [made => { Object.assign(made, build({members: [...TWO, {id: 'knmi_harmonie_arome_europe', region: 'eu', frames: 1}]})); }, /the index names member\(s\) the record does not: knmi_harmonie_arome_europe/],
+    'an absent region outside the pattern': [made => { made.index.absent = [{id: 'dwd_icon_d2', region: 'EU;x', why: 'time'}]; }, /an entry of the index does not have the format/],
+    'an absent reason outside the set': [made => { made.index.absent = [{id: 'dwd_icon_d2', region: 'eu', why: 'gone'}]; }, /an entry of the index does not have the format/],
     'foreign id in absent': [made => { made.index.absent = [{id: 'knmi_harmonie_arome_europe', region: 'eu', why: 'time'}]; }, /the index names member\(s\) the record does not: knmi_harmonie_arome_europe/],
     'foreign id in a file name': [made => { made.files[`mask-eu-knmi_harmonie_arome_europe-${made.build}.png`] = Buffer.from('x'); }, /a file of member knmi_harmonie_arome_europe, which the record does not name/],
     'wrong bytes': [made => { const key = made.index.members[0].series.key; made.files[key] = Buffer.concat([made.files[key], Buffer.from('x')]); }, /series-.* does not have the bytes the index or its manifest states/],
@@ -460,21 +475,23 @@ test('an empty record withdraws the member display of every run (one purge, the 
   assert.equal(warned.code, 0); assert.match(warned.log, /::warning::the staging display record could not be read/); assert.deepEqual(warned.calls, []); assert.deepEqual(unread.snapshot(), kept);
 });
 
-test('an empty approved list with a record that names members uploads nothing and removes this run\'s display only', t => {
-  const runner = new Runner(t, {record: ['dwd_icon_d2']}); runner.layer(); runner.layer(YESTERDAY);
-  runner.publish(build({members: TWO, salt: 'published'})); const other = build({run: YESTERDAY, members: TWO}); runner.publish(other, YESTERDAY);
-  runner.put(`runs/${RUN}/members/display/layer-eu.bin`, 'decoy'); runner.put(`runs/${RUN}/members/display/members-index.json`, 'decoy');
-  runner.local(build({members: [], absent: [{id: 'dwd_icon_d2', region: 'eu', why: 'time'}]}));
+test('a build that shows no member goes through the same stops: over a published display with members it changes nothing', t => {
+  const runner = new Runner(t, {record: ['dwd_icon_d2', 'ncep_rrfs_conus']}); runner.layer(); runner.layer(YESTERDAY);
+  runner.publish(build({members: TWO, salt: 'published'})); runner.publish(build({run: YESTERDAY, members: TWO}), YESTERDAY);
+  runner.local(build({members: [], absent: [{id: 'dwd_icon_d2', region: 'eu', why: 'time'}, {id: 'ncep_rrfs_conus', region: 'na', why: 'no-samples'}]}));
   const check = runner.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
   assert.equal(check.code, 0, check.log); assert.equal(readFileSync(join(runner.temp, 'members/display-approved/approved.txt'), 'utf8'), '');
-  const done = runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}});
-  assert.equal(done.code, 0, done.log); assert.match(done.log, /nothing uploaded, and run 2026121400 has no member display on staging/);
-  assert.equal(done.writes.filter(line => line.startsWith('copyto')).length, 0);
-  assert.deepEqual(displayOf(runner), ['layer-eu.bin', 'members-index.json'], 'only the display files of this run went');
-  assert.deepEqual(displayOf(runner, YESTERDAY), Object.keys(other.files).sort(), 'another run keeps its display');
-  for (const name of ['layer-eu.bin', 'members-index.json', 'live-members-index.json']) assert.ok(existsSync(runner.path(`runs/${RUN}/members/${name}`)));
-  // and the withdrawal step leaves every display alone: the record names a member
-  const kept = runner.snapshot(), quiet = purge(runner, 'members'); assert.deepEqual(quiet.calls, []); assert.deepEqual(runner.snapshot(), kept);
+  const before = runner.snapshot(), done = runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}});
+  assert.equal(done.code, 0, done.log); assert.match(done.log, /does not show eu\/dwd_icon_d2 na\/ncep_rrfs_conus, which the published one shows/);
+  assert.deepEqual(done.writes, [], 'zero writes, zero deletes'); assert.deepEqual(runner.snapshot(), before);
+  // the withdrawal leaves it alone too: the record names members
+  const quiet = purge(runner, 'members'); assert.deepEqual(quiet.calls, []); assert.deepEqual(runner.snapshot(), before);
+  // nothing published: such an index may be written (atmos docs: a run with no published index may always publish); no file
+  const empty = new Runner(t); const made = build({members: [], absent: [{id: 'dwd_icon_d2', region: 'eu', why: 'time'}]}); empty.local(made);
+  const emptyCheck = empty.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
+  const written = empty.step('members', UPLOAD, {steps: {display_check: outcome(emptyCheck)}});
+  assert.equal(written.code, 0, written.log); assert.deepEqual(displayOf(empty), ['display-index.json']);
+  assert.deepEqual(written.writes.filter(line => !line.startsWith('copyto')), []);
 });
 
 test('the upload checks each approved name again against the patterns, the build and the record', t => {
@@ -541,6 +558,31 @@ test('the purge filters cannot match the layer, its indexes, tiles or the tables
   }
 });
 
+// the job's status after a step, as GitHub keeps it: a failed step marks the job failed unless it continues on error
+const jobSuccess = (job, name, result) => !result.ran || result.code === 0 || jobs[job].steps.find(entry => entry.name === name)['continue-on-error'] === true;
+test('a failing members-job withdrawal never costs the ingest: a warning when the store fails, and the steps after it run', t => {
+  const vars = {...ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ''}, ISSUED = "Go on only when this run's shadow issue is stored (counted by the store module)";
+  for (const job of ['members', 'serve']) {
+    // the run listing fails (an error, or the 60 s bound): a warning, nothing removed
+    for (const fake of [{fail: '^--s3-no-check-bucket lsf --dirs-only '}, {hang: 'lsf --dirs-only'}]) {
+      const runner = new Runner(t); runner.publish(build({members: TWO})); const before = runner.snapshot();
+      const done = purge(runner, job, {vars, ...fake});
+      assert.equal(done.code, 0, done.log); assert.match(done.log, /::warning::the runs on staging could not be listed \(rclone exit (?:1|124)\)/);
+      assert.deepEqual(runner.snapshot(), before);
+    }
+    // a removal that ends at its bound: a warning
+    const slow = new Runner(t); slow.publish(build({members: TWO}));
+    const late = purge(slow, job, {vars, hang: ' delete '}); assert.equal(late.code, 0); assert.match(late.log, /was not withdrawn whole \(rclone exit 124\)/);
+  }
+  // a hard failure of the step (here: a staging place it refuses): the job stays successful, the shadow issue step still runs
+  const runner = new Runner(t);
+  const failed = purge(runner, 'members', {vars, env: {SERVED_RUNS: 'weatherx:elsewhere/runs'}});
+  assert.notEqual(failed.code, 0);
+  const success = jobSuccess('members', PURGE_OF.members, failed);
+  assert.equal(success, true, 'continue-on-error');
+  assert.equal(runner.step('members', ISSUED, {steps: {code: {outputs: {present: 'true'}}}, success, force: false}).ran, true);
+});
+
 test('the display steps never fail the job or stop the !cancelled() steps after them', t => {
   for (const step of jobs.members.steps.filter(entry => ['display_export', 'display_check', 'display_upload'].includes(entry.id))) {
     assert.equal(step['continue-on-error'], true, step.id);
@@ -556,7 +598,7 @@ test('the display steps never fail the job or stop the !cancelled() steps after 
     assert.equal(runner.step('members', LIVE, {steps, success: true}).ran, true);
     assert.equal(runner.step('members', WITHDRAW, {vars, steps, success: true}).ran, true);
   }
-  // the caps: 121 minutes of capped steps inside the job's 125
-  assert.equal(jobs.members['timeout-minutes'], 125);
+  // the caps: 121 minutes of capped steps inside the job's 130 (9 minutes of margin)
+  assert.equal(jobs.members['timeout-minutes'], 130);
   assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 121);
 });
