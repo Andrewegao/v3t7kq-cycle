@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {ACCOUNT_CORE_PROFILE,ACCOUNT_APPROVAL,CORE_RELEASE_REQUEST,MEMBER_DISPLAY_REQUEST,MEMBER_DISPLAY_PROFILE,
-  RELEASE_PROFILES,STAGING_ORIGIN_SECRET,memberDisplayProfile,profileFor,validateProfile,resolveSelectionRequest,
+  RELEASE_PROFILES,STAGING_ORIGIN_SECRET,STAGING_SWITCHES,STAGING_SWITCH_VARIABLES,stagingSwitchesOn,memberDisplayProfile,profileFor,validateProfile,resolveSelectionRequest,
   resolveDispatchSelection,requireUiProductionProfile,requireStagingApproval,resolveWind100BuildPin,
   stagingLearnedOrigin} from '../tools/ui-staging-models.mjs';
 import {publicBuildEnvironment,receiptVerificationEnvironment,releaseProfileName,releaseGate,autoRouteSummary,
@@ -29,14 +29,17 @@ const BAD=['',' ','http://weatherx-fusion-learned-staging.example-account.worker
   'https://weatherx-fusion-learned-staging.XN--80ak6aa92e.workers.dev','https://weatherx-fusion-learned-staging.example-account.xn--workers.dev',
   'https://weatherx-fusion-learned-staging.ex\u00e4mple.workers.dev'];
 
-test('the profile is the staging account roster plus one exact marker, staging-only',()=>{
-  assert.deepEqual(MEMBER_DISPLAY_PROFILE,{...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST});
+test('the profile is the staging account roster plus one exact marker and two named switches, staging-only',()=>{
+  assert.deepEqual(MEMBER_DISPLAY_PROFILE,{...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST,
+    stagingDisasterPanel:'1',stagingStormPage:'v6'});
   assert.equal(profileFor(MEMBER_DISPLAY_REQUEST),MEMBER_DISPLAY_PROFILE);
   assert.equal(validateProfile(MEMBER_DISPLAY_PROFILE),MEMBER_DISPLAY_PROFILE);
   assert.equal(memberDisplayProfile(MEMBER_DISPLAY_PROFILE),true);
   assert.equal(memberDisplayProfile(ACCOUNT_CORE_PROFILE),false);
   for(const near of [{...MEMBER_DISPLAY_PROFILE,memberDisplay:'other'},{...MEMBER_DISPLAY_PROFILE,stagingOnly:false},
-    {...MEMBER_DISPLAY_PROFILE,account:false},{...MEMBER_DISPLAY_PROFILE,extra:true}])
+    {...MEMBER_DISPLAY_PROFILE,account:false},{...MEMBER_DISPLAY_PROFILE,extra:true},
+    {...MEMBER_DISPLAY_PROFILE,stagingStormPage:'1'},{...MEMBER_DISPLAY_PROFILE,stagingDisasterPanel:'v6'},
+    {...ACCOUNT_CORE_PROFILE,stagingStormPage:'v6'},{...ACCOUNT_CORE_PROFILE,stagingDisasterPanel:'1'}])
     assert.throws(()=>validateProfile(near),undefined,JSON.stringify(near));
   assert.equal(MEMBER_DISPLAY_PROFILE.stagingOnly,true);
   assert.equal(controlShaFor(MEMBER_DISPLAY_PROFILE),STAGING_CONTROL_SHA);
@@ -50,7 +53,8 @@ test('the build is non-public and alone gets the display and the staging tables;
   for(const [key,value] of Object.entries({ATMOS_PUBLIC_RELEASE:'0',ATMOS_STAGING_EXPERIMENT_RELEASE:'1',ATMOS_STAGING_RELEASE_ROSTER:'1',
     ATMOS_STAGING_ACCOUNT_PROFILE:'staging-account-v1',VITE_PLATFORM_ACCOUNT:'1',VITE_PLATFORM_DATA_AUTH:'public',
     VITE_MODEL_EXPANSION_QUALIFICATION:'1',ATMOS_FUSION_LEARNED_STAGING_RELEASE:'1',VITE_FUSION_LEARNED:'1',
-    VITE_FUSION_AIFS_MEMBER:'1',VITE_FUSION_LEARNED_ORIGIN:ORIGIN,VITE_MEMBER_DISPLAY:'1'}))assert.equal(env[key],value,key);
+    VITE_FUSION_AIFS_MEMBER:'1',VITE_FUSION_LEARNED_ORIGIN:ORIGIN,VITE_MEMBER_DISPLAY:'1',
+    VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'v6'}))assert.equal(env[key],value,key);
   for(const key of ['ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE','ATMOS_ROAD_PUBLIC_RELEASE',STAGING_ORIGIN_SECRET])
     assert.equal(Object.hasOwn(env,key),false,key);
   for(const missing of [undefined,null,''])
@@ -61,11 +65,12 @@ test('the build is non-public and alone gets the display and the staging tables;
   // Receipt verification (profile preflight, qualify) never needs or carries the secret, for this or any profile.
   for(const profile of [MEMBER_DISPLAY_PROFILE,...OTHERS.map(profileFor)]){
     const verify=receiptVerificationEnvironment(profile,{...SECRET,VITE_MEMBER_DISPLAY:'1'});
-    for(const key of [STAGING_ORIGIN_SECRET,'VITE_MEMBER_DISPLAY','VITE_FUSION_LEARNED_ORIGIN'])assert.equal(Object.hasOwn(verify,key),false,key);
+    for(const key of [STAGING_ORIGIN_SECRET,'VITE_MEMBER_DISPLAY','VITE_FUSION_LEARNED_ORIGIN','VITE_DISASTER_PANEL','VITE_STORM_PAGE'])
+      assert.equal(Object.hasOwn(verify,key),false,key);
   }
   // Every other profile: a secret, flag, origin or learned switch in the environment never reaches the build.
   const ambient={...SECRET,VITE_MEMBER_DISPLAY:'1',VITE_FUSION_LEARNED:'1',VITE_FUSION_LEARNED_ORIGIN:ORIGIN,
-    ATMOS_FUSION_LEARNED_STAGING_RELEASE:'1',VITE_FUSION_AIFS_MEMBER:'1'};
+    ATMOS_FUSION_LEARNED_STAGING_RELEASE:'1',VITE_FUSION_AIFS_MEMBER:'1',VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'v6'};
   for(const name of OTHERS){
     const built=publicBuildEnvironment(profileFor(name),null,ambient,ORIGIN);
     for(const key of [STAGING_ORIGIN_SECRET,...Object.keys(ambient)])assert.equal(Object.hasOwn(built,key),false,`${name} ${key}`);
@@ -105,6 +110,33 @@ test('it can never be promoted, armed or routed to the live site',()=>{
   const staging=readFileSync(new URL('../.github/workflows/ui-staging.yml',import.meta.url),'utf8');
   assert.match(staging,/^on:\n  workflow_dispatch:\n/m,'staging runs only on dispatch');
   assert.doesNotMatch(staging,/^\s+(?:push|pull_request|pull_request_target|workflow_run|schedule):/m);
+});
+
+test('the disaster panel and the storm page: each from its own field, droppable alone, and only for this profile',()=>{
+  assert.deepEqual(Object.keys(STAGING_SWITCHES),['stagingDisasterPanel','stagingStormPage']);
+  assert.deepEqual(STAGING_SWITCH_VARIABLES,['VITE_MEMBER_DISPLAY','VITE_DISASTER_PANEL','VITE_STORM_PAGE']);
+  assert.deepEqual(stagingSwitchesOn(MEMBER_DISPLAY_PROFILE),['member display','disaster panel','storm page v6']);
+  for(const name of OTHERS)assert.deepEqual(stagingSwitchesOn(profileFor(name)),[],name);
+  // Each variable comes from its own field and table row only (validateProfile admits exactly this profile, so dropping a
+  // switch is a later commit removing its field and its row together; nothing else names the variable).
+  const built=profile=>publicBuildEnvironment(profile,null,{},ORIGIN);
+  const all=built(MEMBER_DISPLAY_PROFILE);
+  for(const [field,row] of Object.entries(STAGING_SWITCHES)){
+    assert.equal(MEMBER_DISPLAY_PROFILE[field],row.value,field);assert.equal(all[row.variable],row.value,field);
+  }
+  const release=readFileSync(new URL('../tools/ui-release.mjs',import.meta.url),'utf8');
+  for(const variable of ['VITE_DISASTER_PANEL','VITE_STORM_PAGE'])assert.equal(release.includes(variable),false,`${variable} is named only in the table`);
+  // The build is the non-public staging experiment shape that Atmos's guards ask for: public markers off, experiment on.
+  assert.equal(all.ATMOS_PUBLIC_RELEASE,'0');assert.equal(all.ATMOS_STAGING_EXPERIMENT_RELEASE,'1');
+  assert.equal(Object.hasOwn(built(MEMBER_DISPLAY_PROFILE),'ATMOS_ROAD_PUBLIC_RELEASE'),false);
+  assert.equal(Object.hasOwn(publicBuildEnvironment(MEMBER_DISPLAY_PROFILE,null,{ATMOS_ROAD_PUBLIC_RELEASE:'1'},ORIGIN),'ATMOS_ROAD_PUBLIC_RELEASE'),false);
+  // Every other profile, the public ones included, never gets either switch, even from the ambient environment.
+  for(const name of [...OTHERS,...RELEASE_PROFILES]){
+    let env=null;try{env=publicBuildEnvironment(profileFor(name),null,{VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'v6'},ORIGIN);}catch{continue;}
+    for(const key of ['VITE_DISASTER_PANEL','VITE_STORM_PAGE'])assert.equal(Object.hasOwn(env,key),false,`${name} ${key}`);
+  }
+  // The build step prints one line naming what is on.
+  assert.match(release,/console\.log\(`test-site switches on: \$\{switchesOn\.length\?switchesOn\.join\(', '\):'none'\}`\);/);
 });
 
 test('staging approval and Wind100 follow the staging account profile; Wind100 stays off',()=>{

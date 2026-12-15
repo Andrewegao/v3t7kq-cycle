@@ -384,7 +384,7 @@ const STAGING_ORIGIN_READS=Object.freeze({
   'tools/ui-release.mjs':[
     ['export function takeStagingOrigin(env=process.env){const value=env[STAGING_ORIGIN_SECRET];delete env[STAGING_ORIGIN_SECRET];return value;}',1],
     ['async function build() {\n  const stagingOrigin=takeStagingOrigin();\n',1],
-    ['delete result.VITE_MEMBER_DISPLAY;delete result[STAGING_ORIGIN_SECRET];',1],
+    ['for(const key of STAGING_SWITCH_VARIABLES)delete result[key];\n  delete result[STAGING_ORIGIN_SECRET];',1],
     ['VITE_FUSION_LEARNED_ORIGIN:stagingLearnedOrigin(stagingOrigin)',1],
     ['export function publicBuildEnvironment(profile,selection,env=process.env,stagingOrigin=null) {',1],
     ['publicBuildEnvironment(profile,selection,process.env,stagingOrigin)',1],

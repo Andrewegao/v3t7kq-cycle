@@ -58,8 +58,25 @@ export const TC_RELEASE_PROFILE=Object.freeze({...CORE_RELEASE_PROFILE,tcGuidanc
 // The staging account roster plus the learned staging tables and the regional models' own display in the Atmos
 // app. Staging only and never promotable: it is not in RELEASE_PROFILES nor a release choice,
 // and requireUiProductionProfile refuses it as it refuses every staging experiment.
-export const MEMBER_DISPLAY_PROFILE=Object.freeze({...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST});
+// It also carries two more test-site switches of the Atmos app, each in its own field so that either can be dropped
+// alone (remove the field here and its entry in STAGING_SWITCHES): the disaster panel and the storm page v6. The
+// values are the ones Atmos's own staging shell deploy exports for them; Atmos's build guard and release receipt
+// refuse both in any build marked public.
+export const MEMBER_DISPLAY_PROFILE=Object.freeze({...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST,
+  stagingDisasterPanel:'1',stagingStormPage:'v6'});
 export function memberDisplayProfile(profile){validateProfile(profile);return profile.memberDisplay===MEMBER_DISPLAY_REQUEST;}
+// Profile field -> the one build variable and value it turns on. Only staging-member-display-v1 has these fields.
+export const STAGING_SWITCHES=Object.freeze({
+  stagingDisasterPanel:Object.freeze({name:'disaster panel',variable:'VITE_DISASTER_PANEL',value:'1'}),
+  stagingStormPage:Object.freeze({name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6'}),
+});
+// The build variables of every test-site switch: removed from the environment for every profile before any is set.
+export const STAGING_SWITCH_VARIABLES=Object.freeze(['VITE_MEMBER_DISPLAY',...Object.values(STAGING_SWITCHES).map(row=>row.variable)]);
+// What a build of this profile turns on, for its one log line. Every other profile turns on none.
+export function stagingSwitchesOn(profile){
+  if(!memberDisplayProfile(profile))return [];
+  return ['member display',...Object.entries(STAGING_SWITCHES).filter(([field,row])=>profile[field]===row.value).map(([,row])=>row.name)];
+}
 // Checks the secret's value. Every message is a fixed string that names the secret: never the value or any part of it.
 export function stagingLearnedOrigin(value){
   if(typeof value!=='string'||value==='')throw new Error(`the staging origin secret ${STAGING_ORIGIN_SECRET} is not set`);

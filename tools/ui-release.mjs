@@ -18,7 +18,7 @@ import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, creat
   readSiteTree, validateSiteFiles, seal, unseal, restore, eligibleRun } from './ui-candidate.mjs';
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
-import {memberDisplayProfile,stagingLearnedOrigin,STAGING_ORIGIN_SECRET,profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
+import {memberDisplayProfile,stagingLearnedOrigin,STAGING_ORIGIN_SECRET,STAGING_SWITCHES,STAGING_SWITCH_VARIABLES,stagingSwitchesOn,profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
 import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
@@ -608,8 +608,10 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   // The ambient environment is passed through, so a learned name left in it would reach the build. Remove every
   // one for every profile; only public-combined-learned-v1 gets the four values back, with the pinned origin.
   for(const key of FUSION_LEARNED_ENVIRONMENT_NAMES)delete result[key];
-  // The member display flag and the staging origin secret never reach receipt verification, for any profile.
-  delete result.VITE_MEMBER_DISPLAY;delete result[STAGING_ORIGIN_SECRET];
+  // The test-site switches (member display, disaster panel, storm page) and the staging origin secret never reach
+  // receipt verification, for any profile.
+  for(const key of STAGING_SWITCH_VARIABLES)delete result[key];
+  delete result[STAGING_ORIGIN_SECRET];
   return Object.assign(result,fusionLearned);
 }
 // The staging origin secret's one read: build() takes it first, and it is deleted from this process's environment at
@@ -641,6 +643,14 @@ export function publicBuildEnvironment(profile,selection,env=process.env,staging
   // (receiptVerificationEnvironment removed them).
   if(memberDisplayProfile(profile))Object.assign(result,{ATMOS_FUSION_LEARNED_STAGING_RELEASE:'1',VITE_FUSION_LEARNED:'1',
     VITE_FUSION_AIFS_MEMBER:'1',VITE_FUSION_LEARNED_ORIGIN:stagingLearnedOrigin(stagingOrigin),VITE_MEMBER_DISPLAY:'1'});
+  // Its other test-site switches, each from its own profile field (STAGING_SWITCHES), so either can be dropped alone.
+  // Atmos refuses both in a build marked public, and the storm page also outside a staging experiment release; this
+  // profile's build is neither public nor anything else (ATMOS_PUBLIC_RELEASE '0', ATMOS_STAGING_EXPERIMENT_RELEASE '1',
+  // and no Road public marker).
+  if(memberDisplayProfile(profile)){
+    for(const [field,row] of Object.entries(STAGING_SWITCHES))if(profile[field]===row.value)result[row.variable]=row.value;
+    delete result.ATMOS_ROAD_PUBLIC_RELEASE;
+  }
   return result;
 }
 export function validateWind100BuildReceipt(profile,receipt,env=process.env){
@@ -730,6 +740,8 @@ async function build() {
   buildGate(); controller();
   const profile=profileFor(process.env.MODEL_SELECTION_SHA256),selection=readSelection(ROOT,profile),tcSelection=readTcSelection(ROOT,profile);
   const buildEnv=publicBuildEnvironment(profile,selection,process.env,stagingOrigin);
+  // One line saying which test-site switches this build turns on (names only, no value of any secret).
+  const switchesOn=stagingSwitchesOn(profile);console.log(`test-site switches on: ${switchesOn.length?switchesOn.join(', '):'none'}`);
   sourceIdentity(profile);
   const app = resolve(SOURCE, 'app'), shell = resolve(process.env.RUNNER_TEMP, 'ui-public-shell');
   copyPublicShell(profile,{publicDir:resolve(app,'public'),shell});
