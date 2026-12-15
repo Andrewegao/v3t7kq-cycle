@@ -88,7 +88,9 @@ test('corrected runner and transitive source are pipeline-bound inside candidate
  const verify=release.split('async function verify(stage) {')[1].split('\nasync function retain()')[0];
  assert.ok(verify.indexOf("if (phase !== 'rollback')")<verify.indexOf('await runReleaseLayerGuard'));
  assert.match(verify,/if\(publicCombinedProfile\(c.profile\)\)await runReleaseLayerGuard/);
- assert.match(verify,/else run\('node',\[resolve\(CONTROL,'app\/e2e\/layer-switch-tint.mjs'\)\]/);
+ // browserRun is run itself for every profile but staging-member-display-v1, which redacts its output.
+ assert.ok(verify.includes('    const browserRun=memberDisplayProfile(c.profile)?runRedacted:run;\n'));
+ assert.match(verify,/else browserRun\('node',\[resolve\(CONTROL,'app\/e2e\/layer-switch-tint.mjs'\)\]/);
  const runner=readFileSync(new URL('../tools/ui-release-layer-guard.mjs',import.meta.url),'utf8');
  assert.ok(runner.includes("addDiagnostics(addStageDiagnostics(source),runtime,'strict-paint')"));
  assert.match(runner,/finally\{[\s\S]*identity\(\);result.identityAfter/);

@@ -76,6 +76,8 @@ const buildController=staging.split('      - name: checkout reviewed release con
   .split('      - uses: actions/setup-node@')[0];
 const buildClosure=fixture.stagingBuild;
 const LEARNED='public-combined-learned-v1';
+// The staging-only member display profile shares the combined controller literal, but not its build-only closure.
+const MEMBER_DISPLAY='staging-member-display-v1';
 const controllerRefs=[
   ['production-account-ru-kk-wind100-onboarding-v2','765fe8b8ad579bc0fe90bf36547c136cdca9cf9b'],
   ['production-account-ru-kk-beta-v1','b9db38dd22eed1da56c6c4dd4140480da7e89153'],
@@ -87,7 +89,7 @@ function stageBuildContract(block){
   const ref=block.match(/^          ref: (.+)$/m)?.[1];
   // The learned profile is served from the combined profile's own reviewed controller and closure: one literal pin.
   const expected='${{ '+controllerRefs.map(([selector,pin])=>(selector===buildClosure.profile
-    ?`(needs.profile.outputs.model_selection_sha256 == '${LEARNED}' || needs.profile.outputs.model_selection_sha256 == '${selector}')`
+    ?`(needs.profile.outputs.model_selection_sha256 == '${LEARNED}' || needs.profile.outputs.model_selection_sha256 == '${MEMBER_DISPLAY}' || needs.profile.outputs.model_selection_sha256 == '${selector}')`
     :`needs.profile.outputs.model_selection_sha256 == '${selector}'`)+` && '${pin}'`).join(' || ')+
     ` || '${baselineController}' }}`;
   assert.equal(ref,expected,'literal controller ref mapping changed');
@@ -114,7 +116,7 @@ test('only the combined-Wind staging build and its learned variant get the revie
   const contract=stageBuildContract(buildController);
   for(const profile of [buildClosure.profile,LEARNED])
     assert.deepEqual(contract.pathsFor(profile),buildClosure.paths.map(path=>'/'+path));
-  for(const profile of ['none','approved','release-roster-core-account-v1',
+  for(const profile of ['none','approved','release-roster-core-account-v1',MEMBER_DISPLAY,
     'production-account-ru-kk-beta-v1','production-account-billing-v1','unknown'])
     assert.deepEqual(contract.pathsFor(profile),[],'other profiles must retain full checkout');
   assert.match(buildController,/ssh-key: \$\{\{ secrets\.ATMOS_READONLY_KEY \}\}/);

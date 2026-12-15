@@ -1,9 +1,9 @@
 import {runReleaseLayerGuard} from './ui-release-layer-guard.mjs';
 // Guarded orchestration only. This program never writes Workers, DNS, bindings, data or settings.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, constants, closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync, mkdirSync, readdirSync, statSync, lstatSync, chmodSync, existsSync, unlinkSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {installCompressionOverlay,selectCompressionAssets,validateCompressionFiles} from './ui-static-compression.mjs';
@@ -18,7 +18,7 @@ import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, creat
   readSiteTree, validateSiteFiles, seal, unseal, restore, eligibleRun } from './ui-candidate.mjs';
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
-import {profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
+import {memberDisplayProfile,stagingLearnedOrigin,STAGING_ORIGIN_SECRET,STAGING_SWITCHES,STAGING_SWITCH_VARIABLES,stagingSwitchesOn,profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
 import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
@@ -48,6 +48,25 @@ export const POLICY_FILES = ['.github/workflows/ui-staging.yml', '.github/workfl
   'tools/ui-static-compression.mjs','tools/ui-static-compression-wire.mjs',
   'tools/ui-production-ground.mjs','docs/production-ground-review-20260907.md','docs/ui-public-locale-beta.md','docs/ui-public-combined.md'];
 const run = (command, args, options = {}) => execFileSync(command, args, { stdio: 'inherit', ...options });
+// A browser harness prints raw page errors, and a page error can name the learned staging tables Worker, whose host
+// carries a private account label. staging-member-display-v1 runs its harnesses through this: every workers.dev host in
+// their output is printed as ':redacted.workers.dev', and a failure is a fixed message naming only the script.
+const WORKERS_DEV_HOSTS=/(?:[a-z0-9-]+(?:\.|%2e))+workers(?:\.|%2e)dev\b/gi;
+export function redactStagingHosts(text){return String(text).replace(WORKERS_DEV_HOSTS,':redacted.workers.dev');}
+// The same redaction for the two other places this profile's page text can reach a public log or artifact. The core
+// browser receipt (uploaded when the qualify job fails): the harness redacts every string of it before writing it.
+// The account harness, which runs on the same page with its output inherited: its output and its failure diagnostic
+// go through runRedacted and redactStagingHosts. Every other profile gets {}, so its calls are exactly as before.
+export function coreReceiptRedaction(profile){return memberDisplayProfile(profile)?{UI_REDACT_STAGING_HOSTS:'1'}:{};}
+export function accountHarnessRedaction(profile){
+  return memberDisplayProfile(profile)?{execute:runRedacted,logger:value=>console.error(redactStagingHosts(value))}:{};
+}
+export function runRedacted(command,args,options={},{spawn=spawnSync,stdout=process.stdout,stderr=process.stderr}={}){
+  const result=spawn(command,args,{...options,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:256*1024*1024});
+  if(result.stdout)stdout.write(redactStagingHosts(result.stdout));
+  if(result.stderr)stderr.write(redactStagingHosts(result.stderr));
+  if(result.error||result.status!==0)throw new Error(`${basename(String(args[0]??command))} failed (output redacted)`);
+}
 const git = (args, cwd = ROOT) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore','pipe','pipe'] }).trim();
 export const pipelineDigest = (profile=profileFor(),root=ROOT) => hash(POLICY_FILES.map(p => `${p}\0${hash(readFileSync(resolve(root,p)))}`)
   .concat([`profile\0${hash(Buffer.from(profileCanonical(validateProfile(profile))))}`])
@@ -589,9 +608,18 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   // The ambient environment is passed through, so a learned name left in it would reach the build. Remove every
   // one for every profile; only public-combined-learned-v1 gets the four values back, with the pinned origin.
   for(const key of FUSION_LEARNED_ENVIRONMENT_NAMES)delete result[key];
+  // The test-site switches (member display, disaster panel, storm page) and the staging origin secret never reach
+  // receipt verification, for any profile.
+  for(const key of STAGING_SWITCH_VARIABLES)delete result[key];
+  delete result[STAGING_ORIGIN_SECRET];
   return Object.assign(result,fusionLearned);
 }
-export function publicBuildEnvironment(profile,selection,env=process.env) {
+// The staging origin secret's one read: build() takes it first, and it is deleted from this process's environment at
+// once, so no child (git, npm, Wrangler, the receipt builder) can inherit it under that name. The value itself still
+// goes on, by design: publicBuildEnvironment passes it, checked, to the app build and to the receipt writer as
+// VITE_FUSION_LEARNED_ORIGIN.
+export function takeStagingOrigin(env=process.env){const value=env[STAGING_ORIGIN_SECRET];delete env[STAGING_ORIGIN_SECRET];return value;}
+export function publicBuildEnvironment(profile,selection,env=process.env,stagingOrigin=null) {
   validateProfile(profile);
   const selected=selectionProfile(profile),core=coreReleaseProfile(profile),productionAccount=accountServingProductionProfile(profile);
   if (selected) {
@@ -610,6 +638,19 @@ export function publicBuildEnvironment(profile,selection,env=process.env) {
     ATMOS_STAGING_RELEASE_ROSTER:core?'1':'0',VITE_MODEL_EXPANSION_QUALIFICATION:profile.stagingOnly?'1':'0',VITE_MODEL_LOCAL_BASE:'',
     VITE_STAGING_MODEL_ADMISSION:selected?'1':'0',VITE_STAGING_MODEL_SELECTION_SHA256:profile.modelSelectionSha256??''};
   for(const key of ['STAGING_WIND100_UI_ENABLED','STAGING_WIND100_UI_CATALOG_ID','STAGING_WIND100_UI_RUN_ID','STAGING_WIND100_UI_SELECTION_SHA256','STAGING_WIND100_UI_DYNAMIC'])delete result[key];
+  // staging-member-display-v1 alone: the five values the Atmos staging shell deploy sets, the origin from the build step's
+  // secret as takeStagingOrigin returned it (checked, never printed). Every other profile builds without them
+  // (receiptVerificationEnvironment removed them).
+  if(memberDisplayProfile(profile))Object.assign(result,{ATMOS_FUSION_LEARNED_STAGING_RELEASE:'1',VITE_FUSION_LEARNED:'1',
+    VITE_FUSION_AIFS_MEMBER:'1',VITE_FUSION_LEARNED_ORIGIN:stagingLearnedOrigin(stagingOrigin),VITE_MEMBER_DISPLAY:'1'});
+  // Its other test-site switches, each from its own profile field (STAGING_SWITCHES), so either can be dropped alone.
+  // With atmos #1308 and #1325 on Atmos master, Atmos refuses both in a build marked public, and the storm page also
+  // outside a staging experiment release; this profile's build is a non-public staging experiment release
+  // (ATMOS_PUBLIC_RELEASE '0', ATMOS_STAGING_EXPERIMENT_RELEASE '1', no Road public marker).
+  if(memberDisplayProfile(profile)){
+    for(const [field,row] of Object.entries(STAGING_SWITCHES))if(profile[field]===row.value)result[row.variable]=row.value;
+    delete result.ATMOS_ROAD_PUBLIC_RELEASE;
+  }
   return result;
 }
 export function validateWind100BuildReceipt(profile,receipt,env=process.env){
@@ -695,9 +736,12 @@ export function copyPublicShell(profile,{publicDir,shell}) {
   run('rsync',['-a',...excludes.flatMap(path=>['--exclude',path]),`${publicDir}/`,`${shell}/`]);
 }
 async function build() {
+  const stagingOrigin=takeStagingOrigin();
   buildGate(); controller();
   const profile=profileFor(process.env.MODEL_SELECTION_SHA256),selection=readSelection(ROOT,profile),tcSelection=readTcSelection(ROOT,profile);
-  const buildEnv=publicBuildEnvironment(profile,selection);
+  const buildEnv=publicBuildEnvironment(profile,selection,process.env,stagingOrigin);
+  // One line saying which test-site switches this build turns on (names only, no value of any secret).
+  const switchesOn=stagingSwitchesOn(profile);console.log(`test-site switches on: ${switchesOn.length?switchesOn.join(', '):'none'}`);
   sourceIdentity(profile);
   const app = resolve(SOURCE, 'app'), shell = resolve(process.env.RUNNER_TEMP, 'ui-public-shell');
   copyPublicShell(profile,{publicDir:resolve(app,'public'),shell});
@@ -913,12 +957,13 @@ export async function verifyPreparedSite(stage,c,phase) {
       const proof=await verifyStaticCompression(ORIGINS.staging,validateCompressionFiles(c.files,true));
       save(resolve(process.env.RUNNER_TEMP,'ui-compression-wire.json'),proof);
     }
-    run('node',[resolve(CONTROL,'app/e2e/weather-lab-only-runtime.mjs')], {cwd:resolve(CONTROL,'app'),env:{...process.env,BASE:ORIGINS[stage]}});
+    const browserRun=memberDisplayProfile(c.profile)?runRedacted:run;
+    browserRun('node',[resolve(CONTROL,'app/e2e/weather-lab-only-runtime.mjs')], {cwd:resolve(CONTROL,'app'),env:{...process.env,BASE:ORIGINS[stage]}});
     if(publicCombinedProfile(c.profile))await runReleaseLayerGuard({stage,controlRoot:CONTROL,runnerTemp:process.env.RUNNER_TEMP,
       sourceSha:c.sourceSha,releaseId:validateCandidate(c).releaseId,
       indexSha256:c.files.find(file=>file.path==='index.html').sha256,
       receiptSha256:c.files.find(file=>file.path==='health/release.json').sha256});
-    else run('node',[resolve(CONTROL,'app/e2e/layer-switch-tint.mjs')], {cwd:resolve(CONTROL,'app'),env:{...process.env,BASE:ORIGINS[stage]}});
+    else browserRun('node',[resolve(CONTROL,'app/e2e/layer-switch-tint.mjs')], {cwd:resolve(CONTROL,'app'),env:{...process.env,BASE:ORIGINS[stage]}});
     if(stage==='staging'&&selectionProfile(c.profile)){
       const selectionFile=resolve(process.env.RUNNER_TEMP,'ui-browser-selection.json');
       writeFileSync(selectionFile,Buffer.from(c.files.find(f=>f.path===SELECTION_ASSET).base64,'base64'),{mode:0o600});
@@ -927,11 +972,11 @@ export async function verifyPreparedSite(stage,c,phase) {
         WEATHERX_EXPECTED_RELEASE_ID:validateCandidate(c).releaseId,UI_EXPECTED_SOURCE_SHA:c.sourceSha,
         UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json')})});
     }
-    if(stage==='staging'&&coreReleaseProfile(c.profile))run('node',[resolve(ROOT,'tools/ui-staging-core-browser.mjs')],{cwd:ROOT,env:browserEnvironment(process.env,{
+    if(stage==='staging'&&coreReleaseProfile(c.profile))browserRun('node',[resolve(ROOT,'tools/ui-staging-core-browser.mjs')],{cwd:ROOT,env:browserEnvironment(process.env,{
       BASE:ORIGINS.staging,UI_CONTROL_ROOT:CONTROL,WEATHERX_EXPECTED_RELEASE_ID:validateCandidate(c).releaseId,UI_EXPECTED_SOURCE_SHA:c.sourceSha,
-      UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json')})});
+      UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json'),...coreReceiptRedaction(c.profile)})});
     if(accountQualificationRequired(stage,phase,c.profile))await runAccountQualification({candidate:c,
-      releaseId:validateCandidate(c).releaseId,runnerTemp:process.env.RUNNER_TEMP,controlRoot:CONTROL});
+      releaseId:validateCandidate(c).releaseId,runnerTemp:process.env.RUNNER_TEMP,controlRoot:CONTROL,...accountHarnessRedaction(c.profile)});
     if(publicCombinedProfile(c.profile))runPublicReleaseJourneys({runnerTemp:process.env.RUNNER_TEMP,
       controlRoot:CONTROL,stage,sourceSha:c.sourceSha,releaseId:validateCandidate(c).releaseId});
   }

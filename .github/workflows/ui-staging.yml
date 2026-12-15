@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       model_selection_sha256:
-        description: default (omitted) qualifies the armed UI_AUTO_PROMOTE_PROFILE while UI_AUTO_PROMOTE_ENABLED is true, otherwise approved; approved/hash uses a pinned selection; production-account-billing-v1 selects the reviewed production account UI; production-account-ru-kk-beta-v1 adds the exact RU/KK public locale beta; production-account-ru-kk-wind100-onboarding-v2 adds native production Wind100 and onboarding with billing UI off; public-combined-learned-v1 is that same UI with the learned temperature blend, separately approved; release-roster-core-v1 enables reviewed core expansion plus release roster; release-roster-core-br11-v1 adds separately approved staging-only static compression; release-roster-core-account-v1 preserves separately approved staging accounts with standard compression; none selects baseline
+        description: default (omitted) qualifies the armed UI_AUTO_PROMOTE_PROFILE while UI_AUTO_PROMOTE_ENABLED is true, otherwise approved; approved/hash uses a pinned selection; production-account-billing-v1 selects the reviewed production account UI; production-account-ru-kk-beta-v1 adds the exact RU/KK public locale beta; production-account-ru-kk-wind100-onboarding-v2 adds native production Wind100 and onboarding with billing UI off; public-combined-learned-v1 is that same UI with the learned temperature blend, separately approved; release-roster-core-v1 enables reviewed core expansion plus release roster; release-roster-core-br11-v1 adds separately approved staging-only static compression; release-roster-core-account-v1 preserves separately approved staging accounts with standard compression; staging-member-display-v1 is that staging account profile plus the learned staging tables and the regional models' own display, staging only; none selects baseline
         required: false
         default: default
         type: string
@@ -71,7 +71,7 @@ jobs:
           // Wind100 approval belongs only to the staging account profile. Protected
           // environment variables may remain enabled while a production-account
           // candidate is built, so remove them before resolving that distinct profile.
-          const windEnvironment = ['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1'].includes(selection)
+          const windEnvironment = ['production-account-billing-v1', 'production-account-ru-kk-beta-v1', 'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1', 'staging-member-display-v1'].includes(selection)
             ? {
                 ...process.env,
                 STAGING_WIND100_UI_ENABLED: '',
@@ -158,7 +158,7 @@ jobs:
           repository: weatherx-hq/atmos
           # Baseline artifacts keep the production-compatible controller; staging-only
           # profiles use a separately reviewed literal pin. Never accept an input SHA here.
-          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '765fe8b8ad579bc0fe90bf36547c136cdca9cf9b' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
+          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '765fe8b8ad579bc0fe90bf36547c136cdca9cf9b' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
           ssh-key: ${{ secrets.ATMOS_READONLY_KEY }}
           persist-credentials: false
           path: control
@@ -231,6 +231,10 @@ jobs:
           LIVE_DATA: '1'
         run: bash ops/weather-lab-ready.sh
       - name: build final public-only shell and Functions exactly once
+        # The one reference to this secret: only staging-member-display-v1 receives it, every other profile gets ''. The
+        # tool reads it once, then deletes it from its environment before any child process starts.
+        env:
+          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' && secrets.UI_STAGING_FUSION_LEARNED_ORIGIN || '' }}
         run: node cycle/tools/ui-release.mjs build
       - name: encrypt unqualified build for the isolated publisher (public key only)
         run: node cycle/tools/ui-release.mjs pack-build
@@ -395,7 +399,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '765fe8b8ad579bc0fe90bf36547c136cdca9cf9b' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
+          ref: ${{ (needs.profile.outputs.model_selection_sha256 == 'public-combined-learned-v1' || needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-wind100-onboarding-v2') && '765fe8b8ad579bc0fe90bf36547c136cdca9cf9b' || needs.profile.outputs.model_selection_sha256 == 'production-account-ru-kk-beta-v1' && 'b9db38dd22eed1da56c6c4dd4140480da7e89153' || needs.profile.outputs.model_selection_sha256 == 'production-account-billing-v1' && '6fcec22638f6696be71daa2f2e974ebc4b24318e' || needs.profile.outputs.model_selection_sha256 == 'none' && '25c402db5149daa018e349a34a4beeba1f2dca45' || '4dafd26387d5917604deb7379a8d45a994fc5b67' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           persist-credentials: false
           path: control

@@ -1152,14 +1152,34 @@ assert.doesNotMatch(ui, /uses:\s+[^\n#]+@v[0-9]/,
   'production workflows must pin every action to an immutable commit SHA');
 // The learned correction release input (task M4; atmos docs/FUSION_LEARNED_CORRECTION.md, "The release input").
 // Both UI workflows offer the profile public-combined-learned-v1, behind its own protected approval. Neither carries
-// a learned switch or a learned tables origin: those come only from the host pinned in
-// tools/ui-public-combined-learned.mjs, never from a variable, a secret or a dispatch input.
-for (const [name, workflow] of [['ui-release.yml', ui], ['ui-staging.yml', staging]]) {
-  assert.doesNotMatch(workflow, /FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,
+// a learned switch or the live learned tables origin: the live host comes only from the constant pinned in
+// tools/ui-public-combined-learned.mjs, never from a variable, a secret or a dispatch input. The one exception is the
+// staging-only, never-promotable profile staging-member-display-v1: its build step in ui-staging.yml reads the STAGING
+// tables origin from one environment secret, in exactly this one line, counted here. ui-release.yml has none.
+// tests/ui-release-learned-wiring.mjs pins the same literal and checks this file holds it once, so the two cannot drift.
+const STAGING_ORIGIN_LINE = "          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' && secrets.UI_STAGING_FUSION_LEARNED_ORIGIN || '' }}\n";
+const STAGING_ORIGIN_LINES = { 'ui-staging.yml': 1, 'ui-release.yml': 0 };
+const assertNoLearned = (name, workflow) => {
+  assert.equal(workflow.split(STAGING_ORIGIN_LINE).length - 1, STAGING_ORIGIN_LINES[name],
+    `${name} holds the staging origin line exactly ${STAGING_ORIGIN_LINES[name]} time(s)`);
+  assert.doesNotMatch(workflow.split(STAGING_ORIGIN_LINE).join(''),
+    /FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,
     `${name} must not carry a learned switch, origin or host`);
+};
+for (const [name, workflow] of [['ui-release.yml', ui], ['ui-staging.yml', staging]]) {
+  assertNoLearned(name, workflow);
   assert.match(workflow, /^ +UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED: \$\{\{ vars\.UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED \}\}$/m,
     `${name} must ask the learned profile's own approval in its publishing job`);
 }
+for (const [name, mutant] of [
+  ['ui-staging.yml', staging + STAGING_ORIGIN_LINE],
+  ['ui-staging.yml', staging.replace(STAGING_ORIGIN_LINE, '          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ secrets.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n')],
+  ['ui-staging.yml', staging + '          X: ${{ vars.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n'],
+  ['ui-staging.yml', staging.replace(STAGING_ORIGIN_LINE, STAGING_ORIGIN_LINE.replace('secrets.', 'vars.'))],
+  ['ui-staging.yml', staging + '          Y: https://weatherx-fusion-learned-staging.example.workers.dev\n'],
+  ['ui-staging.yml', staging + "          VITE_FUSION_AIFS_MEMBER: '1'\n"],
+  ['ui-release.yml', ui + STAGING_ORIGIN_LINE],
+]) assert.throws(() => assertNoLearned(name, mutant), assert.AssertionError, `must fail: ${name}`);
 assert.deepEqual(ui.split('        options:\n')[1].split('\n  workflow_run:')[0].split('\n'),
   ['none', 'production-account-billing-v1', 'production-account-ru-kk-beta-v1',
     'production-account-ru-kk-wind100-onboarding-v2', 'public-combined-learned-v1'].map((profile) => `          - ${profile}`),

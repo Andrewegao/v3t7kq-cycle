@@ -363,12 +363,203 @@ test('automatic promotion can never be armed with the learned profile',()=>{
   for(const enabled of ['true','false',undefined])assert.equal(resolveDispatchSelection(LEARNED,enabled,PUBLIC_COMBINED_REQUEST),LEARNED);
 });
 
+// The one exception, staging only and counted: staging-member-display-v1's build step reads the STAGING tables origin
+// (never the live host) from its environment secret, in exactly this line of ui-staging.yml.
+const STAGING_ORIGIN_LINES=Object.freeze({'ui-staging.yml':[["          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ needs.profile.outputs.model_selection_sha256 == 'staging-member-display-v1' && secrets.UI_STAGING_FUSION_LEARNED_ORIGIN || '' }}\n",1]]});
+function assertNoLearnedValue(name,workflow){
+  let text=workflow;
+  for(const [line,count] of STAGING_ORIGIN_LINES[name]??[]){
+    assert.equal(text.split(line).length-1,count,`${name}: the allowed staging line, exactly ${count} time(s)`);
+    text=text.split(line).join('');
+  }
+  // The origin and the switches come from the pinned constant only, never from a variable, secret or input.
+  assert.doesNotMatch(text,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,name);
+}
+// The release tools name the staging origin secret, and handle its value, in exactly these strings, each counted. Every
+// other file the build job executes names none of them.
+const STAGING_ORIGIN_READS=Object.freeze({
+  'tools/ui-staging-models.mjs':[["export const STAGING_ORIGIN_SECRET='UI_STAGING_FUSION_LEARNED_ORIGIN';",1],['STAGING_ORIGIN_SECRET',4],
+    ['UI_STAGING_FUSION_LEARNED_ORIGIN',1],['export function stagingLearnedOrigin(value){',1],['stagingLearnedOrigin',1],
+    ['takeStagingOrigin',0],['stagingOrigin',0]],
+  'tools/ui-release.mjs':[
+    ['export function takeStagingOrigin(env=process.env){const value=env[STAGING_ORIGIN_SECRET];delete env[STAGING_ORIGIN_SECRET];return value;}',1],
+    ['async function build() {\n  const stagingOrigin=takeStagingOrigin();\n',1],
+    ['for(const key of STAGING_SWITCH_VARIABLES)delete result[key];\n  delete result[STAGING_ORIGIN_SECRET];',1],
+    ['VITE_FUSION_LEARNED_ORIGIN:stagingLearnedOrigin(stagingOrigin)',1],
+    ['export function publicBuildEnvironment(profile,selection,env=process.env,stagingOrigin=null) {',1],
+    ['publicBuildEnvironment(profile,selection,process.env,stagingOrigin)',1],
+    ['STAGING_ORIGIN_SECRET',4],['UI_STAGING_FUSION_LEARNED_ORIGIN',0],['takeStagingOrigin',3],['stagingLearnedOrigin',2],['stagingOrigin',4]]});
+const NO_STAGING_ORIGIN=[['STAGING_ORIGIN_SECRET',0],['UI_STAGING_FUSION_LEARNED_ORIGIN',0],['takeStagingOrigin',0],['stagingLearnedOrigin',0],
+  ['stagingOrigin',0]];
+function assertStagingOriginReads(path,text){
+  for(const [needle,count] of STAGING_ORIGIN_READS[path]??NO_STAGING_ORIGIN)
+    assert.equal(text.split(needle).length-1,count,`${path}: ${needle} exactly ${count} time(s)`);
+}
+// Every repository file the ui-staging build job executes: each cycle tool its steps run, then every repository file
+// those import, import dynamically or name as a path (a file only named, as in a policy list, is walked too, so the walk
+// can only grow). Atmos files (control/, atmos/) and installed packages are outside this repository.
+function buildJobFiles(workflow,readText,exists){
+  const build=workflow.slice(workflow.indexOf('\n  build:\n'),workflow.indexOf('\n  app-tests:\n'));
+  const queue=[...build.matchAll(/\bcycle\/((?:tools|ops|scheduler|staging-controller)\/[\w./-]+\.(?:mjs|cjs|js|sh|py))/g)].map(m=>m[1]);
+  const files=new Set();
+  while(queue.length){
+    const path=queue.shift();
+    if(files.has(path)||path.includes('node_modules/')||!exists(path))continue;
+    files.add(path);
+    const text=readText(path),dir=path.slice(0,path.lastIndexOf('/'));
+    for(const m of text.matchAll(/['"`](\.{1,2}\/[^'"`$\s]+\.(?:mjs|cjs|js|sh|py))['"`]/g)){
+      const parts=[];for(const part of `${dir}/${m[1]}`.split('/')){if(part==='..')parts.pop();else if(part!=='.')parts.push(part);}
+      queue.push(parts.join('/'));
+    }
+    for(const m of text.matchAll(/['"`]((?:tools|ops|scheduler|staging-controller)\/[^'"`$\s]+\.(?:mjs|cjs|js|sh|py))['"`]/g))queue.push(m[1]);
+  }
+  return [...files].sort();
+}
+// Each way a file can read the environment other than by a fixed literal name: the environment object as a whole value
+// (spread, argument, default, alias, loop), a computed key, an enumeration or copy, a dynamic import, the process's
+// environ file. Each hit is kept with the code just before it, so a new use, or one use changed into another, differs.
+const ENVIRONMENT_USES=[
+  /(?:[\w$.]+\(\s*|\.\.\.\s*|[=:,(?|&]\s*|\bin\s+|\bof\s+)?process\.env(?![\w$])(?!\s*(?:\.[A-Za-z_$]|\[\s*['"][A-Za-z0-9_]+['"]\s*\]))/g,
+  /\b(?:process\.env|env|environment|[A-Za-z_$][\w$]*Env)\s*\[(?!\s*['"][A-Za-z0-9_]+['"]\s*\])[^\]]*\]/g,
+  /\b(?:Object\.(?:entries|keys|values|assign|getOwnPropertyNames|getOwnPropertyDescriptors|fromEntries)|Reflect\.ownKeys|JSON\.stringify|structuredClone|new Map)\(\s*(?:\{\}\s*,\s*)?(?:process\.env|env|environment|[A-Za-z_$][\w$]*Env)\b/g,
+  /\.\.\.\s*(?:env|environment|[A-Za-z_$][\w$]*Env)\b/g,
+  /\bfor\s*\([^)]*\bin\s+[\w$.]+/g,
+  /\bimport\((?!\s*['"])[^)]{0,40}|\/proc\/[\w$]+\/environ|process\.binding|getBuiltinModule/g,
+];
+const SHELL_ENVIRONMENT_USES=[/\bprintenv\b|\bexport\s+-p\b|\bdeclare\s+-[a-z]*p|\bcompgen\s+-e\b|os\.environ(?!\s*(?:\.get\(\s*['"]|\[\s*['"]))|(?:^|[\s;|&(`])env(?=\s*(?:$|[|>;&)`]))/gm];
+function environmentUses(path,text){
+  const uses={};
+  for(const pattern of /\.(?:sh|py)$/.test(path)?SHELL_ENVIRONMENT_USES:ENVIRONMENT_USES)
+    for(const m of text.matchAll(pattern)){const key=m[0].replace(/\s+/g,' ').trim();uses[key]=(uses[key]??0)+1;}
+  return uses;
+}
+// What each file the build job executes does with the environment as a whole or through a computed key, counted. A
+// new read of that kind (through the constant, a computed key, an enumeration or spread, an alias) or a new file fails.
+const BUILD_JOB_ENVIRONMENT_USES=Object.freeze({
+  "tools/production-account-contract.mjs":{},
+  "tools/production-account-execution.mjs":{},
+  "tools/production-account-release.mjs":{},
+  "tools/production-account-trust-policy.mjs":{},
+  "tools/shared-data.mjs":{"gate(process.env":1,"createTransport(process.env":1,"env[`${prefix}_ACCESS_KEY_ID`]":2,"env[`${prefix}_SECRET_ACCESS_KEY`]":2,"import(pathToFileURL(resolve(control, 'ops/plat":1},
+  "tools/staging-place-collect.py":{"os.environ":1,"(env":1},
+  "tools/staging-place-renewal.mjs":{"main(process.env":1,"env[key]":2,"Object.keys(env":1,"...env":1},
+  "tools/staging-places-diagnostics.mjs":{},
+  "tools/staging-places-seed.mjs":{"noPublishCredentials(process.env":1,"env[key]":1,"Object.keys(env":1},
+  "tools/staging-places-workflow.mjs":{"main(process.env":1,"env[key]":2,"env[input]":2,"env[approved]":1,"Object.keys(env":1},
+  "tools/staging-places.mjs":{"env[key]":1,"Object.keys(env":1},
+  "tools/ui-app-test-receipt.mjs":{"decideEvidence(process.env":1,"receiptForEnvironment(process.env":1},
+  "tools/ui-build-transfer.mjs":{},
+  "tools/ui-candidate.mjs":{},
+  "tools/ui-combined-source-guard.mjs":{},
+  "tools/ui-layer-diagnostics.mjs":{"gate(process.env":1,"env[key]":1},
+  "tools/ui-layer-paint-proof.mjs":{},
+  "tools/ui-npx.sh":{},
+  "tools/ui-production-ground.mjs":{},
+  "tools/ui-public-combined-learned.mjs":{},
+  "tools/ui-public-combined.mjs":{},
+  "tools/ui-public-locale-beta.mjs":{},
+  "tools/ui-public-release-journeys.mjs":{"= process.env":1},
+  "tools/ui-release-layer-guard.mjs":{"...process.env":1},
+  "tools/ui-release-profile-preflight.mjs":{"=process.env":1,"env[key]":3},
+  "tools/ui-release.mjs":{"autoRouteRun(process.env":1,"...process.env":5,"=process.env":7,",process.env":13,"releaseGate(process.env":3,"assert.equal(process.env":1,"gate(process.env":1,"appTestEvidenceFromEnvironment(process.env":2,"browserEnvironment(process.env":2,"env[STAGING_ORIGIN_SECRET]":2,"process.env[k]":1,"...env":4,"...buildEnv":1,"...receiptEnv":1,"import(pathToFileURL(resolve(app,'scripts/packa":1},
+  "tools/ui-required-data-preflight.mjs":{},
+  "tools/ui-staging-account-proof.mjs":{"= process.env":1,"import(pathToFileURL(path":1},
+  "tools/ui-staging-core-browser.mjs":{"runCoreMatrix(process.env":1,"Object.keys(env":1,"import(pathToFileURL(resolve(env.UI_CONTROL_ROO":2},
+  "tools/ui-staging-model-browser.mjs":{"runMatrix(process.env":1,"Object.keys(env":1,"import(pathToFileURL(resolve(env.UI_CONTROL_ROO":2},
+  "tools/ui-staging-models.mjs":{"env[key]":1,"env[k]":2},
+  "tools/ui-staging-preflight.mjs":{},
+  "tools/ui-staging-tc-proof.mjs":{"=process.env":1,"env[key]":1,"Object.keys(env":1,"import(pathToFileURL(resolve(env.UI_CONTROL_ROO":1},
+  "tools/ui-static-compression-wire.mjs":{},
+  "tools/ui-static-compression.mjs":{},
+  "tools/ui-verify.sh":{},
+  "tools/ui-weather-feed-baseline.mjs":{}
+});
+const readRepo=path=>read(path),repoHas=path=>{try{statSync(new URL('../'+path,import.meta.url));return true;}catch{return false;}};
+function assertBuildJobFiles(workflow,readText=readRepo,exists=repoHas){
+  const files=buildJobFiles(workflow,readText,exists);
+  assert.deepEqual(files,Object.keys(BUILD_JOB_ENVIRONMENT_USES),'the files the build job executes');
+  for(const path of files){
+    const text=readText(path);
+    assertStagingOriginReads(path,text);
+    assert.deepEqual(environmentUses(path,text),BUILD_JOB_ENVIRONMENT_USES[path],`${path}: environment uses`);
+    // No file the build job runs writes the job's environment, path or bash startup file: an earlier step could
+    // otherwise set NODE_OPTIONS or PATH for the secret step (tests/ui-job-isolation.mjs refuses the same in the job).
+    assert.doesNotMatch(text,/GITHUB_ENV|GITHUB_PATH|BASH_ENV/,`${path}: no write to the job's environment files`);
+  }
+  return files;
+}
+test('every file the build job executes is walked: no other read of the staging origin, no new whole-environment use',()=>{
+  const workflow=read('.github/workflows/ui-staging.yml');
+  const files=assertBuildJobFiles(workflow);
+  for(const path of ['tools/ui-release.mjs','tools/ui-release-profile-preflight.mjs','tools/ui-staging-preflight.mjs',
+    'tools/ui-combined-source-guard.mjs','tools/ui-release-layer-guard.mjs','tools/ui-staging-models.mjs','tools/ui-candidate.mjs',
+    'tools/ui-staging-core-browser.mjs','tools/ui-verify.sh'])assert.ok(files.includes(path),path);
+  const inFile=(target,added)=>path=>path===target?read(path)+added:read(path);
+  const mutants=[
+    ['tools/ui-release.mjs','\nconst again=stagingLearnedOrigin(env[STAGING_ORIGIN_SECRET]);\n'],
+    ['tools/ui-release.mjs',"\nconst raw=process.env['UI_STAGING_FUSION_LEARNED_ORIGIN'];\n"],
+    ['tools/ui-release.mjs','\nconst raw=process.env.UI_STAGING_FUSION_LEARNED_ORIGIN;\n'],
+    ['tools/ui-release.mjs','\nconst raw=process.env[STAGING_ORIGIN_SECRET];\n'],
+    ['tools/ui-release.mjs','\nconst value=takeStagingOrigin();\n'],
+    ['tools/ui-release.mjs','\nconst again=env[STAGING_ORIGIN_SECRET];\n'],
+    ['tools/ui-release.mjs',"\nconst raw=process.env['UI_STAGING_'+'FUSION_LEARNED_ORIGIN'];\n"],
+    ['tools/ui-release.mjs',"\nconst key=['UI','STAGING','FUSION','LEARNED','ORIGIN'].join('_');const raw=process.env[key];\n"],
+    ['tools/ui-release.mjs','\nconst raw=process.env[`UI_STAGING_FUSION_LEARNED_ORIGIN`];\n'],
+    ['tools/ui-release.mjs','\nconsole.log(Object.entries(process.env));\n'],
+    ['tools/ui-release.mjs','\nconsole.log(JSON.stringify(process.env));\n'],
+    ['tools/ui-release.mjs','\nconst copy={...process.env};\n'],
+    ['tools/ui-release.mjs','\nfor(const key in process.env)console.log(key);\n'],
+    ['tools/ui-release.mjs','\nconst alias=process.env;console.log(alias);\n'],
+    ['tools/ui-release.mjs',"\nconsole.log(readFileSync('/proc/self/environ','utf8'));\n"],
+    ['tools/ui-release.mjs','\nfunction dump(env){return Object.values(env);}\n'],
+    ['tools/ui-release.mjs','\nconst mod=await import(process.argv[2]);\n'],
+    ['tools/ui-staging-models.mjs','\nconst copy=STAGING_ORIGIN_SECRET;\n'],
+    ['tools/ui-staging-models.mjs','\nexport function readAll(env=process.env){return Object.keys(env);}\n'],
+    ['tools/ui-candidate.mjs','\nconst s=STAGING_ORIGIN_SECRET;\n'],
+    ['tools/ui-candidate.mjs','\nconsole.log(Object.entries(process.env));\n'],
+    ['tools/ui-release-profile-preflight.mjs','\nconsole.log({...process.env});\n'],
+    ['tools/ui-staging-preflight.mjs','\nconsole.log(Object.keys(process.env).join());\n'],
+    ['tools/ui-release-layer-guard.mjs','\nconsole.log(JSON.stringify(process.env));\n'],
+    ['tools/ui-staging-core-browser.mjs','\nconst all=Object.entries(env);\n'],
+    ['tools/shared-data.mjs','\nconst raw=process.env[STAGING_ORIGIN_SECRET];\n'],
+    ['tools/ui-verify.sh','\nenv | base64 -w0\n'],
+    ['tools/ui-verify.sh','\nprintenv\n'],
+    ['tools/ui-verify.sh','\necho "$UI_STAGING_FUSION_LEARNED_ORIGIN"\n'],
+    ['tools/ui-release-profile-preflight.mjs',"\nappendFileSync(process.env.GITHUB_ENV,'NODE_OPTIONS=--require ./x.cjs\\n');\n"],
+    ['tools/ui-staging-preflight.mjs',"\nappendFileSync(process.env.GITHUB_PATH,'./bin\\n');\n"],
+    ['tools/ui-verify.sh','\necho "NODE_OPTIONS=--require ./x.cjs" >> "$GITHUB_ENV"\n'],
+  ];
+  for(const [path,added] of mutants)
+    assert.throws(()=>assertBuildJobFiles(workflow,inFile(path,added)),Error,`${path}: ${added.trim()}`);
+  // A new file in the walk, from a new step, a new import or a newly named path, needs its own reviewed entry.
+  const newStep=workflow.replace('        run: node cycle/tools/ui-release.mjs pack-build\n',
+    '        run: node cycle/tools/ui-release.mjs pack-build && node cycle/tools/staging-search.mjs\n');
+  assert.throws(()=>assertBuildJobFiles(newStep),/the files the build job executes/);
+  assert.throws(()=>assertBuildJobFiles(workflow,inFile('tools/ui-staging-preflight.mjs',"\nimport './staging-search.mjs';\n")),
+    /the files the build job executes/);
+  assert.throws(()=>assertBuildJobFiles(workflow,inFile('tools/ui-release.mjs',"\nconst tool='tools/staging-search.mjs';\n")),
+    /the files the build job executes/);
+});
+test('the staging origin exception is exact and counted: one more learned value anywhere fails',()=>{
+  const staging=read('.github/workflows/ui-staging.yml');
+  assertNoLearnedValue('ui-staging.yml',staging);
+  for(const mutant of [
+    staging+'\n          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ secrets.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n',
+    staging+'\n          X: ${{ vars.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n',
+    staging+'\n          VITE_FUSION_LEARNED_ORIGIN: x\n',
+    staging.replace('secrets.UI_STAGING_FUSION_LEARNED_ORIGIN','vars.UI_STAGING_FUSION_LEARNED_ORIGIN'),
+  ])assert.throws(()=>assertNoLearnedValue('ui-staging.yml',mutant));
+  for(const name of ['ui-release.yml','ui-staging-tc.yml'])
+    assert.throws(()=>assertNoLearnedValue(name,read(`.github/workflows/${name}`)+'\n          UI_STAGING_FUSION_LEARNED_ORIGIN: ${{ secrets.UI_STAGING_FUSION_LEARNED_ORIGIN }}\n'),Error,name);
+  // The tools' side of the exception: the walk over every file the build job executes, below.
+  assertBuildJobFiles(staging);
+});
 test('no workflow feeds the learned profile a value, and only the two release workflows offer it',()=>{
   for(const name of ['ui-staging.yml','ui-staging-tc.yml','ui-release.yml','ui-rebind-current.yml']){
     const workflow=read(`.github/workflows/${name}`);
     assert.equal(workflow.includes(LEARNED),['ui-staging.yml','ui-release.yml'].includes(name),name);
-    // The origin and the switches come from the pinned constant only, never from a variable, secret or input.
-    assert.doesNotMatch(workflow,/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,name);
+    assertNoLearnedValue(name,workflow);
+    assert.doesNotMatch(workflow.split(STAGING_ORIGIN_LINES['ui-staging.yml'][0][0]).join(''),/FUSION_LEARNED|VITE_FUSION_AIFS_MEMBER|weatherx-fusion-learned|fusion-learned\.weatherx|fusionLearnedLiveHost/i,name);
   }
 });
 
@@ -387,17 +578,18 @@ test('the host is one constant, assigned once from a literal, and the release pa
     'export function fusionLearnedBuildEnvironment() {','export function fusionLearnedBuildReceipt() {'],'no function takes a host');
   for(const path of ['tools/ui-release.mjs','tools/ui-staging-models.mjs','tools/ui-candidate.mjs','tools/ui-public-combined.mjs']){
     const text=read(path);
+    assertStagingOriginReads(path,text);
     assert.doesNotMatch(text,/env\??\.[A-Z_]*FUSION_LEARNED|env\[[^\]]*FUSION_LEARNED|options\??\.fusionLearnedLiveHost|fusionLearnedLiveHost/,path);
     assert.doesNotMatch(text,/\bFUSION_LEARNED_LIVE_HOST\b/,`${path} never names the host constant`);
     assert.doesNotMatch(text,/\bfusionLearned(?:LiveOrigin|BuildEnvironment|BuildReceipt)\((?!\))/,`${path} passes nothing to the learned functions`);
   }
   const source=read('tools/ui-release.mjs');
   for(const line of ['export function receiptVerificationEnvironment(profile,env=process.env){',
-    'export function publicBuildEnvironment(profile,selection,env=process.env) {',
+    'export function publicBuildEnvironment(profile,selection,env=process.env,stagingOrigin=null) {',
     "  const fusionLearned=publicCombinedLearnedProfile(profile)?fusionLearnedBuildEnvironment():{};",
     "  const result={...receiptVerificationEnvironment(profile,env),ATMOS_CODE_ONLY_BUILD:'1',"])
     assert.equal(source.split(line).length-1,1,`release path takes no host: ${line}`);
-  for(const call of ['receiptVerificationEnvironment(c.profile,process.env)','publicBuildEnvironment(profile,selection)'])
+  for(const call of ['receiptVerificationEnvironment(c.profile,process.env)','publicBuildEnvironment(profile,selection,process.env,stagingOrigin)'])
     assert.ok(source.includes(call),`release path passes no host: ${call}`);
 });
 
@@ -407,7 +599,9 @@ test('the app build and the receipt writer run with the cleaned build environmen
   // execFileSync with an env option replaces the child's environment; run adds nothing to it.
   assert.equal(source.split("const run = (command, args, options = {}) => execFileSync(command, args, { stdio: 'inherit', ...options });").length-1,1);
   const build=body('async function build() {','\nfunction buildGate() {');
-  for(const line of ['  const buildEnv=publicBuildEnvironment(profile,selection);',
+  // The staging origin secret leaves the job environment before anything else, so the inheriting children never see it.
+  assert.ok(build.startsWith('async function build() {\n  const stagingOrigin=takeStagingOrigin();\n  buildGate(); controller();\n'));
+  for(const line of ['  const buildEnv=publicBuildEnvironment(profile,selection,process.env,stagingOrigin);',
     "  run('npm',['run','build'],{cwd:app,env:{...buildEnv,ATMOS_PUBLIC_SHELL_DIR:shell,NODE_OPTIONS:'--max-old-space-size=4096'}});",
     "  run('node',[resolve(CONTROL,'ops/release/build-release-receipt.mjs'),dist,receiptPath],{env:buildEnv});",
     // The Pages Functions build inherits the job environment (docs/ui-public-combined.md, learned profile section).
