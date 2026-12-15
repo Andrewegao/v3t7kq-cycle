@@ -644,9 +644,9 @@ export function publicBuildEnvironment(profile,selection,env=process.env,staging
   if(memberDisplayProfile(profile))Object.assign(result,{ATMOS_FUSION_LEARNED_STAGING_RELEASE:'1',VITE_FUSION_LEARNED:'1',
     VITE_FUSION_AIFS_MEMBER:'1',VITE_FUSION_LEARNED_ORIGIN:stagingLearnedOrigin(stagingOrigin),VITE_MEMBER_DISPLAY:'1'});
   // Its other test-site switches, each from its own profile field (STAGING_SWITCHES), so either can be dropped alone.
-  // Atmos refuses both in a build marked public, and the storm page also outside a staging experiment release; this
-  // profile's build is neither public nor anything else (ATMOS_PUBLIC_RELEASE '0', ATMOS_STAGING_EXPERIMENT_RELEASE '1',
-  // and no Road public marker).
+  // With atmos #1308 and #1325 on Atmos master, Atmos refuses both in a build marked public, and the storm page also
+  // outside a staging experiment release; this profile's build is a non-public staging experiment release
+  // (ATMOS_PUBLIC_RELEASE '0', ATMOS_STAGING_EXPERIMENT_RELEASE '1', no Road public marker).
   if(memberDisplayProfile(profile)){
     for(const [field,row] of Object.entries(STAGING_SWITCHES))if(profile[field]===row.value)result[row.variable]=row.value;
     delete result.ATMOS_ROAD_PUBLIC_RELEASE;

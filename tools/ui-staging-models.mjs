@@ -60,8 +60,10 @@ export const TC_RELEASE_PROFILE=Object.freeze({...CORE_RELEASE_PROFILE,tcGuidanc
 // and requireUiProductionProfile refuses it as it refuses every staging experiment.
 // It also carries two more test-site switches of the Atmos app, each in its own field so that either can be dropped
 // alone (remove the field here and its entry in STAGING_SWITCHES): the disaster panel and the storm page v6. The
-// values are the ones Atmos's own staging shell deploy exports for them; Atmos's build guard and release receipt
-// refuse both in any build marked public.
+// values are the ones Atmos's own staging shell deploy exports for them. The Atmos code behind them, and Atmos's
+// refusal of each in a build marked public, exist only once atmos #1308 (panel) and #1325 (storm guard) are on Atmos
+// master; until then the panel switch does nothing and the storm switch has no Atmos guard, so the profile is not
+// dispatched before both are merged (this repository never sets either variable for any other profile).
 export const MEMBER_DISPLAY_PROFILE=Object.freeze({...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST,
   stagingDisasterPanel:'1',stagingStormPage:'v6'});
 export function memberDisplayProfile(profile){validateProfile(profile);return profile.memberDisplay===MEMBER_DISPLAY_REQUEST;}
