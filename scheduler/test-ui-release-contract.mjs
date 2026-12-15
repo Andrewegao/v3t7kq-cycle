@@ -96,6 +96,18 @@ function validateMembersCompleteness(workflow) {
       "          else",
       "            echo \"::warning::the published members index of run $RUN_ID could not be read (rclone exit $code); this slot builds and publishes no layer, a later slot asks again.\"",
       "            : > \"$published\"; echo \"has=true\" >> \"$GITHUB_OUTPUT\"",
+      "          fi",
+      "          if [ \"$FUSION_MEMBERS_DISPLAY_STAGING_SERVE\" != 1 ] || [ ! -s \"$published\" ] || ! jq -e \".runId == \\\"$RUN_ID\\\"\" \"$published\" >/dev/null 2>&1; then exit 0; fi",
+      "          jq -e '.schemaVersion == 1 and .target == \"staging\" and (.members | type == \"array\" and length > 0)' ops/fusion/members-display-staging.v1.json >/dev/null 2>&1 || exit 0",
+      "          shown=\"$RUNNER_TEMP/members-display-published.json\"",
+      "          code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/display/display-index.json\" > \"$shown\" 2>/dev/null || code=$?",
+      "          if [ -s \"$shown\" ] && [ \"$code\" = 0 ]; then",
+      "            echo \"display=present\" >> \"$GITHUB_OUTPUT\"",
+      "          elif [ ! -s \"$shown\" ] && [[ \"$code\" =~ ^(0|3|4)$ ]]; then",
+      "            echo \"display=missing\" >> \"$GITHUB_OUTPUT\"",
+      "          else",
+      "            echo \"::warning::the member display index of run $RUN_ID could not be read (rclone exit $code); the layer is not built again for the display at this slot, a later slot asks again.\"",
+      "            echo \"display=unknown\" >> \"$GITHUB_OUTPUT\"",
       "          fi",],
     "What is left to do for this run (members prefix, counted)": [
       "        id: todo",
@@ -104,6 +116,7 @@ function validateMembersCompleteness(workflow) {
       "          FUSION_LEARNED_R2_PREFIX: private/fusion-learned/v1-members",
       "          HAS: ${{ steps.served.outputs.has }}",
       "          PUBLISH: ${{ steps.served.outputs.publish }}",
+      "          DISPLAY_MISSING: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && steps.served.outputs.display == 'missing' }}",
       "          RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}",
       "          RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}",
       "        run: |",
@@ -118,6 +131,10 @@ function validateMembersCompleteness(workflow) {
       "              echo \"::warning::needs-build failed; the published layer of run $RUN_ID stays as it is at this slot.\"",
       "            fi",
       "            if [ \"$AGAIN\" = true ]; then echo \"::notice::The published members layer of run $RUN_ID is incomplete; it is built again.\"; fi",
+      "          fi",
+      "          if [ \"$AGAIN\" != true ] && [ \"$DISPLAY_MISSING\" = true ] && [ \"$PUBLISH\" = true ] && [ \"$HAS\" = true ]; then",
+      "            AGAIN=true",
+      "            echo \"::notice::Run $RUN_ID has its members layer on staging but no member display yet; the layer is built again so the display can be exported (a later slot that finds a display index does not build it again).\"",
       "          fi",
       "          export AGAIN",
       "          python3 -I - <<'PYCODE'",
@@ -213,6 +230,94 @@ function validateMembersCompleteness(workflow) {
     assert.throws(() => validateMembersCompleteness(learned.replace(from, () => to)), why, `fault not caught: ${from.slice(0, 80)}`);
   }
 }
+// fusion-learned.yml, the member display (atmos docs/FUSION_MEMBERS_DISPLAY.md): three steps after the layer's serve step,
+// behind FUSION_MEMBERS_DISPLAY_STAGING_SERVE and the layer's staging switch, only where this run's daily step built the
+// layer. The export runs atmos code and holds no key; the check holds no key and runs no atmos code; the upload holds the
+// staging key and runs rclone and jq only. None of them can fail the job or keep the !cancelled() steps after them from
+// running. The samples are removed right after the export in every case, and in the daily step as before when the
+// export will not run. The capped steps sum to 121 minutes inside the job's 130 (a margin of 9).
+function validateMemberDisplay(job) {
+  const steps = job.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1), names = steps.map(step => step.split('\n')[0]);
+  const at = name => { const i = names.indexOf(`name: ${name}`); assert.ok(i >= 0, `member display step: ${name}`); return i; };
+  const serve = at("Serve the members layer to staging (owner's publish switch only)");
+  const exported = at('Export the member display (display switch only; atmos code, no key here)'), cleanup = at('Remove the samples from the runner (always, after the member display export)');
+  const check = at('Check the member display against the staging record (no key here)'), upload = at('Upload the member display to staging (display switch only; the approved files, then the index, read back)');
+  assert.deepEqual([exported, cleanup, check, upload], [serve + 1, serve + 2, serve + 3, serve + 4], 'the display steps follow the layer serve step, in this order');
+  assert.equal(names[upload + 1], 'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)');
+  const switches = "vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1'";
+  const head = (i, lines) => assert.ok(steps[i].startsWith(`${names[i]}\n${lines.join('\n')}\n`), `member display step not as pinned: ${names[i].slice(6)}`);
+  head(exported, ['        id: display_export', `        if: \${{ !cancelled() && ${switches} && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}`,
+    '        continue-on-error: true', '        timeout-minutes: 8', '        env:', '          SLOT_STARTED: ${{ steps.start.outputs.started }}', '        run: |', '          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1', '          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1']);
+  assert.equal(steps[cleanup].replace(/\n+$/, ''), `${names[cleanup]}\n        if: \${{ always() }}\n        run: rm -rf "$RUNNER_TEMP/members/work"`);
+  head(check, ['        id: display_check', `        if: \${{ !cancelled() && ${switches} && steps.display_export.outcome == 'success' && steps.display_export.outputs.index == 'true' }}`,
+    '        continue-on-error: true', '        timeout-minutes: 3', '        run: |', '          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1', '          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1']);
+  head(upload, ['        id: display_upload', `        if: \${{ !cancelled() && ${switches} && steps.display_check.outcome == 'success' }}`,
+    '        continue-on-error: true', '        timeout-minutes: 5', '        env:', '          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}',
+    '          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}', "          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}",
+    '        run: |', '          set -f', '          test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1', '          test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1']);
+  // the export: no key, no remote; the exporter's one command, its output a sibling of members/out
+  for (const i of [exported, cleanup, check]) assert.doesNotMatch(steps[i], /secrets\.|RCLONE_|\brclone\b|weatherx:|SERVED_RUNS|LIVE_INDEX|set -x/, `${names[i]} holds no key`);
+  assert.ok(steps[exported].includes('\n          code=0; data/.venv/bin/python -I data/fusion_members_display.py export --run "$RUN_ID" --work "$work" --record ops/fusion/members-display-staging.v1.json --out "$out" --layer-index "$layer" --slot-started "$SLOT_STARTED" --budget-min 6 || code=$?\n'));
+  assert.ok(steps[exported].includes('\n          work="$RUNNER_TEMP/members/work" out="$RUNNER_TEMP/members/display" layer="$RUNNER_TEMP/members/out/$RUN_ID/members/members-index.json"\n          rm -rf "$out" "$RUNNER_TEMP/members/display-approved"; mkdir "$out"\n'));
+  // the slot's start: written once, by the job's first step
+  assert.match(steps[0], /\n        id: start\n[^]*\n          echo "started=\$\(date -u \+%Y-%m-%dT%H:%M:%SZ\)" >> "\$GITHUB_OUTPUT"\n/);
+  assert.equal(job.split('steps.start.outputs.started').length - 1, 1);
+  // the check: no atmos code, nothing run from the display folder; the record from the checked-out commit
+  assert.doesNotMatch(steps[check], /python|data\/|\.py\b|\b(?:bash|sh|node|perl|ruby|source|eval|exec|xargs)\b |(?:^\s*|[;&|]\s*|\$\(\s*|\bthen\s+|\bdo\s+)"?\$(?:out|index)\b/m, 'the check runs nothing from the display folder');
+  assert.ok(steps[check].includes('\n          git cat-file blob HEAD:ops/fusion/members-display-staging.v1.json > "$ok/record.json" || no '));
+  // the upload: steps (a), b0 (the same build: nothing), the empty case, then (b) to (g) in this order; the index is never removed before the new one is written, only after a bad read-back
+  const run = steps[upload].split(/^        run: \|\n/m)[1];
+  const order = ['rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" > "$pub/display-index.json"', 'echo "::notice::Staging already has exactly this member display', 'echo "::notice::The record names no member: nothing uploaded;', 'is more than 48 h old; its member display is not uploaded', 'if [ -n "$lost" ]; then',
+    'for name in $(cat "$ok/approved.txt"); do\n            [[ "$name" =~ $p1', 'rclone --s3-no-check-bucket copyto "$out/$name"', 'rclone --s3-no-check-bucket copyto "$ok/display-index.json"',
+    'got="$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/display-index.json"', 'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/display-index.json"',
+    'there="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/")"', 'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/$name"'].map(text => run.indexOf(text));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `the upload is not in the order a to g: ${order}`);
+  assert.equal(run.split('/members/display/display-index.json"').length - 1, 4, 'the index: read, written once, read back, removed after a bad read-back');
+  assert.doesNotMatch(run, /\bpurge\b|set -x/);
+  // the samples: removed in the daily step as before unless the export will read them, and after the export in every case
+  const daily = steps[names.findIndex(name => name.startsWith('name: Ingest each scheduled member'))];
+  assert.match(daily, /^          DISPLAY: \$\{\{ vars\.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' \}\}$/m);
+  assert.match(daily, /^          if \[ "\$DISPLAY" = true \] && \[ "\$LAYER" = true \]; then echo "the samples stay on the runner for the member display export"; else rm -rf "\$RUNNER_TEMP\/members\/work"; fi$/m);
+  assert.equal(job.split('rm -rf "$RUNNER_TEMP/members/work"').length - 1, 2, 'the samples are removed in two places only');
+  // one display need builds the layer again, and only that one: the layer is on staging but the run has no display
+  // index (both switches on; the served step read it). Otherwise no learned-state pull or layer build for the display.
+  assert.doesNotMatch(steps[names.findIndex(name => name.startsWith('name: Restore the learned bake state'))], /DISPLAY|display/);
+  const todo = steps[names.findIndex(name => name.startsWith('name: What is left to do'))];
+  assert.deepEqual(todo.match(/^.*(?:DISPLAY|display).*$/gm), [
+    `          DISPLAY_MISSING: \${{ ${switches} && steps.served.outputs.display == 'missing' }}`,
+    '          if [ "$AGAIN" != true ] && [ "$DISPLAY_MISSING" = true ] && [ "$PUBLISH" = true ] && [ "$HAS" = true ]; then',
+    '            echo "::notice::Run $RUN_ID has its members layer on staging but no member display yet; the layer is built again so the display can be exported (a later slot that finds a display index does not build it again)."'], 'the layer is built again for the display only when the run has no display index');
+  const served = steps[names.findIndex(name => name.startsWith("name: Does staging already have this run's layer"))];
+  assert.deepEqual(served.match(/^.*display=missing.*$/gm), ['            echo "display=missing" >> "$GITHUB_OUTPUT"'], 'display=missing is written in one place');
+  assert.ok(served.indexOf('\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 ] || [ ! -s "$published" ] ') > served.indexOf('            : > "$published"; echo "has=true"'), 'the display index is read only after the layer index, and only with the switch on');
+  // the caps: 121 minutes of capped steps inside the job's 130
+  assert.match(job, /^    timeout-minutes: 130$/m);
+  assert.equal([...job.matchAll(/^        timeout-minutes: (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 121);
+  for (const i of [exported, check, upload]) assert.match(steps[i], /^        continue-on-error: true$/m);
+}
+{
+  const learned = await readWorkflow('fusion-learned.yml');
+  const job = workflow => workflow.split(/^  members:\n/m)[1].split(/^  [a-z-]+:\n/m)[0];
+  validateMemberDisplay(job(learned));
+  for (const [from, to, why] of [
+    ["steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}\n        continue-on-error: true\n        timeout-minutes: 8", "steps.daily.outcome == 'success' }}\n        continue-on-error: true\n        timeout-minutes: 8", /not as pinned: Export/],
+    ['        id: display_check\n', '        id: display_check\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n', /not as pinned: Check/],
+    ['        id: display_upload\n        if: ${{ !cancelled() && ', '        id: display_upload\n        if: ${{ ', /not as pinned: Upload/],
+    ['        id: display_upload\n        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == \'1\' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == \'1\' && steps.display_check.outcome == \'success\' }}\n        continue-on-error: true\n', '        id: display_upload\n        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == \'1\' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == \'1\' && steps.display_check.outcome == \'success\' }}\n', /not as pinned: Upload/],
+    ['        if: ${{ always() }}\n', '        if: ${{ success() }}\n', /Remove the samples|deepStrictEqual|strictEqual/],
+    ['; else rm -rf "$RUNNER_TEMP/members/work"; fi\n', '; fi\n', /DISPLAY|rm -rf|two places/],
+    ['    timeout-minutes: 130\n', '    timeout-minutes: 125\n', /130/],
+    ['        timeout-minutes: 3\n', '        timeout-minutes: 13\n', /not as pinned: Check/],
+    ['          git cat-file blob HEAD:ops', '          cat ops/fusion/members-display-staging.v1.json > /dev/null; git cat-file blob HEAD:ops', /git cat-file|ok/],
+    ["          DISPLAY_MISSING: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && ", '          DISPLAY_MISSING: ${{ ', /built again for the display only/],
+    [' && [ "$PUBLISH" = true ] && [ "$HAS" = true ]; then\n            AGAIN=true\n', '; then\n            AGAIN=true\n', /built again for the display only/],
+    ['            echo "display=missing" >> "$GITHUB_OUTPUT"\n          else\n', '            echo "display=missing" >> "$GITHUB_OUTPUT"\n          else\n            echo "display=missing" >> "$GITHUB_OUTPUT"\n', /written in one place/],
+    ['          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 ] || [ ! -s "$published" ] ', '          if [ ! -s "$published" ] ', /only with the switch on/],
+  ]) {
+    assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from.slice(0, 80)}`);
+    assert.throws(() => validateMemberDisplay(job(learned.replace(from, () => to))), why, `fault not caught: ${from.slice(0, 80)}`);
+  }
+}
 for (const workflowName of workflowNames) {
   const workflow = await readWorkflow(workflowName);
   for (const line of workflow.split('\n').filter((candidate) => /\buses:/.test(candidate))) {
@@ -256,12 +361,14 @@ for (const workflowName of workflowNames) {
       //
       // A second exception of the same shape, the members job (owner 2026-12-09: the daily extra-models
       // layer, served to staging only behind the owner's publish switch): it names the same staging pair,
-      // only in its five rclone-only steps (never in a step that runs atmos code), behind its own switches
+      // only in its seven rclone-only steps (never in a step that runs atmos code), behind its own switches
       // FUSION_MEMBERS_LAYER and FUSION_MEMBERS_LAYER_STAGING_SERVE, and only under runs/ of the same
       // staging prefix, where it may write or remove nothing but runs/<run>/members/. Its last two steps write and
       // remove runs/<run>/members/live-members-index.json, the one object that lets the live Worker answer a run's
       // extra models, behind a further switch FUSION_MEMBERS_LAYER_LIVE_SERVE. The one staging path outside runs/
-      // is live-index.json, which this job only ever reads.
+      // is live-index.json, which this job only ever reads. The member display (FUSION_MEMBERS_DISPLAY_STAGING_SERVE, atmos
+      // docs/FUSION_MEMBERS_DISPLAY.md) adds two of the seven: its upload, below runs/<run>/members/display/ only, and its
+      // withdrawal; the export and the check before the upload hold no key.
       assert.deepEqual([...new Set([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match => match[1]))].sort(),
         ['ATMOS_DEPLOY_KEY', 'FUSION_LEARNED_R2_ACCESS_KEY_ID', 'FUSION_LEARNED_R2_SECRET_ACCESS_KEY',
           'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']);
@@ -272,30 +379,40 @@ for (const workflowName of workflowNames) {
       assert.match(membersJob, /^          test "\$FUSION_MEMBERS_LAYER" = 1$/m);
       assert.deepEqual([...new Set(membersJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
         ['weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs', 'weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json']);
-      for (const name of ['FUSION_MEMBERS_LAYER', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_LEARNED_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE']) {
+      for (const name of ['FUSION_MEMBERS_LAYER', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_LEARNED_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE', 'FUSION_MEMBERS_DISPLAY_STAGING_SERVE']) {
         assert.equal(membersJob.split(`\n      ${name}: \${{ vars.${name} }}\n`).length - 1, 1, name);
         assert.equal((membersJob.match(new RegExp(`^\\s+${name}:`, 'gm')) || []).length, 1, `${name} is set once`);
       }
       assert.match(serveJob, /^      FUSION_MEMBERS_LAYER_LIVE_SERVE: \$\{\{ vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE \}\}$/m);
+      assert.match(serveJob, /^      FUSION_MEMBERS_DISPLAY_STAGING_SERVE: \$\{\{ vars\.FUSION_MEMBERS_DISPLAY_STAGING_SERVE \}\}$/m);
       assert.equal((membersJob.match(/^\s+(?:SERVED_RUNS|LIVE_INDEX):/gm) || []).length, 2, 'each staging place is set once');
-      // the staging pair lives in step env only, in exactly five steps, none of which runs Python or atmos code
+      // the staging pair lives in step env only, in exactly seven steps, none of which runs Python or atmos code
       assert.doesNotMatch(membersJob.split(/^    steps:\n/m)[0], /secrets\.R2_/);
       const membersStagingSteps = membersJob.split(/^    steps:\n/m)[1].split(/^      - /m).filter(step => /secrets\.R2_/.test(step));
       assert.deepEqual(membersStagingSteps.map(step => step.split('\n')[0]), [
         'name: Withdraw every members layer from staging (publish switch off)',
+        'name: Withdraw every member display from staging (display switch off, or a record that names no member)',
         'name: Does staging already have this run\'s layer (only with the publish switch on)',
         'name: Serve the members layer to staging (owner\'s publish switch only)',
+        'name: Upload the member display to staging (display switch only; the approved files, then the index, read back)',
         'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)',
         'name: Withdraw every live members index (any of the four switches it needs is off)']);
       for (const step of membersStagingSteps) assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE/);
       assert.match(membersStagingSteps[0], /^        if: \$\{\{ vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' \}\}$/m);
-      assert.match(membersStagingSteps[1], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
-      assert.match(membersStagingSteps[2], /^        if: \$\{\{ steps\.served\.outputs\.publish == 'true' && /m);
-      assert.match(membersStagingSteps[2], /^          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1$/m);
-      assert.match(membersStagingSteps[2], /^          test -z "\$\(find "\$RUNNER_TEMP\/members\/out" -type f ! -name members-index\.json ! -name 'layer-\*\.bin' -print -quit\)"$/m);
+      // the one member display withdrawal of this job: switch off, or (switch on) a valid record that names no member
+      assert.ok(membersStagingSteps[1].includes("\n        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}\n"));
+      assert.ok(membersStagingSteps[1].includes(`\n        run: |\n          set -f\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1 ]; then\n            test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n`));
+      assert.ok(membersStagingSteps[1].includes("\n            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0\n"));
+      assert.ok(membersJob.indexOf('\n      - name: Verify a clean atmos checkout that carries the members job\n') < membersJob.indexOf('\n      - name: Withdraw every member display from staging ('), 'it reads the checked-out record');
+      assert.equal(membersJob.split('--include /display-index.json').length - 1, 1, 'one purge (every run), nothing else removes a whole display');
+      assert.ok(membersStagingSteps[1].includes('\n        continue-on-error: true\n'), 'the withdrawal never costs the ingest');
+      assert.match(membersStagingSteps[2], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
+      assert.match(membersStagingSteps[3], /^        if: \$\{\{ steps\.served\.outputs\.publish == 'true' && /m);
+      assert.match(membersStagingSteps[3], /^          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1$/m);
+      assert.match(membersStagingSteps[3], /^          test -z "\$\(find "\$RUNNER_TEMP\/members\/out" -type f ! -name members-index\.json ! -name 'layer-\*\.bin' -print -quit\)"$/m);
       // the live members switch: tested in the step's `if` and again by its first line; the withdrawal likewise
-      assert.match(membersStagingSteps[3], /^        if: \$\{\{ !cancelled\(\) && vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' \}\}$/m);
-      assert.match(membersStagingSteps[3], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1\n/m);
+      assert.match(membersStagingSteps[5], /^        if: \$\{\{ !cancelled\(\) && vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' \}\}$/m);
+      assert.match(membersStagingSteps[5], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1\n/m);
       // (in both jobs: with any of the four switches off; FUSION_MEMBERS_LAYER off is seen only by serve, as the members
       // job does not start without it)
       const liveMembersSwitches = ['FUSION_MEMBERS_LAYER_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_MEMBERS_LAYER', 'FUSION_LEARNED_LIVE_SERVE'];
@@ -312,9 +429,47 @@ for (const workflowName of workflowNames) {
       // review 2026-12-10: the bare root is only ever listed (never purged or copied to), no path can climb out,
       // no variable that forms a staging path is reassigned, no other program runs beside rclone and jq, and the
       // publish switch is the first thing each switched step tests
+      // the member display withdrawal lists the runs once, bounded, and keeps only run ids (as the loop line below pins)
+      const displayListing = `          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?`;
+      assert.equal(membersJob.split(`\n${displayListing}\n`).length - 1, 1);
+      assert.equal(membersJob.split(`\n          for run in $(printf '%s\\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do\n`).length - 1, 1);
+      // and stays bounded (it must never block the ingest): the step whole (comment lines aside), as the serve job's
+      // withdrawal is pinned: every rclone call under timeout -k 10 60, the clock started once before the loop, and no
+      // new run started after 120 s (a run already started can still take its three calls)
+      const displayWithdrawal = [
+        "name: Withdraw every member display from staging (display switch off, or a record that names no member)",
+        "        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}",
+        "        continue-on-error: true",
+        "        env:",
+        "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+        "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+        "          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}",
+        "        run: |",
+        "          set -f",
+        "          if [ \"$FUSION_MEMBERS_DISPLAY_STAGING_SERVE\" = 1 ]; then",
+        "            test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" = 1",
+        "            jq -e '.schemaVersion == 1 and .target == \"staging\" and (.members | type == \"array\")' ops/fusion/members-display-staging.v1.json >/dev/null 2>&1 || { echo \"::warning::the staging display record could not be read; the member displays on staging are left as they are.\"; exit 0; }",
+        "            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0",
+        "            echo \"::notice::The staging display record names no member: the member display of every run is withdrawn.\"",
+        "          fi",
+        "          if [ \"$HAVE_STAGING_KEY\" != true ]; then echo \"::warning::no staging key: member displays on staging not checked\"; exit 0; fi",
+        "          test \"$SERVED_RUNS\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs",
+        "          began=$SECONDS; code=0",
+        "          listed=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED_RUNS/\" 2>/dev/null)\" || code=$?",
+        "          if [ \"$code\" != 0 ]; then echo \"::warning::the runs on staging could not be listed (rclone exit $code); the member displays are left as they are, the next serve or members run tries again.\"; exit 0; fi",
+        "          for run in $(printf '%s\\n' \"$listed\" | tr -d / | grep -E '^[0-9]{10}$' || true); do",
+        "            if [ $((SECONDS - began)) -ge 120 ]; then echo \"::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on.\"; break; fi",
+        "            code=0; held=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED_RUNS/$run/members/display/\" 2>/dev/null)\" || code=$?",
+        "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
+        "            code=0",
+        "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include /display-index.json || code=$?",
+        "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
+        "            if [ \"$code\" = 0 ]; then echo \"withdrawn: member display of run $run\"; else echo \"::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again.\"; fi",
+        "          done"];
+      assert.equal(membersStagingSteps[1].replace(/^\s*#.*\n/gm, '').replace(/\n+$/, ''), displayWithdrawal.join('\n'), 'members step not as pinned: the member display withdrawal');
       const liveMembersListing = `          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED_RUNS/")" || code=$?`;
       for (const step of membersStagingSteps) {
-        for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) if (line !== liveMembersListing) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
+        for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) if (line !== liveMembersListing && line !== displayListing) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
         assert.doesNotMatch(step, /\.\.|\$\{SERVED_RUNS|\$SERVED_RUNS(?![\/"])|"\$SERVED_RUNS"(?! = weatherx:)|weatherx:(?!weatherx-data-staging\/fusion-learned-staging\/v1\/(?:runs|live-index\.json)$)|\$\{LIVE_INDEX|\$LIVE_INDEX(?!")|^\s*(?:SERVED_RUNS|LIVE_INDEX)=|^\s*(?:run|old|RUN_ID|dir)=(?!"\$RUNNER_TEMP\/members\/out\/\$RUN_ID\/members"$)|secrets\[|toJSON\(secrets|\b(?:bash|sh|node|perl|ruby|source)\b /m);
       }
       assert.doesNotMatch(workflow, /secrets\[|toJSON\(secrets\)/);
@@ -322,11 +477,17 @@ for (const workflowName of workflowNames) {
       // live-index.json is only read; live-members-index.json is written once, from the bytes the step checked
       const membersWrites = [
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
         'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
         'if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi',
         'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true',
+        'rclone --s3-no-check-bucket copyto "$out/$name" "$SERVED_RUNS/$RUN_ID/members/display/$name" || rclone --s3-no-check-bucket copyto "$out/$name" "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::error::$name could not be uploaded; the published display stays as it is."; exit 1; }',
+        'rclone --s3-no-check-bucket copyto "$ok/display-index.json" "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::warning::the display index write of run $RUN_ID reported an error; it is read back."',
+        'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::error::the display index of run $RUN_ID could not be removed."',
+        'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::warning::$name could not be removed; a later upload tries again."; continue; }',
         'rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then'];
@@ -478,10 +639,12 @@ for (const workflowName of workflowNames) {
       for (const [name, lines] of Object.entries(pinnedMembersSteps)) {
         assert.equal(membersSteps.find(step => step.split('\n')[0] === `name: ${name}`)?.replace(/\n+$/, ''), [`name: ${name}`, ...lines].join('\n'), `members step not as pinned: ${name}`);
       }
-      // in this order, and they close the job: the copy after the layer, the withdrawal after the copy
-      assert.deepEqual(membersSteps.slice(-3).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).map(name => `name: ${name}`));
-      assert.match(membersStagingSteps[1], /^        run: \|\n          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then /m);
-      assert.match(membersStagingSteps[2], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n/m);
+      // in this order: the copy after the layer (the member display's steps between them), the withdrawal after the copy,
+      // and these two close the job
+      assert.deepEqual(membersSteps.slice(-2).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
+      validateMemberDisplay(membersJob);
+      assert.match(membersStagingSteps[2], /^        run: \|\n          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then /m);
+      assert.match(membersStagingSteps[3], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n/m);
       assert.match(serveJob, /^    if: \$\{\{ vars\.FUSION_LEARNED_BAKE == '1' && github\.ref == 'refs\/heads\/main' && vars\.FUSION_LEARNED_STAGING_SERVE == '1' && /m);
       assert.match(serveJob, /^          test "\$FUSION_LEARNED_STAGING_SERVE" = 1$/m);
       assert.deepEqual([...new Set(serveJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
@@ -517,11 +680,12 @@ for (const workflowName of workflowNames) {
         'name: Compare with the copy staging has now',
         'name: Put the copy where the staging Worker reads it',
         'name: Withdraw every members layer from staging (members publish switch off)',
+        'name: Withdraw every member display from staging (display switch off)',
         'name: Write the live index (live switch only; checks 1 to 4, then the one write, last)',
         'name: Withdraw the live index (live switch off)',
         'name: Keep the newest 3 run folders (never one either index names; tiles only)',
         'name: Withdraw every live members index (any of the four switches it needs is off)']);
-      const [compareStep, putStep, , liveStep, withdrawLiveStep, retainStep] = stagingSteps;
+      const [compareStep, putStep, , , liveStep, withdrawLiveStep, retainStep] = stagingSteps;
       for (const step of stagingSteps) {
         assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE|\b(?:bash|sh|node|perl|ruby|source|eval)\b |\bxargs\b|\bcurl\b|\baws\b/);
         assert.doesNotMatch(step.split(/^        run: \|\n/m)[0], /^\s+SERVED:/m);
@@ -533,6 +697,8 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude \'/runs/**\' --checksum --transfers 8',
         'rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"',
         'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include \'/tile-*.bin.gz\'',
@@ -543,7 +709,7 @@ for (const workflowName of workflowNames) {
         assert.ok(calls.length >= 1, line);
         if (calls.every(verb => verb === 'cat' || verb === 'lsf')) {
           for (const [path] of line.matchAll(/"\$SERVED[^"]*"/g)) {
-            assert.match(path, /^"\$SERVED\/(?:|index\.json|live-index\.json|\$name|runs\/|runs\/\$RUN\/)"$/, path);
+            assert.match(path, /^"\$SERVED\/(?:|index\.json|live-index\.json|\$name|runs\/|runs\/\$RUN\/|runs\/\$run\/members\/display\/)"$/, path);
           }
           continue;
         }
@@ -551,7 +717,7 @@ for (const workflowName of workflowNames) {
         writesSeen.push(line.trim());
       }
       assert.deepEqual(writesSeen, stagingWrites, 'each pinned staging write once, in this order');
-      assert.equal(workflow.split(stagingWrites[4]).length - 1, 1, 'live-index.json is written once, in the live step');
+      assert.equal(workflow.split(stagingWrites[6]).length - 1, 1, 'live-index.json is written once, in the live step');
       assert.doesNotMatch(serveJob.split(/^    steps:\n/m)[0], /secrets\./);
       assert.doesNotMatch(serveSteps.slice(1).filter(step => !stagingSteps.includes(step)).join(''), /\$SERVED|weatherx:|secrets\.R2_|RCLONE_CONFIG_WEATHERX_/);
       // the bare root is only ever listed; every removal ends in a 10-digit run folder; the only object names
@@ -560,12 +726,13 @@ for (const workflowName of workflowNames) {
         assert.ok(line.trim() === 'test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1' || line.trim() === stagingWrites[1] || /\brclone --s3-no-check-bucket lsf --files-only --include \/(?:live-)?index\.json (?:--include \/live-index\.json )?"\$SERVED\/"\)"$/.test(line), line);
       }
       for (const [, target] of serveJob.matchAll(/\b(?:purge|delete|deletefile|rmdirs?)\s+(?:--[\w-]+\s+)*("[^"]*")/g)) {
-        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|runs\/\$run\/members\/live-members-index\.json|live-index\.json)"$/, target);
+        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|runs\/\$run\/members\/display|runs\/\$run\/members\/live-members-index\.json|live-index\.json)"$/, target);
       }
       assert.deepEqual([...new Set([...serveJob.matchAll(/"\$SERVED\/(?!runs\/)([^"$]+)"/g)].map(match => match[1]))].sort(),
         ['index.json', 'live-index.json']);
       // the members loop, the live check and the retention take run folders only from a 10-digit listing
-      assert.match(serveJob, /^          for run in \$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED\/runs\/" 2>\/dev\/null \| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$' \|\| true\); do$/m);
+      assert.match(serveJob, /^          for run in \$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED\/runs\/" 2>\/dev\/null \| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$' \|\| true\); do$/m); // the members layer's
+      assert.match(serveJob, /^          for run in \$\(printf '%s\\n' "\$listed" \| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$' \|\| true\); do$/m); // the member display's
       assert.match(retainStep, /^          if ! listing="\$\(rclone --s3-no-check-bucket lsf -R --files-only --include '\/\*\/tile-\*\.bin\.gz' "\$SERVED\/runs\/"\)"; then$/m);
       assert.match(retainStep, /^          folders="\$\(cut -d\/ -f1 <<<"\$listing" \| grep -E '\^\[0-9\]\{8\}00\$' \| sort -u -r \|\| true\)"$/m);
       assert.match(putStep, /^          \[\[ "\$RUN" =~ \^\[0-9\]\{8\}00\$ \]\] \|\| exit 1$/m);
@@ -612,7 +779,7 @@ for (const workflowName of workflowNames) {
       assert.match(liveStep, /^          ISSUED: \$\{\{ steps\.issued\.outputs\.exists \}\}$/m);
       const liveRun = liveStep.split(/^        run: \|\n/m)[1];
       const at = text => { const i = liveRun.indexOf(text); assert.ok(i >= 0, text); return i; };
-      const liveWrite = at(stagingWrites[4]);
+      const liveWrite = at(stagingWrites[6]);
       for (const check of [
         'test "$ISSUED" = true || { ',                                                              // check 2
         'rclone --s3-no-check-bucket cat "$SERVED/index.json" > "$live/index.json"',                // the staging index, once
@@ -708,6 +875,27 @@ for (const workflowName of workflowNames) {
           "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
           "          for run in $(rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do",
           "            rclone --s3-no-check-bucket purge \"$SERVED/runs/$run/members\" 2>/dev/null && echo \"withdrawn: members layer of run $run\" || true",
+          "          done",],
+        "Withdraw every member display from staging (display switch off)": [
+          "        if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}",
+          "        env:",
+          "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+          "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+          "        run: |",
+          "          set -f",
+          "          test \"$FUSION_MEMBERS_DISPLAY_STAGING_SERVE\" != 1",
+          "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
+          "          began=$SECONDS; code=0",
+          "          listed=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null)\" || code=$?",
+          "          if [ \"$code\" != 0 ]; then echo \"::warning::the runs on staging could not be listed (rclone exit $code); the member displays are left as they are, the next serve or members run tries again.\"; exit 0; fi",
+          "          for run in $(printf '%s\\n' \"$listed\" | tr -d / | grep -E '^[0-9]{10}$' || true); do",
+          "            if [ $((SECONDS - began)) -ge 120 ]; then echo \"::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on.\"; break; fi",
+          "            code=0; held=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED/runs/$run/members/display/\" 2>/dev/null)\" || code=$?",
+          "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
+          "            code=0",
+          "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include /display-index.json || code=$?",
+          "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
+          "            if [ \"$code\" = 0 ]; then echo \"withdrawn: member display of run $run\"; else echo \"::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again.\"; fi",
           "          done",],
         "Live check 2, the run's shadow issue is stored (live switch only; counted by the store module)": [
           "        id: issued",
@@ -859,10 +1047,10 @@ for (const workflowName of workflowNames) {
         assert.ok(step, name);
         assert.equal(step.replace(/\n+$/, ''), [`name: ${name}`, ...pinnedServeSteps[name]].join('\n'), `serve step not as pinned: ${name}`);
       }
-      // in this order, the last seven closing the job; nothing in serve may continue after its own failure
+      // in this order, the last eight closing the job; nothing in serve may continue after its own failure
       const pinnedAt = pinnedNames.map(stepNamed);
       assert.deepEqual(pinnedAt, [...pinnedAt].sort((a, b) => a - b));
-      assert.deepEqual(pinnedAt.slice(2), [serveSteps.length - 7, serveSteps.length - 6, serveSteps.length - 5, serveSteps.length - 4, serveSteps.length - 3, serveSteps.length - 2, serveSteps.length - 1]);
+      assert.deepEqual(pinnedAt.slice(2), [8, 7, 6, 5, 4, 3, 2, 1].map(back => serveSteps.length - back));
       assert.doesNotMatch(serveJob.replace(/^\s*#.*\n/gm, ''), /continue-on-error/);
       // the stored-issue answer: in the run job's skip of an issued run and live check 2 (then the members jobs' own), only these
       assert.deepEqual([...workflow.matchAll(/^\s*exists = .*$/gm)].map(match => match[0].trim()),
