@@ -405,14 +405,40 @@ for (const workflowName of workflowNames) {
       const displayListing = `          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?`;
       assert.equal(membersJob.split(`\n${displayListing}\n`).length - 1, 1);
       assert.equal(membersJob.split(`\n          for run in $(printf '%s\\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do\n`).length - 1, 1);
-      // and stays bounded (it must never block the ingest): each run's listing has its own timeout, the loop stops
-      // after 120 s, and every rclone call of the step is killed 10 s after its 60 s if it ignores TERM
-      assert.ok(membersStagingSteps[1].includes('\n          began=$SECONDS; code=0\n'));
-      assert.ok(membersStagingSteps[1].includes('\n            if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi\n'));
-      assert.equal(membersJob.split('\n            code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?\n').length - 1, 1);
-      const displayWithdrawalCalls = [...membersStagingSteps[1].replace(/^\s*#.*\n/gm, '').replaceAll('(rclone exit $code)', '').matchAll(/^.*\brclone\b.*$/gm)].map(match => match[0]);
-      assert.equal(displayWithdrawalCalls.length, 4, 'the withdrawal: one listing of the runs, then per run one listing and two removals');
-      for (const line of displayWithdrawalCalls) assert.equal(line.split(/\brclone\b/).length - 1, line.split('timeout -k 10 60 rclone ').length - 1, `unbounded rclone call: ${line.trim()}`);
+      // and stays bounded (it must never block the ingest): the step whole (comment lines aside), as the serve job's
+      // withdrawal is pinned: every rclone call under timeout -k 10 60, the clock started once before the loop, and no
+      // new run started after 120 s (a run already started can still take its three calls)
+      const displayWithdrawal = [
+        "name: Withdraw every member display from staging (display switch off, or a record that names no member)",
+        "        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}",
+        "        continue-on-error: true",
+        "        env:",
+        "          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+        "          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
+        "          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}",
+        "        run: |",
+        "          set -f",
+        "          if [ \"$FUSION_MEMBERS_DISPLAY_STAGING_SERVE\" = 1 ]; then",
+        "            test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" = 1",
+        "            jq -e '.schemaVersion == 1 and .target == \"staging\" and (.members | type == \"array\")' ops/fusion/members-display-staging.v1.json >/dev/null 2>&1 || { echo \"::warning::the staging display record could not be read; the member displays on staging are left as they are.\"; exit 0; }",
+        "            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0",
+        "            echo \"::notice::The staging display record names no member: the member display of every run is withdrawn.\"",
+        "          fi",
+        "          if [ \"$HAVE_STAGING_KEY\" != true ]; then echo \"::warning::no staging key: member displays on staging not checked\"; exit 0; fi",
+        "          test \"$SERVED_RUNS\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs",
+        "          began=$SECONDS; code=0",
+        "          listed=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED_RUNS/\" 2>/dev/null)\" || code=$?",
+        "          if [ \"$code\" != 0 ]; then echo \"::warning::the runs on staging could not be listed (rclone exit $code); the member displays are left as they are, the next serve or members run tries again.\"; exit 0; fi",
+        "          for run in $(printf '%s\\n' \"$listed\" | tr -d / | grep -E '^[0-9]{10}$' || true); do",
+        "            if [ $((SECONDS - began)) -ge 120 ]; then echo \"::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on.\"; break; fi",
+        "            code=0; held=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED_RUNS/$run/members/display/\" 2>/dev/null)\" || code=$?",
+        "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
+        "            code=0",
+        "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include /display-index.json || code=$?",
+        "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
+        "            if [ \"$code\" = 0 ]; then echo \"withdrawn: member display of run $run\"; else echo \"::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again.\"; fi",
+        "          done"];
+      assert.equal(membersStagingSteps[1].replace(/^\s*#.*\n/gm, '').replace(/\n+$/, ''), displayWithdrawal.join('\n'), 'members step not as pinned: the member display withdrawal');
       const liveMembersListing = `          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED_RUNS/")" || code=$?`;
       for (const step of membersStagingSteps) {
         for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) if (line !== liveMembersListing && line !== displayListing) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
