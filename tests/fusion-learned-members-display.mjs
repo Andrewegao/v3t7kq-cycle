@@ -138,7 +138,7 @@ class Runner {
     for (const dir of [this.temp, this.bucket, this.bin]) mkdirSync(dir);
     writeFileSync(join(this.bin, 'rclone'), FAKE, {mode: 0o755});
     // the clock the upload's age stop reads: FAKE_NOW seconds for `date -u +%s`, the real date otherwise
-    writeFileSync(join(this.bin, 'timeout'), '#!/bin/bash\nshift\nif [ -n "${FAKE_TIMEOUT_FAIL:-}" ] && [[ "$*" =~ $FAKE_TIMEOUT_FAIL ]]; then exit 124; fi\nexec "$@"\n', {mode: 0o755});
+    writeFileSync(join(this.bin, 'timeout'), '#!/bin/bash\nif [ "$1" = -k ]; then shift 2; fi\nshift\nif [ -n "${FAKE_TIMEOUT_FAIL:-}" ] && [[ "$*" =~ $FAKE_TIMEOUT_FAIL ]]; then exit 124; fi\nexec "$@"\n', {mode: 0o755});
     writeFileSync(join(this.bin, 'date'), '#!/bin/bash\nif [ -n "${FAKE_NOW:-}" ] && [ "$*" = "-u +%s" ]; then echo "$FAKE_NOW"; else exec /bin/date "$@"; fi\n', {mode: 0o755});
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755});

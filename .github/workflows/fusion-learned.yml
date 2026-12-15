@@ -810,7 +810,7 @@ jobs:
       # The member display (atmos docs/FUSION_MEMBERS_DISPLAY.md): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off, every
       # runs/<run>/members/display/ leaves staging at each serve run. Only below display/, and only names of the display's
       # own kinds (anchored, not recursive): the index first, then its files. A failed removal is a warning; the next serve
-      # or members run tries again. Bounded in the script (60 s per call, 120 s in all): this job has no step caps and must
+      # or members run tries again. Bounded in the script (60 s per call, killed 10 s later if it ignores TERM; 120 s in all): this job has no step caps and must
       # not fail. An empty staging record is withdrawn by the members job, which reads the record.
       - name: Withdraw every member display from staging (display switch off)
         if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}
@@ -822,15 +822,15 @@ jobs:
           test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
           began=$SECONDS; code=0
-          listed="$(timeout 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null)" || code=$?
+          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null)" || code=$?
           if [ "$code" != 0 ]; then echo "::warning::the runs on staging could not be listed (rclone exit $code); the member displays are left as they are, the next serve or members run tries again."; exit 0; fi
           for run in $(printf '%s\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do
             if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
-            code=0; held="$(timeout 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED/runs/$run/members/display/" 2>/dev/null)" || code=$?
+            code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED/runs/$run/members/display/" 2>/dev/null)" || code=$?
             if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
             code=0
-            timeout 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?
-            timeout 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
+            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?
+            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
             if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
           done
       # The live index (task M3; proposal 3.3 checks 1 to 3, H1-lite: one index, no tile copied). Check 1 is the
@@ -1106,7 +1106,7 @@ jobs:
       # reads the record of the checked-out atmos commit, so it sits after the checkout; it needs the first step's checks.
       # Every runs/<run>/members/display/ goes (also done by the serve job when the switch is off). Only below display/,
       # only names of the display's own kinds (anchored, not recursive): the index first, then its files. Never a failure
-      # of the job: continue-on-error, a removal that fails is a warning, bounded in the script (60 s a call, 120 s in all).
+      # of the job: continue-on-error, a removal that fails is a warning, bounded in the script (60 s a call, killed 10 s later if it ignores TERM; 120 s in all).
       - name: Withdraw every member display from staging (display switch off, or a record that names no member)
         if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}
         continue-on-error: true
@@ -1125,15 +1125,15 @@ jobs:
           if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: member displays on staging not checked"; exit 0; fi
           test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
           began=$SECONDS; code=0
-          listed="$(timeout 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?
+          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?
           if [ "$code" != 0 ]; then echo "::warning::the runs on staging could not be listed (rclone exit $code); the member displays are left as they are, the next serve or members run tries again."; exit 0; fi
           for run in $(printf '%s\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do
             if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
-            code=0; held="$(timeout 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?
+            code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?
             if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
             code=0
-            timeout 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
-            timeout 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
+            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
+            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
             if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
           done
       # The day's shadow issue first (the design's order: members work only after the issue is stored). Counted

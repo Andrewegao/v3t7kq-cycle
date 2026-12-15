@@ -402,7 +402,7 @@ for (const workflowName of workflowNames) {
       // no variable that forms a staging path is reassigned, no other program runs beside rclone and jq, and the
       // publish switch is the first thing each switched step tests
       // the member display withdrawal lists the runs once, bounded, and keeps only run ids (as the loop line below pins)
-      const displayListing = `          listed="$(timeout 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?`;
+      const displayListing = `          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?`;
       assert.equal(membersJob.split(`\n${displayListing}\n`).length - 1, 1);
       assert.equal(membersJob.split(`\n          for run in $(printf '%s\\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do\n`).length - 1, 1);
       const liveMembersListing = `          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED_RUNS/")" || code=$?`;
@@ -415,8 +415,8 @@ for (const workflowName of workflowNames) {
       // live-index.json is only read; live-members-index.json is written once, from the bytes the step checked
       const membersWrites = [
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
-        'timeout 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?',
-        'timeout 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
         'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
         'if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi',
@@ -635,8 +635,8 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude \'/runs/**\' --checksum --transfers 8',
         'rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"',
         'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
-        'timeout 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?',
-        'timeout 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include \'/tile-*.bin.gz\'',
@@ -824,15 +824,15 @@ for (const workflowName of workflowNames) {
           "          test \"$FUSION_MEMBERS_DISPLAY_STAGING_SERVE\" != 1",
           "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
           "          began=$SECONDS; code=0",
-          "          listed=\"$(timeout 60 rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null)\" || code=$?",
+          "          listed=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null)\" || code=$?",
           "          if [ \"$code\" != 0 ]; then echo \"::warning::the runs on staging could not be listed (rclone exit $code); the member displays are left as they are, the next serve or members run tries again.\"; exit 0; fi",
           "          for run in $(printf '%s\\n' \"$listed\" | tr -d / | grep -E '^[0-9]{10}$' || true); do",
           "            if [ $((SECONDS - began)) -ge 120 ]; then echo \"::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on.\"; break; fi",
-          "            code=0; held=\"$(timeout 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED/runs/$run/members/display/\" 2>/dev/null)\" || code=$?",
+          "            code=0; held=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED/runs/$run/members/display/\" 2>/dev/null)\" || code=$?",
           "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
           "            code=0",
-          "            timeout 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include /display-index.json || code=$?",
-          "            timeout 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
+          "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include /display-index.json || code=$?",
+          "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
           "            if [ \"$code\" = 0 ]; then echo \"withdrawn: member display of run $run\"; else echo \"::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again.\"; fi",
           "          done",],
         "Live check 2, the run's shadow issue is stored (live switch only; counted by the store module)": [
