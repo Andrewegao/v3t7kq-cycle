@@ -1,0 +1,52 @@
+# Asks for ICON a second time, on a new machine, from the component-bake chain. The whole bake asks for
+# ICON once every six hours at about 2 h 37 min after init, when the newest run is normally not complete,
+# and a slow or broken transfer loses that cycle until the next whole bake. Each component bake run
+# requests this run, which dispatches bake.yml with model=icon (that model's collector and publisher
+# only) when ICON_SECOND_ATTEMPT_ENABLED is true, the newest ICON run at least 3 h 10 min old is newer
+# than the one the site serves, no bake.yml run that can collect ICON is active (red when one has been
+# for over 8 hours), no whole-bake slot is near, the last ICON-only run ended more than 10 minutes ago
+# and fewer than two were started for that ICON run. No environment and no secret: this run can only
+# dispatch bake.yml with model=icon. The variable is a repository variable and off unless set to true.
+name: Chain ICON second attempt to the component bake
+run-name: "icon: second-attempt check after component bake run ${{ github.event.workflow_run.id }}"
+permissions:
+  contents: read
+on:
+  workflow_run:
+    workflows: [WeatherX component bake]
+    types: [requested]
+    branches: [main]
+jobs:
+  dispatch:
+    # workflow_run matches by workflow name only, so a fork pull request carrying a workflow with
+    # the same name would also fire this. Accept only this repository's dispatched or scheduled
+    # runs on main; tools/icon-second-attempt.mjs re-verifies the run through the API.
+    if: >-
+      ${{ vars.ICON_SECOND_ATTEMPT_ENABLED == 'true'
+      && (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch == 'main' }}
+    # Serializes the :07 slow and :08 HRRR requests so the second sees the first's ICON run.
+    concurrency:
+      group: weatherx-icon-second-attempt
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/icon-second-attempt.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '22'}
+      - name: Dispatch one ICON-only bake when its run is due, unserved and nothing is active
+        env:
+          ENABLED: ${{ vars.ICON_SECOND_ATTEMPT_ENABLED }}
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node tools/icon-second-attempt.mjs

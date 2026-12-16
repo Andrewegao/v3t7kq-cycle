@@ -103,6 +103,7 @@ jobs:
           node --test tests/collector-source.mjs tests/decode-runtime.mjs
           node --test tests/bake-regional-models.mjs
           node --test tests/bake-model-status.mjs
+          node --test tests/icon-second-attempt.mjs
           node --test tests/model-recovery-workflow.mjs
           python3 tests/test_recover_model_inputs.py
           python3 -m unittest tests.test_current_model_artifact

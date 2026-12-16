@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `e4b525248b237a03861eccbb87e80f5a69a938d960f4d454898ea4a0fac1d981`.
+Source digest (registry and workflow bytes): `e5d73c34627028b5357dca573f2f9bbaea11aba4c2a6c132f6658cd15623036d`.
 
-82 workflows. Ordering and output are deterministic; no API request or clock is used.
+83 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -41,6 +41,7 @@ Source digest (registry and workflow bytes): `e4b525248b237a03861eccbb87e80f5a69
 | [gdacs-route-retire](#gdacs-route-retire) | releases / Hazard feed | manual-supported | Plan, then detach the four GDACS repair Worker routes so the platform Worker serves /api/gdacs/* and /api/tc/*; verify live, re-attach on failure. | [guide](../docs/platform-production-feed-routes.md) |
 | [glofas-ingest](#glofas-ingest) | maintenance / Energy own ingest | recurring | Ingest the GloFAS v4 ensemble for the five Energy Desk dams from the Copernicus EWDS daily and publish the energy-glofas component. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [hydrology](#hydrology) | archives / Hydrology | manual-supported | Prepare hydrology artifacts through the explicit staging path. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
+| [icon-second-attempt](#icon-second-attempt) | maintenance / Model collection | recurring | On each component bake run, dispatch an ICON-only bake when the newest ICON run at least 3 h 10 min old is not served, no bake that can collect ICON is active and no whole bake is near; twice per ICON run at most (off until ICON_SECOND_ATTEMPT_ENABLED is true). | [guide](../docs/single-model-refresh.md) |
 | [model-inputs](#model-inputs) | staging / Experimental models | manual-supported | Collect isolated experimental model inputs with bounded provider concurrency. | [guide](../docs/MODEL_CLOUD_INPUTS.md) |
 | [nam-hi-diagnostic](#nam-hi-diagnostic) | staging / Experimental models | diagnostic | Diagnose a bounded NAM-HI acquisition without broadening publication authority. | [guide](../docs/nam-hi-cloud-diagnostic.md) |
 | [observation-chain](#observation-chain) | maintenance / Observation component refresh | recurring | On each component bake run, dispatch the observation lane in scheduled mode when it is enabled, idle and last started over 25 minutes ago. | [guide](../docs/observation-refresh.md) |
@@ -901,6 +902,31 @@ Checkout declarations (not a claim of approval or checkout success):
 | [prepare / Checkout atmos ref (private, read-only deploy key)](../.github/workflows/hydrology.yml#L34) | <code>Andrewegao/atmos</code> | <code>${{ inputs.atmos_ref }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
+
+
+## icon-second-attempt
+
+[.github/workflows/icon-second-attempt.yml](../.github/workflows/icon-second-attempt.yml#L1) · <code>Chain ICON second attempt to the component bake</code>
+
+Declared triggers: [workflow_run](../.github/workflows/icon-second-attempt.yml#L16) <code>{"workflows":["WeatherX component bake"],"types":["requested"],"branches":["main"]}</code>.
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [dispatch](../.github/workflows/icon-second-attempt.yml#L24) ← no needs | <code>ubuntu-24.04</code> | not declared | <code>4</code> | <code>{"group":"weatherx-icon-second-attempt","cancel-in-progress":false}</code> | not declared | <code>{"contents":"read","actions":"write"}</code> |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [dispatch](../.github/workflows/icon-second-attempt.yml#L24): <code>${{ vars.ICON_SECOND_ATTEMPT_ENABLED == 'true' &amp;&amp; (github.event.workflow_run.event == 'workflow_dispatch' &#124;&#124; github.event.workflow_run.event == 'schedule') &amp;&amp; github.event.workflow_run.head_repository.full_name == github.repository &amp;&amp; github.event.workflow_run.head_branch == 'main' }}</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [dispatch / step 1](../.github/workflows/icon-second-attempt.yml#L39) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+
+Variable references (declared names only; values and activation unknown): [ICON_SECOND_ATTEMPT_ENABLED](../.github/workflows/icon-second-attempt.yml#L25).
 
 
 ## model-inputs
