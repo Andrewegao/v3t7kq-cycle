@@ -145,6 +145,43 @@ test('Pages metadata does not retry fatal auth, redirect, HTTP, JSON, body bound
     assert.equal(f.requests.length,1);assert.deepEqual(f.sleeps,[]);
   }
 });
+test('Pages metadata repeats EPIPE only when no HTTP status was received',async()=>{
+  const f=fixture(({call})=>{if(call<3)throw transport('EPIPE');return Response.json(payload);});
+  assert.deepEqual(await pagesProjectMetadata('staging','inert-token',f.options),payload);
+  assert.equal(f.requests.length,3);assert.deepEqual(f.sleeps,[250,500]);assert.deepEqual(f.diagnostics,[]);
+  const failure=transport('EPIPE'),spent=fixture(()=>{throw failure;});
+  await assert.rejects(pagesProjectMetadata('staging','inert-token',spent.options),error=>error.cause===failure);
+  assert.equal(spent.requests.length,3);
+  assert.deepEqual(spent.diagnostics,[{kind:'ui-pages-metadata-get-failure',attempt:3,maxAttempts:3,reason:'attempts-exhausted',
+    transportCode:'EPIPE',ownTimeout:false,retryEligible:true,failureCategory:'request',httpStatus:null}]);
+  const late=fixture(({advance})=>{advance(45000);throw transport('EPIPE');});
+  await assert.rejects(pagesProjectMetadata('staging','inert-token',late.options),deadline);assert.equal(late.requests.length,1);
+  const body=fixture(()=>new Response(new ReadableStream({start(controller){controller.error(transport('EPIPE'));}})));
+  await assert.rejects(pagesProjectMetadata('staging','inert-token',body.options));
+  assert.equal(body.requests.length,1);assert.equal(body.diagnostics[0].httpStatus,200);assert.equal(body.diagnostics[0].retryEligible,false);
+});
+test('Pages metadata does not repeat a redirect, a certificate or TLS fault or invalid HTTP',async()=>{
+  for(const failure of [...['DEPTH_ZERO_SELF_SIGNED_CERT','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'ERR_SSL_TLSV1_ALERT_UNKNOWN_CA','HPE_INVALID_CONSTANT','UND_ERR_HEADERS_OVERFLOW'].map(transport),
+    new TypeError('fetch failed',{cause:new Error('unexpected redirect')})]){
+    const f=fixture(()=>{throw failure;});await assert.rejects(pagesProjectMetadata('staging','inert-token',f.options),error=>error.cause===failure);
+    assert.equal(f.requests.length,1);assert.deepEqual(f.sleeps,[]);
+  }
+});
+test('Pages metadata never reuses a connection with real Node fetch',async t=>{
+  const sockets=[],headers=[];let sent=0;
+  const server=createServer((request,response)=>{sockets.push(request.socket);headers.push(request.headers.connection);
+    response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify(payload));});
+  server.keepAliveTimeout=60000;
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  const local=`http://127.0.0.1:${server.address().port}/metadata`;
+  // Only the connection header is passed on: the inert token never leaves the process.
+  const fetcher=(_url,options)=>{sent++;return fetch(local,{method:options.method,redirect:options.redirect,signal:options.signal,
+    headers:options.headers.Connection?{Connection:options.headers.Connection}:{}});};
+  for(let read=0;read<3;read++)assert.deepEqual(await pagesProjectMetadata('staging','inert-token',{fetcher}),payload);
+  assert.equal(sent,3);assert.deepEqual(headers,['close','close','close']);assert.equal(new Set(sockets).size,3);
+});
 test('Pages metadata leaves provider-success and configuration identity gates fatal',async()=>{
   for(const value of [{success:false,result:payload.result},{success:true,result:{...payload.result,domains:['wrong.example']}}]){
     const f=fixture(()=>Response.json(value));const result=await pagesProjectMetadata('staging','inert-token',f.options);
