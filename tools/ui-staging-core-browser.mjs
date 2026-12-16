@@ -147,6 +147,72 @@ export function coreCycle(model,value){
   return value.replace(/[-:T]/g,'').slice(0,10);
 }
 
+// The staging catalog is replaced several times an hour, and for up to a few minutes the index files can answer with
+// either catalog id. A check that starts on one id and meets the other fails without a fault of the build. Such a check
+// is repeated once, completely, and only when both facts hold:
+//   1. every error it recorded shows two different catalog ids side by side, on a page without a page error;
+//   2. the index files themselves, read by this script at the start and at the failure, name all of those ids.
+// Every other failure is final, and so is a failure of the second check. The second check is the whole check again,
+// nothing of the first is kept, and it starts only after every index file has named one same id for SETTLE_MS.
+const SETTLE_MS=35_000,SETTLE_POLL_MS=7_000,SETTLE_DEADLINE_MS=240_000;
+export class CatalogMismatchError extends Error{
+  constructor(message,catalogIds){super(message);this.catalogIds=catalogIds;}
+}
+export class CoreQualificationError extends Error{
+  // mismatches: for each recorded error, in the same order, the catalog ids it shows, or null when it shows none.
+  constructor(errors,mismatches,startIds){super('one or more core models failed qualification');Object.assign(this,{errors,mismatches,startIds});}
+}
+// The catalog id of the manifest the page holds, or null unless it is a complete catalog manifest of this model.
+export function servedCatalogId(manifest,model){
+  if(manifest?.model!==model||typeof manifest.init!=='string'||typeof manifest.base!=='string')return null;
+  const id=/^\/data\/_catalog\/([^/]+)\//.exec(manifest.base)?.[1];let cycle;try{cycle=coreCycle(model,manifest.init);}catch{return null;}
+  return RELEASE_ID.test(id??'')&&manifest.base===`/data/_catalog/${id}/${model}/runs/${cycle}/`?id:null;
+}
+// The catalog id each index file names now. A regional model may have no catalog index; any other answer without a
+// readable id throws.
+export async function readCatalogIds(request=fetch){
+  const ids={};
+  await Promise.all([...Object.keys(CORE),...REGIONAL_MODELS].map(async model=>{
+    const response=await catalogMetadata(`/data/${model}/index.json`,request);
+    try{
+      const id=response.headers.get('x-weatherx-catalog');
+      if(!CORE[model]&&(response.status===404||(response.ok&&id===null)))return;
+      assert.ok(response.ok&&RELEASE_ID.test(id??''),`${model} catalog index unreadable`);ids[model]=id;
+    }finally{await response.body?.cancel().catch(()=>{});}
+  }));
+  return ids;
+}
+const distinct=ids=>[...new Set(Object.values(ids))].sort();
+export function catalogSwapProof(failure,failureIds){
+  const start=distinct(failure.startIds),now=distinct(failureIds),named=new Set([...start,...now]);
+  const changed=named.size>1;
+  const explained=failure.errors.length>0&&failure.mismatches.length===failure.errors.length
+    &&failure.mismatches.every(ids=>Array.isArray(ids)&&new Set(ids).size>1&&ids.every(id=>named.has(id)));
+  return {start,now,changed,explained,rerun:changed&&explained};
+}
+async function settledCatalog(readIds,wait,clock){
+  const deadline=clock()+SETTLE_DEADLINE_MS;let id=null,since=0;
+  for(;;){
+    const ids=distinct(await readIds()),at=clock();
+    if(ids.length!==1)id=null;else if(ids[0]!==id){id=ids[0];since=at;}else if(at-since>=SETTLE_MS)return id;
+    assert.ok(at<deadline,'the staging index files did not settle on one catalog');await wait(SETTLE_POLL_MS);
+  }
+}
+export async function runCoreMatrix(env,{attempt=coreMatrixAttempt,readIds=readCatalogIds,clock=Date.now,log=console.log,
+  wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+  let failure;
+  try{return await attempt(env);}catch(error){if(!(error instanceof CoreQualificationError))throw error;failure=error;}
+  let failureIds;
+  try{failureIds=await readIds();}catch{log('Core check failed; the staging catalog index files are unreadable: no rerun');throw failure;}
+  const proof=catalogSwapProof(failure,failureIds);
+  log(`Core check failed; catalog at the start: ${proof.start.join(', ')||'none'}; catalog at the failure: ${proof.now.join(', ')}; `
+    +`changed or disagreeing: ${proof.changed}; every error shows two of these catalogs: ${proof.explained}`);
+  if(!proof.rerun){log('No rerun: the failure is not a staging catalog swap');throw failure;}
+  let id;try{id=await settledCatalog(readIds,wait,clock);}catch{log('No rerun: the staging index files did not settle on one readable catalog');throw failure;}
+  log(`Staging catalog swap during the core check: running the complete check once more on catalog ${id}; no further rerun`);
+  return attempt(env);
+}
+
 // Serialized into Playwright. Scheduled Deck props are not a paint receipt: require the exact
 // current intent's post-selection application receipt and its accepted completed render generation.
 export function deckSurfaceProof(expected){
@@ -231,8 +297,13 @@ function baseMatches(model,cycle,catalogId,base){
   return base===`/data/_catalog/${catalogId}/${model}/runs/${cycle}/`;
 }
 
-export async function runCoreMatrix(env,now=Date.now()){
-  protocol(env);const errors=[],rows=[],selectionRequests=[],pointReleases=[];let observedRoster=null;
+async function coreMatrixAttempt(env,now=Date.now()){
+  protocol(env);const errors=[],rows=[],selectionRequests=[],pointReleases=[],mismatches=new Map();let observedRoster=null;
+  // Records one error, and the catalog ids it shows when it is a catalog mismatch on a page without a page error.
+  const recordError=(model,error,pageErrors)=>{
+    const entry={model,error:error instanceof Error?error.message:String(error)};errors.push(entry);
+    if(error instanceof CatalogMismatchError&&pageErrors?.length===0)mismatches.set(entry,error.catalogIds);
+  };
   const release=(await boundedJson('/health/release.json')).body;
   assert.equal(release.gitSha,env.UI_EXPECTED_SOURCE_SHA);assert.equal(release.releaseId,env.WEATHERX_EXPECTED_RELEASE_ID);
   const releaseRosterRows=releaseRosterProof((await boundedJson('/data/model-roster.json')).body,now);
@@ -246,6 +317,8 @@ export async function runCoreMatrix(env,now=Date.now()){
     return validateCoreIndex(result.body,model,catalogId);
   }));
   indexResults.forEach((result,index)=>{indexes[indexModels[index]]=result.status==='fulfilled'?result.value:{error:result.reason};});
+  const startIds=Object.fromEntries([...rosterRows.map(row=>[row.model,row.catalogId]),...indexModels.map(model=>[model,indexes[model].catalogId])]
+    .filter(([,id])=>typeof id==='string'));
   const {chromium}=await import(pathToFileURL(resolve(env.UI_CONTROL_ROOT,'app/node_modules/playwright/index.mjs')));
   const {PNG}=await import(pathToFileURL(resolve(env.UI_CONTROL_ROOT,'app/node_modules/pngjs/lib/png.js')));
   const browser=await chromium.launch({args:['--enable-gpu','--ignore-gpu-blocklist']});
@@ -298,7 +371,11 @@ export async function runCoreMatrix(env,now=Date.now()){
   async function exactDeckPaint(page,rule,index){
     await page.waitForFunction(({model,init,base})=>{const manifest=window.__atmos.store.getState().manifest;
       return manifest?.model===model&&manifest.init_time===init&&manifest.base===base;},
-    {model:index.model,init:index.init,base:`/data/_catalog/${index.catalogId}/${index.model}/runs/${index.cycle}/`},{timeout:45_000});
+    {model:index.model,init:index.init,base:`/data/_catalog/${index.catalogId}/${index.model}/runs/${index.cycle}/`},{timeout:45_000}).catch(async error=>{
+      const served=servedCatalogId(await page.evaluate(()=>{const manifest=window.__atmos.store.getState().manifest;
+        return {model:manifest?.model,init:manifest?.init_time,base:manifest?.base};}).catch(()=>null),index.model);
+      throw served===null?error:new CatalogMismatchError(error.message,[index.catalogId,served]);
+    });
     const camera=await fixedCamera(page,rule.location);
     if(await page.evaluate(field=>window.__atmos.store.getState().layers[field]?.visible===true,rule.field)){
       await page.evaluate(field=>window.__atmos.activateLayer(field),rule.field);
@@ -339,13 +416,15 @@ export async function runCoreMatrix(env,now=Date.now()){
       const state=await page.evaluate(({model,location})=>{const a=window.__atmos,s=a.store.getState(),m=s.manifest;return {model:m.model,init:m.init_time,base:m.base,variables:Object.keys(m.variables),sample:model==='aifs'?a.sampleWind(location.lon,location.lat):null};},{model,location:rule.location});
       assert.equal(state.model,model);assert.equal(state.init,index.init);assert.ok(baseMatches(model,index.cycle,index.catalogId,state.base),'model base/catalog identity changed');
       assert.ok(state.variables.includes(rule.field));if(model==='hrrr')assert.equal(state.variables.includes('wind'),false,'unverified HRRR wind became admitted');
-      const point=await pointProof(model,rule.location,now);assert.equal(point.runId,index.cycle,'map and point runs differ');pointReleases.push(point.releaseId);
+      const point=await pointProof(model,rule.location,now);
+      if(point.runId!==index.cycle)throw new CatalogMismatchError('map and point runs differ',[index.catalogId,point.releaseId]);
+      pointReleases.push(point.releaseId);
       if(model==='aifs')assert.ok(Number.isFinite(state.sample),'AIFS wind sampler is not finite');
       const outside=model==='hrrr'?await hrrrOutsideDomain(now):null;
       assert.deepEqual(pageErrors,[],'browser emitted core model errors');
       Object.assign(record,{status:'ready',init:index.init,base:state.base,catalogId:index.catalogId,field:rule.field,deck:rule.deck,paint,hidden,changedRatio,
         finitePointValue:point.value,pointRunId:point.runId,pointQuality:point.quality,windAdmitted:rule.windAdmitted,domain:{inside:true,outside}});
-    }catch(error){record.error=error instanceof Error?error.message:String(error);errors.push({model,error:record.error});}
+    }catch(error){record.error=error instanceof Error?error.message:String(error);recordError(model,error,session?.pageErrors);}
     finally{await session?.context.close();}
     return record;
   }
@@ -356,14 +435,16 @@ export async function runCoreMatrix(env,now=Date.now()){
     if(rows.every(row=>row.status==='ready')){
       let session;try{
         session=await pageFor(CORE.aifs.location);const {page,pageErrors}=session;await ensureLayer(page,'wind');
+        const requestedIds=new Set();
+        page.on('request',request=>{const id=/^\/data\/_catalog\/([^/]+)\/aifs\/runs\/\d{10}\/manifest\.json$/.exec(new URL(request.url()).pathname)?.[1];if(id)requestedIds.add(id);});
         let release;const started=new Promise(resolve=>{release=resolve;});let delayed=false;
         await page.route(url=>url.origin===STAGING_ORIGIN&&url.pathname===indexes.aifs.manifestPath,async route=>{if(delayed)return route.continue();delayed=true;release();await new Promise(resolve=>setTimeout(resolve,1200));return route.continue();});
-        await pick(page,'aifs');await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(Error('AIFS rapid request did not start')),10_000))]);
+        await pick(page,'aifs');await Promise.race([started,new Promise((_,reject)=>setTimeout(()=>reject(new CatalogMismatchError('AIFS rapid request did not start',[indexes.aifs.catalogId,...requestedIds])),10_000))]);
         await page.locator('#forecast-model-dialog').waitFor({state:'detached',timeout:3_000});await ensureLayer(page,'temp');await pick(page,'hrrr');
         await page.waitForFunction(()=>window.__atmos.store.getState().manifest?.model==='hrrr',null,{timeout:45_000});await page.waitForTimeout(1500);
         finalModel=await page.evaluate(()=>window.__atmos.store.getState().manifest?.model);assert.equal(finalModel,'hrrr','late AIFS response overrode HRRR');rapidModelSequence=['aifs','hrrr'];
         assert.deepEqual(pageErrors,[],'browser emitted rapid-switch errors');
-      }catch(error){errors.push({model:'rapid-aifs-hrrr',error:error instanceof Error?error.message:String(error)});}
+      }catch(error){recordError('rapid-aifs-hrrr',error,session?.pageErrors);}
       finally{await session?.context.close();}
     }
     if(selectionRequests.length)errors.push({model:'release-profile',error:'release-roster core profile fetched hash-selected staging policy'});
@@ -373,9 +454,10 @@ export async function runCoreMatrix(env,now=Date.now()){
     const receipt={schemaVersion:1,kind:'weatherx-staging-core-browser-receipt',origin:STAGING_ORIGIN,sourceSha:env.UI_EXPECTED_SOURCE_SHA,
       releaseId:env.WEATHERX_EXPECTED_RELEASE_ID,qualifiedAt:new Date(now).toISOString(),pointReleaseId:pointReleases[0]??null,
       releaseRoster:roster,models:rows,rapidModelSequence,finalModel,selectionRequests,errors};
-    if(pointReleases.length){if(new Set(pointReleases).size!==1)errors.push({model:'core-point-release',error:'core point proofs span releases'});receipt.pointReleaseId=pointReleases[0];}
+    if(pointReleases.length){if(new Set(pointReleases).size!==1)recordError('core-point-release',new CatalogMismatchError('core point proofs span releases',[...new Set(pointReleases)]),[]);receipt.pointReleaseId=pointReleases[0];}
     const written=writeCoreReceipt(env,receipt);
-    assert.equal(errors.length,0,'one or more core models failed qualification');assert.deepEqual(rapidModelSequence,['aifs','hrrr']);
+    if(errors.length)throw new CoreQualificationError(errors,errors.map(entry=>mismatches.get(entry)??null),startIds);
+    assert.deepEqual(rapidModelSequence,['aifs','hrrr']);
     return written;
   }finally{await browser.close();}
 }
