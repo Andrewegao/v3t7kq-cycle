@@ -200,6 +200,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "icon-second-attempt",
+      "path": ".github/workflows/icon-second-attempt.yml",
+      "family": "maintenance",
+      "purpose": "On each component bake run, dispatch an ICON-only bake when the newest ICON run at least 3 h 10 min old is not served, no bake that can collect ICON is active and no whole bake is near; twice per ICON run at most (off until ICON_SECOND_ATTEMPT_ENABLED is true).",
+      "subsystem": "Model collection",
+      "lifecycle": "recurring",
+      "runbook": "docs/single-model-refresh.md"
+    },
+    {
       "id": "model-inputs",
       "path": ".github/workflows/model-inputs.yml",
       "family": "staging",
