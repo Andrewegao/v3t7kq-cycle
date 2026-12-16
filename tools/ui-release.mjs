@@ -61,6 +61,21 @@ export function coreReceiptRedaction(profile){return memberDisplayProfile(profil
 export function accountHarnessRedaction(profile){
   return memberDisplayProfile(profile)?{execute:runRedacted,logger:value=>console.error(redactStagingHosts(value))}:{};
 }
+// One printable line of page or error text for a log, an annotation or the step summary: no line break, no markup, no
+// staging tables host.
+export function oneLogLine(text){return redactStagingHosts(text).replace(/[^\x20-\x7e]+/g,' ').replace(/[`<>|%#]/g,' ').slice(0,300);}
+// The core browser check may repeat itself once after a staging catalog swap (tools/ui-staging-core-browser.mjs) and then
+// keeps the first receipt. Called after the check passed, so a kept first receipt means the second check is the one that
+// passed: a warning on the run page and a section in the step summary say so.
+export function reportRepeatedCoreCheck(runnerTemp,summaryPath,log=console.log){
+  const path=resolve(runnerTemp,'ui-model-browser.first.json');if(!existsSync(path))return false;
+  const errors=JSON.parse(readFileSync(path,'utf8')).errors.map(row=>oneLogLine(`${row.model}: ${row.error}`));
+  log(`::warning title=Staging core check passed on the second attempt::The first check failed during a staging catalog swap. ${errors.join('; ')}`);
+  if(summaryPath)appendFileSync(summaryPath,['## Staging core check passed on the second attempt','',
+    'The first check failed during a staging catalog swap. Its errors:','',...errors.map(line=>`- \`${line}\``),'',
+    'The step log has both sets of catalog ids. The first receipt is `ui-model-browser.first.json` in the `ui-staging-incidents` artifact.',''].join('\n'));
+  return true;
+}
 export function runRedacted(command,args,options={},{spawn=spawnSync,stdout=process.stdout,stderr=process.stderr}={}){
   const result=spawn(command,args,{...options,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:256*1024*1024});
   if(result.stdout)stdout.write(redactStagingHosts(result.stdout));
@@ -979,6 +994,7 @@ export async function verifyPreparedSite(stage,c,phase) {
     if(stage==='staging'&&coreReleaseProfile(c.profile))browserRun('node',[resolve(ROOT,'tools/ui-staging-core-browser.mjs')],{cwd:ROOT,env:browserEnvironment(process.env,{
       BASE:ORIGINS.staging,UI_CONTROL_ROOT:CONTROL,WEATHERX_EXPECTED_RELEASE_ID:validateCandidate(c).releaseId,UI_EXPECTED_SOURCE_SHA:c.sourceSha,
       UI_MODEL_BROWSER_OUTPUT:resolve(process.env.RUNNER_TEMP,'ui-model-browser.json'),...coreReceiptRedaction(c.profile)})});
+    if(stage==='staging'&&coreReleaseProfile(c.profile))reportRepeatedCoreCheck(process.env.RUNNER_TEMP,process.env.GITHUB_STEP_SUMMARY);
     if(accountQualificationRequired(stage,phase,c.profile))await runAccountQualification({candidate:c,
       releaseId:validateCandidate(c).releaseId,runnerTemp:process.env.RUNNER_TEMP,controlRoot:CONTROL,...accountHarnessRedaction(c.profile)});
     if(publicCombinedProfile(c.profile))runPublicReleaseJourneys({runnerTemp:process.env.RUNNER_TEMP,

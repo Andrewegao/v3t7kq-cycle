@@ -32,6 +32,16 @@ unchanged. A screenshot is retained only when the same completed identity is val
 immediately before and after that capture; a raced capture is discarded and retried
 within a fixed bound. Failed runs retain the secret-free browser receipt beside rollback evidence,
 so independent per-model errors are not reduced to the wrapper assertion.
+
+The staging catalog can be replaced while the gate runs. The complete gate is repeated
+once, and only when every recorded error shows two different catalog ids on a page
+without a page error, and the index files read at the start and at the failure name
+those ids. The log then prints both sets of ids, and the repeat starts after all index files
+have named one same id for 35 seconds, within 4 minutes. Any other failure, unreadable
+index files and a failure of the repeat are final. The first check's errors stay in the
+log and its receipt is uploaded with the rollback evidence; a pass of the repeat is
+shown as a warning on the run page and in the step summary.
+
 Regional absence must not hide healthy peers. Its menu checks are not a claim
 that every regional layer and expanded forecast has been qualified: the full
 eleven-model live acceptance matrix remains separately required by the owner goal.
