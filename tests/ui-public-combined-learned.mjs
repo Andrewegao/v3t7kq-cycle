@@ -1,17 +1,19 @@
 // Task M4: public-combined-learned-v1 is the combined production Lab profile plus the four values that turn the
-// learned temperature correction on in the built site. Automatic promotion cannot be armed with it, and without its
+// learned temperature correction on in the built site, and the one that turns on the storm page v6. Automatic promotion cannot be armed with it, and without its
 // own approval, or with FUSION_LEARNED_LIVE_HOST null, every use stops before any build.
 // tests/ui-release-learned-wiring.mjs covers the two workflows that offer it.
 import assert from 'node:assert/strict';
 import test,{after} from 'node:test';
 import {createHash} from 'node:crypto';
-import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {PUBLIC_COMBINED_LEARNED_REQUEST,PUBLIC_COMBINED_LEARNED_APPROVAL,FUSION_LEARNED_RECEIPT,
   FUSION_LEARNED_LIVE_HOST,FUSION_LEARNED_LIVE_HOST_SHAPE,FUSION_LEARNED_ENVIRONMENT_NAMES,
-  fusionLearnedLiveOrigin,fusionLearnedBuildEnvironment,fusionLearnedBuildReceipt} from '../tools/ui-public-combined-learned.mjs';
+  fusionLearnedLiveOrigin,fusionLearnedBuildEnvironment,fusionLearnedBuildReceipt,
+  PUBLIC_PAGE_SWITCHES,PUBLIC_PAGE_VARIABLES,publicPageBuildEnvironment,publicPageBuildReceipt} from '../tools/ui-public-combined-learned.mjs';
 import {PUBLIC_COMBINED_REQUEST,PUBLIC_COMBINED_APPROVAL,PUBLIC_COMBINED_ATMOS_SHA,PUBLIC_COMBINED_SIDECAR,
   PUBLIC_COMBINED_INTRO_SOURCE_SHA256,PUBLIC_COMBINED_ACCOUNT_SOURCES,PUBLIC_COMBINED_ONBOARDING_SOURCES,
   validateCombinedBuild} from '../tools/ui-public-combined.mjs';
@@ -23,7 +25,7 @@ import {PUBLIC_COMBINED_PROFILE,PUBLIC_COMBINED_LEARNED_PROFILE,RELEASE_PROFILES
   resolveDispatchSelection,requireStagingApproval} from '../tools/ui-staging-models.mjs';
 import {REPOSITORY,controlShaFor,validateCandidate,validateFiles} from '../tools/ui-candidate.mjs';
 import {POLICY_FILES,pipelineDigest,receiptVerificationEnvironment,publicBuildEnvironment,releaseProfileName,
-  releaseGate,autoRouteRun,autoRouteSummary,guardTransactionArguments,requiredSourceGuard,environment} from '../tools/ui-release.mjs';
+  releaseGate,autoRouteRun,autoRouteSummary,guardTransactionArguments,requiredSourceGuard,environment,configurationDigest} from '../tools/ui-release.mjs';
 import {ciProfileFor} from '../tools/ui-app-test-receipt.mjs';
 
 const LEARNED=PUBLIC_COMBINED_LEARNED_REQUEST;
@@ -32,6 +34,11 @@ const LEARNED=PUBLIC_COMBINED_LEARNED_REQUEST;
 const TEST_HOST='fusion-learned.weatherx.org',TEST_ORIGIN=`https://${TEST_HOST}`;
 const FOUR={ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE:'1',VITE_FUSION_LEARNED:'1',VITE_FUSION_AIFS_MEMBER:'1',
   VITE_FUSION_LEARNED_ORIGIN:TEST_ORIGIN};
+// The pages (PUBLIC_PAGE_SWITCHES): what the build gets ('0' for a page without a row), and what the receipt of such a build records. The receipt
+// entries are a fixture here: the Atmos receipt writer that records them is not in this repository.
+const PAGES={VITE_STORM_PAGE:'v6',VITE_DISASTER_PANEL:'0'};
+const PAGE_RECEIPT={stormPage:'v6'};
+const ADDED={...FOUR,...PAGES};
 const FIVE_NAMES=['ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE','VITE_FUSION_LEARNED','VITE_FUSION_AIFS_MEMBER',
   'VITE_FUSION_LEARNED_ORIGIN','ATMOS_FUSION_LEARNED_STAGING_RELEASE'];
 const SWITCHED_OFF=/public-combined-learned-v1 is switched off: the live learned tables host is not pinned/;
@@ -70,8 +77,8 @@ const select=(resolver,account=PRODUCTION_ACCOUNT_APPROVAL,options=approvals)=>
 const PIN_LINE=/^export const FUSION_LEARNED_LIVE_HOST = .*;$/gm;
 const copies=new Map();
 after(()=>{for(const {copy} of copies.values())rmSync(copy,{recursive:true,force:true});});
-function pinnedTools(pin,files=null){
-  const key=JSON.stringify([pin,files]);
+function pinnedTools(pin,files=null,label=''){
+  const key=JSON.stringify([pin,files,label]);
   if(copies.has(key))return copies.get(key);
   const copy=mkdtempSync(resolve(tmpdir(),'wx-ui-learned-pin-')),tools=resolve(copy,'tools');
   mkdirSync(tools);
@@ -91,9 +98,11 @@ const pinnedRelease=async pin=>{
     learned:await load('ui-public-combined-learned.mjs')};
 };
 
-// A complete combined candidate whose receipt carries `fusionLearned` when given.
+// A complete combined candidate whose receipt carries `fusionLearned` when given, and the page entries for the
+// learned profile unless `pages` says otherwise.
 const file=(path,text)=>{const bytes=Buffer.from(text);return {path,bytes:bytes.length,sha256:sha(bytes),base64:bytes.toString('base64')};};
-function candidate(profile,fusionLearned,validate=validateFiles,{sourceSha=PUBLIC_COMBINED_ATMOS_SHA}={}){
+function candidate(profile,fusionLearned,validate=validateFiles,{sourceSha=PUBLIC_COMBINED_ATMOS_SHA,
+  pages=profile.fusionLearned?PAGE_RECEIPT:{}}={}){
   const account=file('assets/account-abc.js','account'),intro=file('assets/intro-xyz.js','intro');
   const info=f=>({path:f.path,bytes:f.bytes,sha256:f.sha256});
   const sidecar={schemaVersion:1,profile:'production-account-billing-v1',
@@ -110,7 +119,7 @@ function candidate(profile,fusionLearned,validate=validateFiles,{sourceSha=PUBLI
     shellSha256:digest.digest('hex'),shellFileCount:shell.length,shellBytes:shell.reduce((n,f)=>n+f.bytes,0),
     indexSha256:shell.find(f=>f.path==='index.html').sha256,
     buildProfile:{...LANE_B_CONTRACT.buildReceipt,wind100:'production-native-dynamic-v2',localeBeta:'ru-kk-public-beta-v1',
-      ...(fusionLearned?{fusionLearned}:{})}};
+      ...(fusionLearned?{fusionLearned}:{}),...pages}};
   const files=[...shell,file('health/release.json',JSON.stringify(receipt))].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
   return {schemaVersion:1,controlSha:PUBLIC_COMBINED_ATMOS_SHA,profile,sourceSha,runId,attempt:'1',
     workflowSha:'b'.repeat(40),pipelineDigest:'c'.repeat(64),artifactDigest:validate(files,profile).digest,files};
@@ -137,6 +146,8 @@ test('the learned profile is the combined profile plus one receipt key, and noth
     (({productionWind100Intro,...rest})=>rest)(PUBLIC_COMBINED_LEARNED_PROFILE)])
     assert.throws(()=>validateProfile(bad),JSON.stringify(bad));
   assert.notEqual(profileDigest(PUBLIC_COMBINED_LEARNED_PROFILE),profileDigest(PUBLIC_COMBINED_PROFILE));
+  // The pages are build switches, not profile fields: the profile and its digest are those of the live build of 2026-12-14.
+  assert.equal(profileDigest(PUBLIC_COMBINED_LEARNED_PROFILE),'948816ae1f227094b780ef7da2fdb777d85f739a1383ab97cfeb83bfac0e811d');
   assert.notEqual(pipelineDigest(PUBLIC_COMBINED_LEARNED_PROFILE),pipelineDigest(PUBLIC_COMBINED_PROFILE));
   assert.ok(POLICY_FILES.includes('tools/ui-public-combined-learned.mjs'),'the host pin is bound into the candidate pipeline digest');
   // It inherits the combined profile's reviewed source, controller, CI profile and guarded transaction.
@@ -220,7 +231,7 @@ test('only the exact host fusion-learned.weatherx.org can be pinned',async()=>{
   assert.deepEqual([...FUSION_LEARNED_ENVIRONMENT_NAMES],FIVE_NAMES);
 });
 
-test('with a host, both environments are the combined profile\'s plus exactly the four learned values',async()=>{
+test('with a host, both environments are the combined profile\'s plus exactly the four learned values and its pages',async()=>{
   const {release}=await pinnedRelease(TEST_HOST);
   for(const [name,ambient] of Object.entries({...AMBIENTS,...LEARNED_AMBIENTS})){
     const clean=withoutLearned(ambient);
@@ -228,12 +239,12 @@ test('with a host, both environments are the combined profile\'s plus exactly th
     const combinedBuild=publicBuildEnvironment(PUBLIC_COMBINED_PROFILE,null,{...clean});
     const receipt=release.receiptVerificationEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,{...ambient});
     const build=release.publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{...ambient});
-    assert.deepEqual(receipt,{...combinedReceipt,...FOUR},`receipt verification, ${name}`);
-    assert.deepEqual(build,{...combinedBuild,...FOUR},`build, ${name}`);
-    assert.deepEqual(Object.keys(receipt).filter(key=>!Object.hasOwn(combinedReceipt,key)).sort(),Object.keys(FOUR).sort(),name);
-    assert.deepEqual(Object.keys(build).filter(key=>!Object.hasOwn(combinedBuild,key)).sort(),Object.keys(FOUR).sort(),name);
-    for(const key of Object.keys(FOUR)){
-      assert.equal(build[key],FOUR[key],`${key}, ${name}`);
+    assert.deepEqual(receipt,{...combinedReceipt,...ADDED},`receipt verification, ${name}`);
+    assert.deepEqual(build,{...combinedBuild,...ADDED},`build, ${name}`);
+    assert.deepEqual(Object.keys(receipt).filter(key=>!Object.hasOwn(combinedReceipt,key)).sort(),Object.keys(ADDED).sort(),name);
+    assert.deepEqual(Object.keys(build).filter(key=>!Object.hasOwn(combinedBuild,key)).sort(),Object.keys(ADDED).sort(),name);
+    for(const key of Object.keys(ADDED)){
+      assert.equal(build[key],ADDED[key],`${key}, ${name}`);
       assert.equal(receipt[key],build[key],`the guard verifies ${key} with the value the build used, ${name}`);
     }
     for(const env of [receipt,build]){
@@ -575,7 +586,8 @@ test('the host is one constant, assigned once from a literal, and the release pa
     "    + 'the live learned tables host is not pinned (FUSION_LEARNED_LIVE_HOST in tools/ui-public-combined-learned.mjs)');"]);
   assert.doesNotMatch(learned,/=>/,'no other function in the module');
   assert.deepEqual(code.filter(line=>/\bfunction\b/.test(line)),['export function fusionLearnedLiveOrigin() {',
-    'export function fusionLearnedBuildEnvironment() {','export function fusionLearnedBuildReceipt() {'],'no function takes a host');
+    'export function fusionLearnedBuildEnvironment() {','export function fusionLearnedBuildReceipt() {',
+    'export function publicPageBuildEnvironment() {','export function publicPageBuildReceipt() {'],'no function takes a host');
   for(const path of ['tools/ui-release.mjs','tools/ui-staging-models.mjs','tools/ui-candidate.mjs','tools/ui-public-combined.mjs']){
     const text=read(path);
     assertStagingOriginReads(path,text);
@@ -640,8 +652,8 @@ test('pinning the one host line opens the profile, under every approval and with
   assert.deepEqual(profile,PUBLIC_COMBINED_LEARNED_PROFILE,'the pin does not change the profile identity');
   // The release path's own calls now carry the pinned origin.
   const receipt=release.receiptVerificationEnvironment(profile,{KEEP:'yes'}),build=release.publicBuildEnvironment(profile,null,{KEEP:'yes'});
-  assert.deepEqual(receipt,{...receiptVerificationEnvironment(PUBLIC_COMBINED_PROFILE,{KEEP:'yes'}),...FOUR});
-  assert.deepEqual(build,{...publicBuildEnvironment(PUBLIC_COMBINED_PROFILE,null,{KEEP:'yes'}),...FOUR});
+  assert.deepEqual(receipt,{...receiptVerificationEnvironment(PUBLIC_COMBINED_PROFILE,{KEEP:'yes'}),...ADDED});
+  assert.deepEqual(build,{...publicBuildEnvironment(PUBLIC_COMBINED_PROFILE,null,{KEEP:'yes'}),...ADDED});
   for(const [name,[selection,bytes]] of Object.entries(EXISTING)){
     assert.deepEqual(release.receiptVerificationEnvironment(models.profileFor(selection),{...LEARNED_AMBIENTS['production shape']}),
       receiptVerificationEnvironment(profileFor(selection),{KEEP:'yes'}),name);
@@ -756,4 +768,127 @@ test('a pin that is not a live host opens nothing',async()=>{
     assert.throws(()=>models.requireStagingApproval({profile,files:[]},stagingApprovals),NOT_A_LIVE_HOST,pin);
     assert.throws(()=>models.requireUiProductionProfile(profile),NOT_A_LIVE_HOST,pin);
   }
+});
+
+// ---- The pages (PUBLIC_PAGE_SWITCHES) ---------------------------------------------------------------------------
+const PAGE_VARIABLES=['VITE_STORM_PAGE','VITE_DISASTER_PANEL'],DISPLAY='VITE_MEMBER_DISPLAY',LIVE_RECEIPT_ENTRY={release:'production-live-v1',origin:TEST_ORIGIN};
+const PAGE_AMBIENT={KEEP:'yes',VITE_STORM_PAGE:'other',VITE_DISASTER_PANEL:'1',[DISPLAY]:'1'};
+
+test('the learned profile turns on exactly the storm page, in the build, in the deploy guard and in the receipt',()=>{
+  assert.deepEqual(PUBLIC_PAGE_SWITCHES,[{name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6',receipt:'stormPage'}]);
+  assert.deepEqual(PUBLIC_PAGE_VARIABLES,PAGE_VARIABLES);
+  for(const row of PUBLIC_PAGE_SWITCHES)assert.ok(PAGE_VARIABLES.includes(row.variable),row.variable);
+  assert.ok(Object.isFrozen(PUBLIC_PAGE_VARIABLES)&&Object.isFrozen(PUBLIC_PAGE_SWITCHES)&&PUBLIC_PAGE_SWITCHES.every(Object.isFrozen));
+  assert.deepEqual(publicPageBuildEnvironment(),PAGES);assert.deepEqual(publicPageBuildReceipt(),PAGE_RECEIPT);
+  // An ambient value never replaces a row's own or stands in for a missing row, and the regional models' display never passes.
+  for(const env of [receiptVerificationEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,{...PAGE_AMBIENT}),
+    publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{...PAGE_AMBIENT}),
+    publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{...PAGE_AMBIENT},'https://weatherx-fusion-learned-staging.example.workers.dev')]){
+    assert.deepEqual(Object.fromEntries(PAGE_VARIABLES.map(key=>[key,env[key]])),PAGES);
+    assert.equal(Object.hasOwn(env,DISPLAY),false);assert.equal(env.KEEP,'yes');
+    assert.equal(env.VITE_FUSION_LEARNED_ORIGIN,TEST_ORIGIN);assert.equal(env.ATMOS_PUBLIC_RELEASE,'1');
+  }
+  // No other selection gets either, from the environment or from a row.
+  for(const [name,[selection,bytes]] of Object.entries(EXISTING)){
+    const profile=profileFor(selection);
+    for(const env of [receiptVerificationEnvironment(profile,{...PAGE_AMBIENT}),publicBuildEnvironment(profile,bytes,{...PAGE_AMBIENT})])
+      for(const key of [...PAGE_VARIABLES,DISPLAY])assert.equal(Object.hasOwn(env,key),false,`${name} ${key}`);
+  }
+  // Candidate validation, which the build, the qualify and the promote jobs all run, expects the rows' entries exactly.
+  const of=pages=>candidate(PUBLIC_COMBINED_LEARNED_PROFILE,LIVE_RECEIPT_ENTRY,validateFiles,{pages});
+  assert.deepEqual(validateCandidate(of(PAGE_RECEIPT)).buildProfile,{...LANE_B_CONTRACT.buildReceipt,wind100:'production-native-dynamic-v2',
+    localeBeta:'ru-kk-public-beta-v1',fusionLearned:LIVE_RECEIPT_ENTRY,stormPage:'v6'});
+  // A build that carries the disaster panel, with the storm page or alone, is refused.
+  for(const bad of [{stormPage:'v6',disasterPanel:'1'},{disasterPanel:'1'},{},{stormPage:'1'},{stormPage:true},{stormPage:'0'},
+    {...PAGE_RECEIPT,memberDisplay:'1'},{...PAGE_RECEIPT,other:'1'}])
+    assert.throws(()=>validateCandidate(of(bad)),/combined production Lab build receipt differs/,JSON.stringify(bad));
+  // The combined profile, the way back, expects no page entry and refuses each.
+  validateCandidate(candidate(PUBLIC_COMBINED_PROFILE,null));
+  for(const pages of [{stormPage:'v6'},{disasterPanel:'1'},{stormPage:'v6',disasterPanel:'1'}])
+    assert.throws(()=>validateCandidate(candidate(PUBLIC_COMBINED_PROFILE,null,validateFiles,{pages})),/combined production Lab build receipt differs/);
+});
+
+test('removing one row turns that page off everywhere and leaves any other on',async()=>{
+  for(const dropped of PUBLIC_PAGE_SWITCHES){
+    const {copy,load}=pinnedTools(TEST_HOST,null,`without ${dropped.variable}`);
+    const path=resolve(copy,'tools/ui-public-combined-learned.mjs'),before=readFileSync(path,'utf8');
+    const rows=before.split('\n').filter(line=>line.startsWith('  Object.freeze({name: ')&&line.includes(`'${dropped.variable}'`));
+    assert.equal(rows.length,1,'one line is one switch');
+    writeFileSync(path,before.replace(`${rows[0]}\n`,()=>''));
+    const release=await load('ui-release.mjs'),candidates=await load('ui-candidate.mjs'),models=await load('ui-staging-models.mjs');
+    const profile=models.PUBLIC_COMBINED_LEARNED_PROFILE,kept=PUBLIC_PAGE_SWITCHES.filter(row=>row!==dropped);
+    for(const env of [release.receiptVerificationEnvironment(profile,{...PAGE_AMBIENT}),release.publicBuildEnvironment(profile,null,{...PAGE_AMBIENT})]){
+      for(const row of kept)assert.equal(env[row.variable],row.value);
+      assert.equal(env[dropped.variable],'0',dropped.variable);
+      assert.equal(Object.hasOwn(env,DISPLAY),false);
+    }
+    const of=pages=>candidate(profile,LIVE_RECEIPT_ENTRY,candidates.validateFiles,{pages});
+    const left=Object.fromEntries(kept.map(row=>[row.receipt,row.value]));
+    assert.equal(candidates.validateCandidate(of(left)).gitSha,PUBLIC_COMBINED_ATMOS_SHA);
+    for(const bad of [PAGE_RECEIPT,{...left,[dropped.receipt]:'0'},{...left,[dropped.receipt]:''}])
+      assert.throws(()=>candidates.validateCandidate(of(bad)),/combined production Lab build receipt differs/,JSON.stringify(bad));
+  }
+});
+
+// What https://weatherx.org/health/release.json served on 2026-12-16: the learned profile's build from before the
+// pages. A promotion that fails after its upload makes the guard restore that deployment by its id and then run the
+// same verification command with RELEASE_GUARD_PHASE=rollback.
+const LIVE_BEFORE={schemaVersion:1,releaseId:'git-bacafc52fdfb-run-49421106696',gitSha:'bacafc52fdfb9216943105a7783f41b09877686d',
+  workflowRunId:'49421106696',indexSha256:'ace52d3c840d451e9db0a8c0623f6a1164ece3ff573e4c5ee35a7dec75abd654',
+  buildProfile:{product:'lab',platformAccount:'1',platformDataAuth:'public',accountRelease:'production-account-billing-v1',
+    fusionLearned:LIVE_RECEIPT_ENTRY,wind100:'production-native-dynamic-v2',localeBeta:'ru-kk-public-beta-v1'}};
+test('a rollback to the live build without a page entry verifies: its receipt is never read or compared',()=>{
+  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-pages-rollback-'));
+  try{
+    // The real command, `ui-release.mjs verify production`, in a copy of the tools beside a stand-in controller. Git,
+    // the network and the pinned shell verifier are stand-ins that record each call; nothing else answers.
+    const tools=resolve(temp,'cycle/tools'),verifier=resolve(temp,'control/ops/release/verify-platform-production.sh');
+    mkdirSync(tools,{recursive:true});mkdirSync(resolve(verifier,'..'),{recursive:true});mkdirSync(resolve(temp,'bin'));
+    for(const name of readdirSync(new URL('tools/',root)))
+      if(statSync(new URL(`tools/${name}`,root)).isFile())copyFileSync(new URL(`tools/${name}`,root),resolve(tools,name));
+    writeFileSync(verifier,'#!/usr/bin/env bash\nprintf \'verifier %s phase=%s release=%s\\n\' "$1" "$RELEASE_GUARD_PHASE" "$WEATHERX_EXPECTED_RELEASE_ID" >> "$CALLS"\n');
+    writeFileSync(resolve(temp,'bin/git'),`#!/usr/bin/env bash\n[ "$1" = diff ] && exit 0\ncase "$PWD" in */control) echo ${PUBLIC_COMBINED_ATMOS_SHA};; *) echo "$GITHUB_SHA";; esac\n`,{mode:0o755});
+    const context=name=>({...structuredClone(LANE_B_CONTRACT.pagesRuntime),compatibility_date:'2026-06-23',compatibility_flags:[],
+      fail_open:false,...structuredClone(LANE_B_CONTRACT.pagesBindings[name])});
+    const project={name:'atmos-platform',production_branch:'main',source:null,domains:['weatherx.org'],
+      deployment_configs:{production:context('production'),preview:context('preview')},
+      canonical_deployment:{id:'12345678-1234-1234-1234-123456789abc',latest_stage:{status:'success'}}};
+    const health={ok:true,authMode:LANE_B_CONTRACT.modes.authMode,billingMode:LANE_B_CONTRACT.modes.billingMode,
+      billingPurchaseMode:LANE_B_CONTRACT.modes.billingPurchaseMode};
+    const data={ok:true,catalogMode:'serve',authMode:LANE_B_CONTRACT.modes.dataAuthMode};
+    const answers={[`https://api.cloudflare.com/client/v4/accounts/a89f9a1af485021fbc60a68b163c7c6e/pages/projects/atmos-platform`]:[{success:true,result:project},{}],
+      'https://weatherx.org/api/platform/health':[health,{}],'https://weatherx.org/api/platform/data-health':[data,{}],
+      'https://weatherx.org/data/gfs/index.json':[{},{'x-weatherx-catalog':'c1'}],
+      'https://weatherx.org/data/ledger/index.json':[{},{'x-weatherx-release':'r1'}],
+      'https://weatherx.org/health/release.json':[LIVE_BEFORE,{}],'https://staging.weatherx.org/health/release.json':[LIVE_BEFORE,{}]};
+    writeFileSync(resolve(temp,'answers.json'),JSON.stringify(answers));
+    writeFileSync(resolve(temp,'network.mjs'),"import {appendFileSync,readFileSync} from 'node:fs';\n"
+      +"const answers=JSON.parse(readFileSync(process.env.ANSWERS));\n"
+      +"globalThis.fetch=async url=>{const name=String(url).split('?')[0];appendFileSync(process.env.CALLS,`fetch ${name}\\n`);\n"
+      +"if(!answers[name])throw new Error(`no answer for ${name}`);const [body,headers]=answers[name];return new Response(JSON.stringify(body),{status:200,headers});};\n");
+    const next=candidate(PUBLIC_COMBINED_LEARNED_PROFILE,LIVE_RECEIPT_ENTRY);
+    writeFileSync(resolve(temp,'ui-candidate.json'),JSON.stringify(next));
+    const verify=(phase,extra={})=>{
+      const calls=resolve(temp,`calls-${phase}`);
+      const result=spawnSync(process.execPath,['--import',pathToFileURL(resolve(temp,'network.mjs')).href,resolve(tools,'ui-release.mjs'),'verify','production'],
+        {encoding:'utf8',env:{PATH:`${resolve(temp,'bin')}:${process.env.PATH}`,CALLS:calls,ANSWERS:resolve(temp,'answers.json'),RUNNER_TEMP:temp,
+          MODEL_SELECTION_SHA256:LEARNED,GITHUB_SHA:'b'.repeat(40),GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_JOB:'promote',
+          CLOUDFLARE_ACCOUNT_ID:'a89f9a1af485021fbc60a68b163c7c6e',CLOUDFLARE_API_TOKEN:'test',UI_PAGES_CONFIG_SHA256:configurationDigest(project),
+          RELEASE_GUARD_PHASE:phase,WEATHERX_EXPECTED_RELEASE_ID:'',...extra}});
+      return {result,calls:existsSync(calls)?readFileSync(calls,'utf8').trim().split('\n'):[]};
+    };
+    const back=verify('rollback');
+    assert.equal(back.result.status,0,back.result.stderr);
+    assert.deepEqual(back.calls.at(-1),'verifier https://weatherx.org phase=rollback release=','the pinned verifier asks for no release identity');
+    assert.ok(back.calls.length>=5,'the project, both health answers and both data authorities were asked');
+    assert.equal(back.calls.some(call=>call.includes('health/release.json')),false,'no release receipt is read, the live one included');
+    // The same command before a rollback does compare: with the old build still served on staging it refuses.
+    const forward=verify('candidate');
+    assert.notEqual(forward.result.status,0);
+    assert.match(forward.result.stderr,/UI release refused: staging no longer serves this candidate/);
+    assert.equal(forward.calls.at(-1),'fetch https://staging.weatherx.org/health/release.json');
+  }finally{rmSync(temp,{recursive:true,force:true});}
+  // As a candidate that old receipt is refused now, so it can only come back as a deployment, never as a promotion.
+  assert.throws(()=>validateCandidate(candidate(PUBLIC_COMBINED_LEARNED_PROFILE,LIVE_BEFORE.buildProfile.fusionLearned,validateFiles,{pages:{}})),
+    /combined production Lab build receipt differs/);
 });

@@ -1,4 +1,5 @@
-// The combined production Lab profile plus the learned temperature correction on the live site (task M4).
+// The combined production Lab profile plus the learned temperature correction on the live site (task M4), and the
+// storm page v6 (PUBLIC_PAGE_SWITCHES below).
 // Promoted only by hand: ui-staging.yml and ui-release.yml offer it behind UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,
 // it is never the armed auto-promotion profile, and without that approval every run stops before any build.
 import assert from 'node:assert/strict';
@@ -35,4 +36,26 @@ export function fusionLearnedBuildEnvironment() {
 }
 export function fusionLearnedBuildReceipt() {
   return {release: FUSION_LEARNED_RECEIPT, origin: fusionLearnedLiveOrigin()};
+}
+
+// The pages this profile alone turns on in a public build. Each row is one switch: the build variable, its one value,
+// and the receipt entry (buildProfile[receipt] === value) the Atmos receipt writer records for it. Both environments
+// and the expected receipt are read from these rows, so removing a row turns that page off and expects no entry for
+// it. A page without a row is set to '0', not left out: Vite prefers the shell's value to a .env file's, so no file of
+// the app can turn it on. The pinned Atmos commit must admit each row's variable in this profile: 765fe8b8 refuses it
+// in every public build. The regional models' own display (staging-member-display-v1) has no row, and Atmos refuses it.
+export const PUBLIC_PAGE_VARIABLES = Object.freeze(['VITE_STORM_PAGE', 'VITE_DISASTER_PANEL']);
+export const PUBLIC_PAGE_SWITCHES = Object.freeze([
+  Object.freeze({name: 'storm page v6', variable: 'VITE_STORM_PAGE', value: 'v6', receipt: 'stormPage'}),
+]);
+export function publicPageBuildEnvironment() {
+  const values = {};
+  for (const name of PUBLIC_PAGE_VARIABLES) values[name] = '0';
+  for (const row of PUBLIC_PAGE_SWITCHES) values[row.variable] = row.value;
+  return values;
+}
+export function publicPageBuildReceipt() {
+  const entries = {};
+  for (const row of PUBLIC_PAGE_SWITCHES) entries[row.receipt] = row.value;
+  return entries;
 }

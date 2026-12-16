@@ -485,6 +485,11 @@ test('SF combined profile is exact while source, release and shell checks remain
     { ...profile, accountRelease: 'production-account-billing-v2' },
     { ...profile, localeBeta: 'ru-kk-development-v1' },
   ]) await assert.rejects(verifyV4Staging(env, fetcher({ ...receipt, buildProfile: invalid })));
+  // While the test site serves a build of public-combined-learned-v1 this check refuses it, for its learned entry
+  // alone; the page entries change nothing.
+  const learned = { ...profile, fusionLearned: { release: 'production-live-v1', origin: 'https://fusion-learned.weatherx.org' } };
+  for (const invalid of [learned, { ...learned, stormPage: 'v6' }, { ...learned, stormPage: 'v6', disasterPanel: '1' }])
+    await assert.rejects(verifyV4Staging(env, fetcher({ ...receipt, buildProfile: invalid })), /is not the reviewed V4 shell/);
   for (const delta of [{ gitSha: 'a'.repeat(40) }, { releaseId: 'other' },
     { shellSha256: 'invalid' }, { indexSha256: 'c'.repeat(64) }]) {
     await assert.rejects(verifyV4Staging(env, fetcher({ ...receipt, ...delta })));

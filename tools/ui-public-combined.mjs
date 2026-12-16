@@ -70,14 +70,15 @@ function exact(value, names) {
 const SHA = /^[a-f0-9]{64}$/;
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-// fusionLearned is the exact receipt entry public-combined-learned-v1 expects; every other caller passes nothing,
-// so a combined build that carries the entry is refused.
-export function validateCombinedBuild(receipt, files, fusionLearned = null) {
+// fusionLearned and pages are the exact receipt entries public-combined-learned-v1 expects; every other caller passes
+// nothing, so a combined build that carries one of them is refused.
+export function validateCombinedBuild(receipt, files, fusionLearned = null, pages = {}) {
   assert.deepEqual(receipt?.buildProfile, {
     ...LANE_B_CONTRACT.buildReceipt,
     wind100: PUBLIC_COMBINED_WIND100_RECEIPT,
     localeBeta: PUBLIC_COMBINED_LOCALE_RECEIPT,
     ...(fusionLearned === null ? {} : {fusionLearned}),
+    ...pages,
   }, 'combined production Lab build receipt differs');
   assert.ok(Array.isArray(files));
   const inventory = new Map(files.map(file => [file.path, file]));
