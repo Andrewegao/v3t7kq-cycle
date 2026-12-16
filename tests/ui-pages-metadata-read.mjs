@@ -108,7 +108,7 @@ test('Pages metadata final refusal and the unchanged CLI catch hide raw error me
 });
 test('Pages metadata failure diagnostics are fixed bounded fields without source error or credentials',async()=>{
   const sensitive='inert-token https://private.invalid/?credential=sensitive body-secret';
-  for(const code of ['ECONNRESET','ENOTFOUND',sensitive]){
+  for(const code of ['ECONNRESET','CERT_HAS_EXPIRED',sensitive]){
     const failure=new TypeError(sensitive,{cause:Object.assign(new Error(sensitive),{code})});
     const f=fixture(()=>{throw failure;});
     await assert.rejects(pagesProjectMetadata('staging','inert-token',f.options),error=>error.cause===failure);
@@ -139,11 +139,39 @@ test('Pages metadata does not retry fatal auth, redirect, HTTP, JSON, body bound
       reason:'nontransient-or-unclassified',transportCode:null,ownTimeout:false,retryEligible:false,failureCategory,httpStatus}]);
     assert.doesNotMatch(JSON.stringify(f.diagnostics),/inert-token|private\.invalid|body-secret|credential/);
   }
-  for(const failure of [transport('ENOTFOUND'),transport('ECONNREFUSED'),transport('CERT_HAS_EXPIRED'),transport('ERR_TLS_CERT_ALTNAME_INVALID'),
-    new TypeError('fetch failed'),new Error('configuration failed'),new DOMException('cancelled','AbortError'),new DOMException('unrelated timeout','TimeoutError')]){
+  for(const failure of [...['CERT_HAS_EXPIRED','ERR_TLS_CERT_ALTNAME_INVALID','DEPTH_ZERO_SELF_SIGNED_CERT','SELF_SIGNED_CERT_IN_CHAIN',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE','ERR_SSL_TLSV1_ALERT_UNKNOWN_CA','HPE_INVALID_CONSTANT','UND_ERR_HEADERS_OVERFLOW'].map(transport),
+    new TypeError('fetch failed',{cause:new Error('unexpected redirect')}),new TypeError('fetch failed'),new Error('configuration failed'),new DOMException('cancelled','AbortError'),new DOMException('unrelated timeout','TimeoutError')]){
     const f=fixture(()=>{throw failure;});await assert.rejects(pagesProjectMetadata('staging','inert-token',f.options),error=>error.cause===failure);
     assert.equal(f.requests.length,1);assert.deepEqual(f.sleeps,[]);
   }
+});
+test('Pages metadata repeats a connection failure only when no HTTP status was received',async()=>{
+  const codes=['EPIPE','ECONNREFUSED','ECONNABORTED','EHOSTUNREACH','ENETUNREACH','ENETDOWN','ENOTFOUND','EAI_FAIL','ERR_SOCKET_CONNECTION_TIMEOUT'];
+  for(const code of codes){
+    const f=fixture(({call})=>{if(call<3)throw transport(code);return Response.json(payload);});
+    assert.deepEqual(await pagesProjectMetadata('staging','inert-token',f.options),payload);
+    assert.equal(f.requests.length,3);assert.deepEqual(f.sleeps,[250,500]);assert.deepEqual(f.diagnostics,[]);
+    const failure=transport(code),spent=fixture(()=>{throw failure;});
+    await assert.rejects(pagesProjectMetadata('staging','inert-token',spent.options),error=>error.cause===failure);
+    assert.equal(spent.requests.length,3);
+    assert.deepEqual(spent.diagnostics,[{kind:'ui-pages-metadata-get-failure',attempt:3,maxAttempts:3,reason:'attempts-exhausted',
+      transportCode:code,ownTimeout:false,retryEligible:true,failureCategory:'request',httpStatus:null}]);
+    const late=fixture(({advance})=>{advance(45000);throw transport(code);});
+    await assert.rejects(pagesProjectMetadata('staging','inert-token',late.options),deadline);assert.equal(late.requests.length,1);
+    const body=fixture(()=>new Response(new ReadableStream({start(controller){controller.error(transport(code));}})));
+    await assert.rejects(pagesProjectMetadata('staging','inert-token',body.options));
+    assert.equal(body.requests.length,1);assert.equal(body.diagnostics[0].httpStatus,200);assert.equal(body.diagnostics[0].retryEligible,false);
+  }
+});
+test('Pages metadata sends one request when real Node fetch refuses a redirect',async t=>{
+  let requests=0;
+  const server=createServer((_request,response)=>{requests++;response.writeHead(302,{Location:'/elsewhere'});response.end();});
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  const local=`http://127.0.0.1:${server.address().port}/metadata`,f=fixture(({options})=>fetch(local,{method:options.method,redirect:options.redirect,signal:options.signal}));
+  await assert.rejects(pagesProjectMetadata('staging','inert-token',f.options),error=>error.cause.cause.message==='unexpected redirect');
+  assert.equal(requests,1);assert.equal(f.diagnostics[0].retryEligible,false);assert.equal(f.diagnostics[0].httpStatus,null);
 });
 test('Pages metadata leaves provider-success and configuration identity gates fatal',async()=>{
   for(const value of [{success:false,result:payload.result},{success:true,result:{...payload.result,domains:['wrong.example']}}]){

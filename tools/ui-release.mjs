@@ -414,7 +414,13 @@ export async function pagesProjectMetadata(stage, token, {fetcher=fetch,now=()=>
   const remaining=()=>{const clock=now();assert.ok(Number.isFinite(clock),'Pages metadata clock is invalid');return 45000-(clock-started);};
   const transientCodes=new Set(['ECONNRESET','ETIMEDOUT','EAI_AGAIN','UND_ERR_SOCKET',
     'UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT']);
-  const diagnosticCodes=new Set([...transientCodes,'ENOTFOUND','ECONNREFUSED','CERT_HAS_EXPIRED',
+  // Connection failures that are repeated only when no HTTP status was received. EPIPE is the one seen
+  // after the release guard: it blocks this process for minutes, and the kept connection is closed by
+  // the server meanwhile. A redirect, a certificate or TLS fault, invalid HTTP and any unlisted error
+  // still refuse at once.
+  const connectionCodes=new Set(['EPIPE','ECONNREFUSED','ECONNABORTED','EHOSTUNREACH','ENETUNREACH','ENETDOWN',
+    'ENOTFOUND','EAI_FAIL','ERR_SOCKET_CONNECTION_TIMEOUT']);
+  const diagnosticCodes=new Set([...transientCodes,...connectionCodes,'CERT_HAS_EXPIRED',
     'ERR_TLS_CERT_ALTNAME_INVALID','DEPTH_ZERO_SELF_SIGNED_CERT','UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
   for(let attempt=0;attempt<3;attempt++){
     const budget=remaining();assert.ok(budget>0,'Pages metadata GET deadline exhausted');
@@ -431,7 +437,8 @@ export async function pagesProjectMetadata(stage, token, {fetcher=fetch,now=()=>
       const code=error?.code??error?.cause?.code;
       const ownTimeout=requestSignal?.aborted&&requestSignal.reason?.name==='TimeoutError'
         &&(error===requestSignal.reason||error?.name==='AbortError');
-      const retryEligible=Boolean(ownTimeout||transientCodes.has(code));
+      const retryEligible=Boolean(ownTimeout||transientCodes.has(code)
+        ||(observation.failureCategory==='request'&&connectionCodes.has(code)));
       const refuse=(failure,reason)=>{
         onFailure({kind:'ui-pages-metadata-get-failure',attempt:attempt+1,maxAttempts:3,reason,
           transportCode:diagnosticCodes.has(code)?code:null,ownTimeout:Boolean(ownTimeout),retryEligible,...observation});
