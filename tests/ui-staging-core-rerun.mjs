@@ -6,6 +6,7 @@ import {mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {MODELS,coreReleaseProfile,profileFor,validateCoreBrowserReceipt} from '../tools/ui-staging-models.mjs';
+import {oneLogLine,reportRepeatedCoreCheck} from '../tools/ui-release.mjs';
 import {catalogSwapProof,CoreQualificationError,deckSurfaceProof,hiddenDeckSurfaceProof,readCatalogIds,runCoreMatrix,servedCatalogId} from '../tools/ui-staging-core-browser.mjs';
 
 const HOUR=3_600_000,ORIGIN='https://staging.weatherx.org',SHA='a'.repeat(40),RELEASE=`git-${SHA.slice(0,12)}-run-7`;
@@ -77,30 +78,34 @@ function standInBrowser(w){
   return {launch:async()=>{w.launches++;w.onLaunch(w);return {newContext:async()=>({addInitScript:async()=>{},newPage:async()=>newPage(),close:async()=>{}}),close:async()=>{}};}};
 }
 async function check(w,options={}){
-  const root=mkdtempSync(join(tmpdir(),'core-rerun-')),log=[],saved={fetch:globalThis.fetch,setTimeout:globalThis.setTimeout,window:globalThis.window,document:globalThis.document};
+  const root=mkdtempSync(join(tmpdir(),'core-rerun-')),log=[],saved={fetch:globalThis.fetch,setTimeout:globalThis.setTimeout,window:globalThis.window,document:globalThis.document},realNow=Date.now;
   const file=(path,text)=>{mkdirSync(join(root,path,'..'),{recursive:true});writeFileSync(join(root,path),text);};
   file('app/node_modules/playwright/index.mjs','export const chromium=globalThis.__standInChromium;\n');
   file('app/node_modules/pngjs/package.json','{"type":"module"}\n');
   file('app/node_modules/pngjs/lib/png.js','export const PNG={sync:{read:bytes=>({width:650,height:470,data:Buffer.alloc(650*470*4,bytes[0]?200:10)})}};\n');
-  const env={BASE:ORIGIN,UI_EXPECTED_SOURCE_SHA:SHA,WEATHERX_EXPECTED_RELEASE_ID:RELEASE,UI_CONTROL_ROOT:root,UI_MODEL_BROWSER_OUTPUT:join(root,'receipt.json')};
+  const env={BASE:ORIGIN,UI_EXPECTED_SOURCE_SHA:SHA,WEATHERX_EXPECTED_RELEASE_ID:RELEASE,UI_CONTROL_ROOT:root,UI_MODEL_BROWSER_OUTPUT:join(root,'ui-model-browser.json')};
   let time=0;
   globalThis.__standInChromium=standInBrowser(w);globalThis.fetch=stagingFetch(w);
   // The check's own 10 s and 1.2 s timers, a hundred times faster.
+  // Time passes only while the check waits for a settled catalog.
+  Date.now=()=>realNow()+time;
   globalThis.setTimeout=(fn,ms,...args)=>saved.setTimeout(fn,ms/100,...args);
   try{
     const result=await runCoreMatrix(env,{log:line=>log.push(line),clock:()=>time,wait:async ms=>{time+=ms;},...options}).then(receipt=>({receipt}),error=>({error}));
-    let bytes=null;try{bytes=readFileSync(env.UI_MODEL_BROWSER_OUTPUT);}catch{}
-    return {...result,bytes,log,launches:w.launches,waited:time};
-  }finally{Object.assign(globalThis,saved);delete globalThis.__standInChromium;rmSync(root,{recursive:true,force:true});}
+    const file=name=>{try{return readFileSync(join(root,name));}catch{return null;}};
+    const summary=join(root,'summary.md'),warnings=[],repeated=file('ui-model-browser.first.json')!==null&&!result.error&&reportRepeatedCoreCheck(root,summary,line=>warnings.push(line));
+    return {...result,bytes:file('ui-model-browser.json'),first:file('ui-model-browser.first.json'),repeated,warnings,summary:file('summary.md')?.toString(),now:Date.now(),log,launches:w.launches,waited:time};
+  }finally{Date.now=realNow;Object.assign(globalThis,saved);delete globalThis.__standInChromium;rmSync(root,{recursive:true,force:true});}
 }
 const swapAtPick=(number,from,to)=>w=>{if(w.picks===number){assert.equal(w.index,from);w.index=to;}};
 const accepted=run=>{assert.equal(run.error,undefined,String(run.error));
-  const receipt=validateCoreBrowserReceipt(run.bytes,{sourceSha:SHA,releaseId:RELEASE});assert.deepEqual(receipt,run.receipt);return receipt;};
+  const receipt=validateCoreBrowserReceipt(run.bytes,{sourceSha:SHA,releaseId:RELEASE},run.now);assert.deepEqual(receipt,run.receipt);return receipt;};
 const refused=(run,launches,message=/^one or more core models failed qualification$/)=>{assert.ok(run.error);assert.match(run.error.message,message);assert.equal(run.launches,launches);};
 
 test('no swap: one check, its receipt is accepted, nothing is printed',async()=>{
   const run=await check(world());
   assert.equal(accepted(run).models[0].catalogId,OLD);assert.equal(run.launches,1);assert.deepEqual(run.log,[]);assert.equal(run.waited,0);
+  assert.equal(run.first,null);assert.equal(run.repeated,false);
 });
 test('a swap during the check, then success: one complete rerun, both catalogs printed, the receipt is all from the rerun',async()=>{
   for(const pick of [1,2]){
@@ -108,9 +113,41 @@ test('a swap during the check, then success: one complete rerun, both catalogs p
     const receipt=accepted(run);assert.equal(run.launches,2);assert.deepEqual(receipt.models.map(row=>[row.model,row.catalogId]),[['aifs',NEW],['hrrr',NEW]]);
     assert.equal(receipt.pointReleaseId,NEW);
     assert.match(run.log[0],/catalog at the start: 6985-old; catalog at the failure: 6986-new; changed or disagreeing: true; every error shows two of these catalogs: true/);
-    assert.match(run.log[1],/running the complete check once more on catalog 6986-new; no further rerun/);assert.equal(run.log.length,2);
+    assert.match(run.log.at(-1),/running the complete check once more on catalog 6986-new; no further rerun/);
     assert.ok(run.waited>=35_000,'starts only after a settled catalog');
   }
+});
+test('a pass on the second check says so: first errors in the log, first receipt kept, a warning and a step summary',async()=>{
+  const run=await check(world({onPick:swapAtPick(2,OLD,NEW)}));accepted(run);
+  assert.deepEqual(run.log.slice(1,-1),['First core check, hrrr: page.waitForFunction: Timeout 45000ms exceeded.']);
+  const first=JSON.parse(run.first);assert.deepEqual(first.errors,[{model:'hrrr',error:'page.waitForFunction: Timeout 45000ms exceeded.'}]);
+  assert.equal(first.models[0].catalogId,OLD);assert.throws(()=>validateCoreBrowserReceipt(run.first,{sourceSha:SHA,releaseId:RELEASE},run.now));
+  assert.equal(run.repeated,true);assert.equal(run.warnings.length,1);
+  assert.match(run.warnings[0],/^::warning title=Staging core check passed on the second attempt::[^\n]*hrrr: page\.waitForFunction: Timeout 45000ms exceeded\.$/);
+  assert.match(run.summary,/^## Staging core check passed on the second attempt\n[\s\S]*- `hrrr: page\.waitForFunction: Timeout 45000ms exceeded\.`/);
+  // The second check judges age and expiry by its own clock, and its receipt carries that time.
+  assert.ok(Date.parse(run.receipt.qualifiedAt)-Date.parse(first.qualifiedAt)>=35_000);
+});
+test('a second check that dies before its receipt leaves the first one only under its own name',async()=>{
+  const run=await check(world({onPick:swapAtPick(1,OLD,NEW),onLaunch(w){if(w.launches===2)throw new Error('browser did not start');}}));
+  refused(run,2,/browser did not start/);assert.equal(run.bytes,null);assert.equal(JSON.parse(run.first).errors.length,2);
+  assert.equal(run.log.at(-1),'The second core check failed as well');
+});
+test('page text cannot break out of the log line, the annotation or the summary, and never names the tables host',()=>{
+  const root=mkdtempSync(join(tmpdir(),'core-report-')),lines=[],hostile='x\n::error::y\r\n`<b>`|%0A##[z] https://tables.example-account.workers.dev/a '+'w'.repeat(900);
+  try{
+    assert.equal(reportRepeatedCoreCheck(root,join(root,'s.md'),line=>lines.push(line)),false);assert.deepEqual(lines,[]);
+    writeFileSync(join(root,'ui-model-browser.first.json'),JSON.stringify({errors:[{model:'aifs',error:hostile}]}));
+    assert.equal(reportRepeatedCoreCheck(root,undefined,line=>lines.push(line)),true);
+    assert.equal(reportRepeatedCoreCheck(root,join(root,'s.md'),line=>lines.push(line)),true);
+    for(const text of [lines[0],readFileSync(join(root,'s.md'),'utf8').split('\n').find(line=>line.startsWith('- ')),oneLogLine(hostile)]){
+      assert.doesNotMatch(text,/example-account|[\r\n<>|%#]/);assert.match(text,/:redacted\.workers\.dev/);assert.ok(text.length<500);}
+  }finally{rmSync(root,{recursive:true,force:true});}
+  const release=readFileSync(new URL('../tools/ui-release.mjs',import.meta.url),'utf8'),core=release.indexOf("'tools/ui-staging-core-browser.mjs')],{cwd:ROOT"),
+    report=release.indexOf("if(stage==='staging'&&coreReleaseProfile(c.profile))reportRepeatedCoreCheck(process.env.RUNNER_TEMP,process.env.GITHUB_STEP_SUMMARY);");
+  assert.ok(core>0&&report>core,'reported after the check returned');
+  const kept=readFileSync(new URL('../.github/workflows/ui-staging.yml',import.meta.url),'utf8');
+  assert.match(kept,/name: retain automatic rollback evidence\n        if: \$\{\{ always\(\) \}\}\n(?:(?!      - name:).*\n)*            \$\{\{ runner\.temp \}\}\/ui-model-browser\.first\.json\n/);
 });
 test('the other places a swap shows: the rapid switch, the two point answers, and a point answer of the newer run',async()=>{
   const rapid=await check(world({onPick:swapAtPick(3,OLD,NEW)}));accepted(rapid);assert.equal(rapid.launches,2);
@@ -141,13 +178,21 @@ test('a fault of the build is final even when the catalog changes during the che
   }
   // A page error on the very page that met the other catalog.
   const thrown=await check(world({pageError:'boom',onPick:swapAtPick(1,OLD,NEW)}));refused(thrown,1);assert.match(thrown.log[0],/every error shows two of these catalogs: false/);
+  // The rapid switch meets the other catalog, and that page throws.
+  const rapidError=await check(world({onPick(w){if(w.picks===3){w.index=NEW;w.pageError='boom';}}}));refused(rapidError,1);assert.deepEqual(JSON.parse(rapidError.bytes).errors.map(row=>row.model),['rapid-aifs-hrrr']);
+  // The rapid switch never asks for AIFS at all.
+  const rapidSilent=await check(world({onPick(w){if(w.picks===3){w.index=NEW;w.pickWorks=false;}}}));refused(rapidSilent,1);assert.deepEqual(JSON.parse(rapidSilent.bytes).errors.map(row=>row.model),['rapid-aifs-hrrr']);
+  // A point answer of another run under the same catalog as the map.
+  const otherRun=await check(world({onPoint(w,model){if(model==='hrrr')Object.assign(w,{run:'2026010100',point:OLD,index:NEW});}}));
+  refused(otherRun,1);assert.equal(JSON.parse(otherRun.bytes).errors[0].error,'map and point runs differ');
+  for(const run of [rapidError,rapidSilent,otherRun])assert.match(run.log[0],/changed or disagreeing: true; every error shows two of these catalogs: false/);
   // The page holds a catalog that no index file named.
   const unknown=await check(world({onPick(w){if(w.picks===1)w.index=NEW;w.page='5000-stray';}}));refused(unknown,1);
   // A fault the first check could not reach, because the swap stopped it, is found by the rerun.
   const hidden=await check(world({onPick(w){if(w.picks===1)w.index=NEW;},onLaunch(w){if(w.launches===2)w.paints=false;}}));refused(hidden,2);
 });
 test('a failure outside the recorded model errors is never repeated',async()=>{
-  const run=await check(world({sha:'b'.repeat(40)}));refused(run,0,/strictly equal|Expected values/);assert.deepEqual(run.log,[]);
+  const run=await check(world({sha:'b'.repeat(40)}));assert.equal(run.first,null);refused(run,0,/strictly equal|Expected values/);assert.deepEqual(run.log,[]);
   let attempts=0;
   await assert.rejects(runCoreMatrix({},{attempt:async()=>{attempts++;throw new Error('browser closed');},readIds:async()=>assert.fail('not read')}),/browser closed/);assert.equal(attempts,1);
 });

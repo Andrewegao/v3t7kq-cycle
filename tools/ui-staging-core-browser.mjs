@@ -3,13 +3,13 @@
 // while checking every release-roster regional choice independently. It never reads the
 // expired hash-selected staging asset and it cannot qualify production.
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {renameSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {canonical,GRIDS,STAGING_ORIGIN,MODELS as REGIONAL_MODELS,variables} from './ui-staging-models.mjs';
 import {pointUrl,validatePointPayload} from './ui-staging-preflight.mjs';
 import {pixelDifference} from './ui-staging-model-browser.mjs';
-import {redactStagingHosts} from './ui-release.mjs';
+import {oneLogLine,redactStagingHosts} from './ui-release.mjs';
 
 const HOUR=3_600_000;
 const CORE=Object.freeze({
@@ -153,7 +153,8 @@ export function coreCycle(model,value){
 //   1. every error it recorded shows two different catalog ids side by side, on a page without a page error;
 //   2. the index files themselves, read by this script at the start and at the failure, name all of those ids.
 // Every other failure is final, and so is a failure of the second check. The second check is the whole check again,
-// nothing of the first is kept, and it starts only after every index file has named one same id for SETTLE_MS.
+// and it starts only after every index file has named one same id for SETTLE_MS. The first check leaves its errors in the
+// log and its receipt beside the second one's as *.first.json; tools/ui-release.mjs reports a pass on the second check.
 const SETTLE_MS=35_000,SETTLE_POLL_MS=7_000,SETTLE_DEADLINE_MS=240_000;
 export class CatalogMismatchError extends Error{
   constructor(message,catalogIds){super(message);this.catalogIds=catalogIds;}
@@ -198,6 +199,7 @@ async function settledCatalog(readIds,wait,clock){
     assert.ok(at<deadline,'the staging index files did not settle on one catalog');await wait(SETTLE_POLL_MS);
   }
 }
+export const firstReceiptPath=path=>path.replace(/\.json$/,'')+'.first.json';
 export async function runCoreMatrix(env,{attempt=coreMatrixAttempt,readIds=readCatalogIds,clock=Date.now,log=console.log,
   wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
   let failure;
@@ -208,9 +210,13 @@ export async function runCoreMatrix(env,{attempt=coreMatrixAttempt,readIds=readC
   log(`Core check failed; catalog at the start: ${proof.start.join(', ')||'none'}; catalog at the failure: ${proof.now.join(', ')}; `
     +`changed or disagreeing: ${proof.changed}; every error shows two of these catalogs: ${proof.explained}`);
   if(!proof.rerun){log('No rerun: the failure is not a staging catalog swap');throw failure;}
-  let id;try{id=await settledCatalog(readIds,wait,clock);}catch{log('No rerun: the staging index files did not settle on one readable catalog');throw failure;}
+  let id;
+  try{id=await settledCatalog(readIds,wait,clock);}
+  catch(error){log(`No rerun: the staging index files did not settle on one readable catalog (${oneLogLine(error?.message??error)})`);throw failure;}
+  for(const {model,error} of failure.errors)log(`First core check, ${model}: ${oneLogLine(error)}`);
+  renameSync(env.UI_MODEL_BROWSER_OUTPUT,firstReceiptPath(env.UI_MODEL_BROWSER_OUTPUT));
   log(`Staging catalog swap during the core check: running the complete check once more on catalog ${id}; no further rerun`);
-  return attempt(env);
+  try{return await attempt(env);}catch(error){log('The second core check failed as well');throw error;}
 }
 
 // Serialized into Playwright. Scheduled Deck props are not a paint receipt: require the exact

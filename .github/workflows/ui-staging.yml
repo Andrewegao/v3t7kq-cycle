@@ -462,6 +462,7 @@ jobs:
             ${{ runner.temp }}/ui-deploy-transactions/staging.json
             ${{ runner.temp }}/ui-deploy-transactions/staging-guard-success.json
             ${{ runner.temp }}/ui-public-release-journeys/staging.json
+            ${{ runner.temp }}/ui-model-browser.first.json
           if-no-files-found: ignore
           retention-days: 90
       - name: retain failed core browser receipt
