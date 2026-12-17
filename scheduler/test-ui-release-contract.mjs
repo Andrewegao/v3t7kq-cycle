@@ -243,7 +243,8 @@ function validateMemberDisplay(job) {
   const exported = at('Export the member display (display switch only; atmos code, no key here)'), cleanup = at('Remove the samples from the runner (always, after the member display export)');
   const check = at('Check the member display against the staging record (no key here)'), upload = at('Upload the member display to staging (display switch only; the approved files, then the index, read back)');
   assert.deepEqual([exported, cleanup, check, upload], [serve + 1, serve + 2, serve + 3, serve + 4], 'the display steps follow the layer serve step, in this order');
-  assert.equal(names[upload + 1], 'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)');
+  assert.deepEqual(names.slice(upload + 1, upload + 3), ['name: Check the live record of the regional models (live members switch only; no key here)',
+    'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)'], 'after the upload: the live record, then the live copy');
   const switches = "vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1'";
   const head = (i, lines) => assert.ok(steps[i].startsWith(`${names[i]}\n${lines.join('\n')}\n`), `member display step not as pinned: ${names[i].slice(6)}`);
   head(exported, ['        id: display_export', `        if: \${{ !cancelled() && ${switches} && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.pull.outcome == 'success' }}`,
@@ -488,6 +489,8 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket copyto "$ok/display-index.json" "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::warning::the display index write of run $RUN_ID reported an error; it is read back."',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::error::the display index of run $RUN_ID could not be removed."',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::warning::$name could not be removed; a later upload tries again."; continue; }',
+        'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then echo "::notice::removed: the live members index of run $run, which names a model the live record does not allow"; else left="$left $run"; fi',
+        'code=0; if grep -qx "$RUN_ID/members/live-members-index.json" <<<"$found"; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json" || code=$?; fi',
         'rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then'];
@@ -508,8 +511,9 @@ for (const workflowName of workflowNames) {
         'code=0; rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$live/live-index.json" || code=$?']);
       assert.equal(workflow.split('"$live/members-index.json" "$SERVED').length - 1, 1, 'live-members-index.json is written in one place');
       assert.doesNotMatch(workflow.replace(serveJob, '').replace(membersJob, '').replace(/^\s*#.*$/gm, ''), /live-members-index|FUSION_MEMBERS_LAYER_LIVE_SERVE/);
-      // The three steps of the members job that publish, copy for the live site or withdraw its copies, whole (comment
-      // lines aside), as the serve steps below: a change to one of them changes this list in the same commit.
+      // The four steps of the members job that publish, check the live record of the regional models (no key), copy for
+      // the live site or withdraw its copies, whole (comment lines aside), as the serve steps below: a change to one of them
+      // changes this list in the same commit.
       const pinnedMembersSteps = {
         "Serve the members layer to staging (owner's publish switch only)": [
           "        if: ${{ steps.served.outputs.publish == 'true' && steps.daily.outcome == 'success' && steps.todo.outputs.layer == 'true' && steps.fuller.outputs.publish == 'true' }}",
@@ -561,6 +565,16 @@ for (const workflowName of workflowNames) {
           "            echo \"::warning::live-index.json names no readable run (rclone exit $code); no older members folder is removed this time.\"",
           "          fi",
           "          echo \"::notice::Staging now has the members layer of run $RUN_ID ($(jq -c '.regions | keys' \"$dir/members-index.json\")).\"",],
+        "Check the live record of the regional models (live members switch only; no key here)": [
+          "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}",
+          "        run: |",
+          "          test \"$FUSION_MEMBERS_LAYER_LIVE_SERVE\" = 1",
+          "          record=ops/fusion/members-layer-live.v1.json allowed=\"$RUNNER_TEMP/members-layer-live.json\"",
+          "          rm -f \"$allowed\"",
+          "          test -f \"$record\" || { echo \"::error::this atmos commit has no $record, so no live members index is written and those there stay.\"; exit 1; }",
+          "          jq -e -s 'length == 1 and (.[0] | .schemaVersion == 1 and .target == \"live\" and (.members | type == \"array\" and all(.[]; type == \"string\" and . != \"\") and length == (unique | length)))' \"$record\" >/dev/null 2>&1 || { echo \"::error::$record is not a live record of unique model ids (schemaVersion 1, target live, members a list of strings), so no live members index is written and those there stay.\"; exit 1; }",
+          "          cp \"$record\" \"$allowed\"",
+          "          echo \"Live record of the regional models: $(jq -c .members \"$allowed\")\" >> \"$GITHUB_STEP_SUMMARY\"",],
         "Live members index (live members switch only; checks, then a byte copy of the staging members index)": [
           "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}",
           "        timeout-minutes: 5",
@@ -578,6 +592,21 @@ for (const workflowName of workflowNames) {
           "          test \"$LIVE_INDEX\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json",
           "          [[ \"$RUN_ID\" =~ ^[0-9]{8}00$ ]] || { echo \"::error::'$RUN_ID' is not a 00 UTC run id; no live members index is written.\"; exit 1; }",
           "          live=\"$RUNNER_TEMP/members/live\"; mkdir -p \"$live\"",
+          "          allowed=\"$RUNNER_TEMP/members-layer-live.json\"",
+          "          test -s \"$allowed\" || { echo \"::error::there is no checked live record of the regional models (see the step before), so no live members index is written and those there stay.\"; exit 1; }",
+          "          within='$allowed[0].members != [] and (.regions | type == \"object\") and all(.regions[]; .members | type == \"array\") and [.regions[].members[]] - $allowed[0].members == []'",
+          "          code=0",
+          "          found=\"$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' \"$SERVED_RUNS/\")\" || code=$?",
+          "          [[ \"$code\" =~ ^(0|3)$ ]] || { echo \"::error::runs/ could not be listed (rclone exit $code), so the live copies are not checked against the live record and no live members index is written.\"; exit 1; }",
+          "          left=\"\"",
+          "          for run in $(cut -d/ -f1 <<<\"$found\" | grep -E '^[0-9]{10}$' | sort -r || true); do",
+          "            if ! rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$run/members/live-members-index.json\" > \"$live/copy.json\"; then left=\"$left $run\"",
+          "            elif ! jq -e --slurpfile allowed \"$allowed\" \"$within\" \"$live/copy.json\" >/dev/null 2>&1; then",
+          "              if rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/live-members-index.json\"; then echo \"::notice::removed: the live members index of run $run, which names a model the live record does not allow\"; else left=\"$left $run\"; fi",
+          "            fi",
+          "          done",
+          "          test -z \"$left\" || { echo \"::error::the live members index of run$left could not be checked against the live record or removed, so no live members index is written.\"; exit 1; }",
+          "          if jq -e '.members == []' \"$allowed\" >/dev/null; then echo \"::notice::The live record allows no regional model, so no live members index is written and none stays.\"; exit 0; fi",
           "          code=0; rclone --s3-no-check-bucket cat \"$LIVE_INDEX\" > \"$live/live-index.json\" || code=$?",
           "          if [ ! -s \"$live/live-index.json\" ] && [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::notice::There is no live index; run $RUN_ID gets no live members index.\"; exit 0; fi",
           "          test \"$code\" = 0 || { echo \"::error::the live index could not be read (rclone exit $code); no live members index is written.\"; exit 1; }",
@@ -590,6 +619,12 @@ for (const workflowName of workflowNames) {
           "          jq -e '.schemaVersion == 1 and .kind == \"weatherx-fusion-members-index\"' \"$live/members-index.json\" >/dev/null || { echo \"::error::the staging members index is not a members index of schema version 1; no live members index is written.\"; exit 1; }",
           "          test \"$(jq -r .runId \"$live/members-index.json\")\" = \"$RUN_ID\" || { echo \"::error::the staging members index does not name run $RUN_ID; no live members index is written.\"; exit 1; }",
           "          jq -e '(.regions | length) > 0 and (.regions | to_entries | all((.key | test(\"\\\\A[a-z0-9]{1,8}\\\\z\")) and .value.key == \"layer-\\(.key).bin\" and (.value.buildId | tostring | test(\"\\\\A[0-9a-f]{32}\\\\z\"))))' \"$live/members-index.json\" >/dev/null || { echo \"::error::the staging members index lists no region, or a layer without its own name or build id; no live members index is written.\"; exit 1; }",
+          "          if ! jq -e --slurpfile allowed \"$allowed\" \"$within\" \"$live/members-index.json\" >/dev/null 2>&1; then",
+          "            outside=\"$(jq -r --slurpfile allowed \"$allowed\" '[.regions[].members[]?] - $allowed[0].members | map(tostring) | unique | join(\" \")' \"$live/members-index.json\" || true)\"",
+          "            code=0; if grep -qx \"$RUN_ID/members/live-members-index.json\" <<<\"$found\"; then rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/live-members-index.json\" || code=$?; fi",
+          "            [[ \"$code\" =~ ^(0|3|4)$ ]] || { echo \"::error::the staging members index of run $RUN_ID names a model the live record does not allow, and the run's live members index could not be removed (rclone exit $code).\"; exit 1; }",
+          "            echo \"::error::the staging members index of run $RUN_ID names a model the live record does not allow (${outside:-a region without a list of models}), so no live members index is written for it and any earlier one is removed.\"; exit 1",
+          "          fi",
           "          want=\"$(jq -r '.regions[] | \"\\(.bytes);\\(.key)\"' \"$live/members-index.json\" | sort)\"",
           "          have=\"$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\" | sort)\"",
           "          test \"$have\" = \"$want\" || { echo \"::error::the layers of run $RUN_ID (bytes;name: $(tr '\\n' ' ' <<<\"$have\")) are not the index's ($(tr '\\n' ' ' <<<\"$want\")); no live members index is written.\"; exit 1; }",
@@ -639,9 +674,9 @@ for (const workflowName of workflowNames) {
       for (const [name, lines] of Object.entries(pinnedMembersSteps)) {
         assert.equal(membersSteps.find(step => step.split('\n')[0] === `name: ${name}`)?.replace(/\n+$/, ''), [`name: ${name}`, ...lines].join('\n'), `members step not as pinned: ${name}`);
       }
-      // in this order: the copy after the layer (the member display's steps between them), the withdrawal after the copy,
-      // and these two close the job
-      assert.deepEqual(membersSteps.slice(-2).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
+      // in this order: the copy after the layer (the member display's steps between them), the record just before the
+      // copy, the withdrawal after the copy, and these three close the job
+      assert.deepEqual(membersSteps.slice(-3).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
       validateMemberDisplay(membersJob);
       assert.match(membersStagingSteps[2], /^        run: \|\n          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then /m);
       assert.match(membersStagingSteps[3], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n/m);

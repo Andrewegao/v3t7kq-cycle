@@ -22,6 +22,12 @@ const TODO = 'What is left to do for this run (members prefix, counted)', FULLER
 const MAKE = 'Make the live index (live switch only; the fields of the live record, no key here)';
 const WRITE = 'Write the live index (live switch only; checks 1 to 4, then the one write, last)';
 const SERVE_LAYER = "Serve the members layer to staging (owner's publish switch only)";
+const RECORD = 'Check the live record of the regional models (live members switch only; no key here)';
+// The atmos record of the regional models the live site may show, and the checked copy the record step hands to the live
+// step. Every store starts with a copy that allows each model these tests name, so the steps behave as before the record.
+const RECORD_FILE = 'ops/fusion/members-layer-live.v1.json', ALLOWED = 'members-layer-live.json';
+const MODELS = ['cmc_gem_hrdps', 'dwd_icon_eu', 'metno_nordic_pp'];
+const liveMembers = members => ({schemaVersion: 1, target: 'live', decided: '2026-12-14', source: 'x', members});
 const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
   FUSION_MEMBERS_LAYER_STAGING_SERVE: '1', FUSION_MEMBERS_LAYER_LIVE_SERVE: '1'};
 
@@ -171,7 +177,10 @@ class Store {
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755}); writeFileSync(join(this.temp, 'data/fusion_learned_store.py'), STORE_MODULE);
     writeFileSync(join(this.temp, 'data/fusion_learned_tables.py'), TABLES_MODULE);
+    this.allow(MODELS);
   }
+  // the checked copy of the record as the record step leaves it (null: none)
+  allow(members) { if (members === null) rmSync(join(this.temp, ALLOWED), {force: true}); else writeFileSync(join(this.temp, ALLOWED), text(liveMembers(members))); }
   path(name) { return join(this.bucket, PREFIX, name); }
   put(name, value) { mkdirSync(dirname(this.path(name)), {recursive: true}); writeFileSync(this.path(name), typeof value === 'object' && !Buffer.isBuffer(value) ? text(value) : value); }
   get(name) { return existsSync(this.path(name)) ? readFileSync(this.path(name), 'utf8') : null; }
@@ -883,6 +892,136 @@ test('check 4: an index of other tiles, or that shows a field staging does not s
   write(tablesIndex(['temp', 'wind10']), why);
   write(tablesIndex(['temp'], {tiles: {count: 1, sha256: 'other'}}), why);
   write(tablesIndex(['temp'], {elements: {temp: {verdict: 'pass'}}}), why);
+});
+
+// The live record of the regional models (atmos ops/fusion/members-layer-live.v1.json): a step without a key checks it and
+// hands the live step a copy; the live step writes only an index whose every model the record allows.
+const recordStep = (store, record, options = {}) => {
+  if (record !== undefined) local(store, RECORD_FILE, record); else rmSync(join(store.temp, RECORD_FILE), {force: true});
+  store.allow(null);
+  return store.step('members', RECORD, options);
+};
+const allowedCopy = store => existsSync(join(store.temp, ALLOWED)) ? readFileSync(join(store.temp, ALLOWED), 'utf8') : null;
+const staged = (store, change) => { const index = JSON.parse(store.get(indexName)); change(index); store.put(indexName, index); };
+
+test('with the live members switch unset neither the record step nor the live step runs, and the job writes as before', t => {
+  for (const value of [undefined, '', '0', 'true', '1 ', '11']) {
+    const vars = {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: value}, store = ready(t); store.put(copyOf(OLD), 'a live copy');
+    assert.equal(recordStep(store, liveMembers([]), {vars}).ran, false, `started with ${value}`);
+    const forced = store.step('members', RECORD, {vars, force: true});
+    assert.equal(forced.code, 1); assert.equal(allowedCopy(store), null, 'a forced start stops at its first line');
+    store.allow(MODELS);
+    const done = membersJob(store, {vars});
+    assert.equal(done.live.ran, false); assert.equal(done.withdraw.ran, true); assert.equal(done.withdraw.code, 0, done.withdraw.log);
+    assert.deepEqual(done.withdraw.writes.map(line => line.replace(/ weatherx:.*\/runs\//, ' ')), ['deletefile 2026121000/members/live-members-index.json']);
+  }
+  const step = jobs.members.steps.find(({name}) => name === RECORD), names = jobs.members.steps.map(({name}) => name);
+  assert.equal(step.if, jobs.members.steps.find(({name}) => name === LIVE).if, 'the same `if` as the live step');
+  assert.equal(names.indexOf(RECORD) + 1, names.indexOf(LIVE), 'right before the live step');
+  assert.doesNotMatch(JSON.stringify(step), /secrets|rclone|RCLONE/, 'the record step holds no key and calls no store');
+});
+
+test('a valid record is handed on as it is; a missing or invalid one writes nothing and leaves the live copies', t => {
+  for (const members of [[], ['dwd_icon_eu'], MODELS]) {
+    const store = ready(t), done = recordStep(store, liveMembers(members));
+    assert.equal(done.code, 0, done.log); assert.deepEqual(done.calls, []);
+    assert.equal(allowedCopy(store), readFileSync(join(store.temp, RECORD_FILE), 'utf8'));
+  }
+  const invalid = /::error::ops\/fusion\/members-layer-live\.v1\.json is not a live record of unique model ids/;
+  for (const [name, record, why] of [['no record', undefined, /::error::this atmos commit has no ops\/fusion\/members-layer-live\.v1\.json/],
+    ['not JSON', 'not json', invalid], ['two records in one file', `${text(liveMembers([]))}${text(liveMembers(MODELS))}`, invalid],
+    ['schemaVersion 2', {...liveMembers(MODELS), schemaVersion: 2}, invalid], ["schemaVersion '1'", {...liveMembers(MODELS), schemaVersion: '1'}, invalid],
+    ['no schemaVersion', (({schemaVersion, ...rest}) => rest)(liveMembers(MODELS)), invalid], ['target staging', {...liveMembers(MODELS), target: 'staging'}, invalid],
+    ['no target', (({target, ...rest}) => rest)(liveMembers(MODELS)), invalid], ['no members', (({members, ...rest}) => rest)(liveMembers(MODELS)), invalid],
+    ['members null', liveMembers(null), invalid], ['members a string', liveMembers('dwd_icon_eu'), invalid], ['members an object', liveMembers({dwd_icon_eu: true}), invalid],
+    ['an id twice', liveMembers(['dwd_icon_eu', 'dwd_icon_eu']), invalid], ['an id not a string', liveMembers(['dwd_icon_eu', 1]), invalid],
+    ['an empty id', liveMembers(['']), invalid], ['an id null', liveMembers([null]), invalid]]) {
+    const store = ready(t); store.step('members', LIVE); store.put(copyOf(OLD), 'a live copy');
+    const checked = recordStep(store, record);
+    assert.equal(checked.code, 1, name); assert.match(checked.log, why, name); assert.equal(allowedCopy(store), null, name);
+    staged(store, index => { index.regions.na.members = ['another_model']; });                      // what the record would refuse
+    const before = store.snapshot(), live = store.step('members', LIVE, {success: false});
+    assert.equal(live.ran, true, name);
+    unchanged(store, live, before, /::error::there is no checked live record of the regional models/, 1);
+    assert.deepEqual(live.calls, [], `${name}: nothing is read or removed`);
+  }
+});
+
+test('an index whose every model the record allows gives the same copy as before, a model outside it gives none', t => {
+  for (const members of [MODELS, ['cmc_gem_hrdps'], ['cmc_gem_hrdps', 'other_model']]) {
+    const store = ready(t), before = store.snapshot(); store.allow(members);
+    const done = store.step('members', LIVE);
+    assert.equal(done.code, 0, done.log); assert.equal(done.writes.length, 1);
+    assert.equal(store.get(copyOf(RUN)), store.get(indexName), 'a byte copy of the staging index');
+    const after = store.snapshot(); delete after[copyOf(RUN)]; assert.deepEqual(after, before);
+  }
+  for (const [members, change, named] of [[['dwd_icon_eu'], () => {}, /\(cmc_gem_hrdps\)/], [MODELS, index => { index.regions.eu.members = ['dwd_icon_eu', 'icon_d2']; }, /\(icon_d2\)/],
+    [MODELS, index => { delete index.regions.na.members; }, /\(a region without a list of models\)/], [MODELS, index => { index.regions.na.members = 'cmc_gem_hrdps'; }, /a region without a list of models/]]) {
+    const store = ready(t); store.allow(members); staged(store, change);
+    const before = store.snapshot(), done = store.step('members', LIVE);
+    unchanged(store, done, before, /::error::the staging members index of run 2026121200 names a model the live record does not allow/, 1);
+    assert.match(done.log, named);
+    assert.doesNotMatch(done.calls.join('\n'), /layer-/, 'refused before any layer is read');
+  }
+});
+
+test("a refused index takes the run's earlier live copy with it, though that copy names only models the record allows", t => {
+  const store = ready(t); store.allow(['cmc_gem_hrdps']);
+  assert.equal(store.step('members', LIVE).code, 0); const earlier = store.get(copyOf(RUN)); assert.notEqual(earlier, null);
+  staged(store, index => { index.regions.eu.members = ['dwd_icon_eu']; });
+  const done = store.step('members', LIVE);
+  assert.equal(done.code, 1, done.log); assert.match(done.log, /names a model the live record does not allow \(dwd_icon_eu\)/);
+  assert.deepEqual(done.writes.map(line => line.replace(/ weatherx:.*\/runs\//, ' ')), ['deletefile 2026121200/members/live-members-index.json']);
+  assert.equal(store.get(copyOf(RUN)), null);
+  const stuck = ready(t); stuck.allow(['cmc_gem_hrdps']); stuck.step('members', LIVE); staged(stuck, index => { index.regions.eu.members = ['dwd_icon_eu']; });
+  const failed = stuck.step('members', LIVE, {fail: 'deletefile'});
+  assert.equal(failed.code, 1); assert.match(failed.log, /could not be removed \(rclone exit 1\)/);
+});
+
+test('an identical live copy of an index the record no longer allows is removed: the record is asked before "already copied"', t => {
+  const store = ready(t); assert.equal(store.step('members', LIVE).code, 0);
+  assert.equal(store.get(copyOf(RUN)), store.get(indexName));
+  store.allow(['dwd_icon_eu']);                                                               // narrowed: cmc_gem_hrdps is out
+  const done = store.step('members', LIVE);
+  assert.equal(done.code, 1, done.log); assert.doesNotMatch(done.log, /already has this live members index/);
+  assert.equal(store.get(copyOf(RUN)), null); assert.equal(done.writes.filter(line => line.startsWith('copyto')).length, 0);
+});
+
+test('an empty record: no regional model on the live site, every live copy goes and none is written', t => {
+  for (const live of [RUN, YESTERDAY]) {
+    const store = ready(t); store.step('members', LIVE); store.liveIndex(live);
+    store.layers(OLD); store.put(copyOf(OLD), store.get(`runs/${OLD}/members/members-index.json`));
+    store.put(copyOf(YESTERDAY), text({...membersIndex(YESTERDAY, {}), regions: {na: {members: []}}}));   // one that names no model
+    const others = Object.fromEntries(Object.entries(store.snapshot()).filter(([name]) => !name.endsWith('live-members-index.json')));
+    store.allow([]);
+    const done = store.step('members', LIVE);
+    assert.equal(done.code, 0, done.log); assert.match(done.log, /::notice::The live record allows no regional model/);
+    assert.deepEqual(done.writes.map(line => line.split(' ')[0]), ['deletefile', 'deletefile', 'deletefile']);
+    assert.deepEqual(store.snapshot(), others, 'every live copy is gone, nothing else changed');
+    assert.deepEqual(store.step('members', LIVE).writes, [], 'and the next slot writes nothing');
+  }
+});
+
+test('the sweep: a live copy of any run naming a model outside the record goes; one that cannot be read or listed stops the step', t => {
+  const store = ready(t); store.allow(['cmc_gem_hrdps', 'dwd_icon_eu']);
+  const copy = (run, members) => store.put(copyOf(run), text({...membersIndex(run, {}), regions: {na: {members}}}));
+  copy(YESTERDAY, ['dwd_icon_eu']); copy(OLD, ['metno_nordic_pp']); copy(OLDER, ['cmc_gem_hrdps', 'metno_nordic_pp']); store.put(copyOf('2026120800'), 'not json');
+  store.liveIndex(YESTERDAY);                                                                  // the run itself gets no copy
+  const done = store.step('members', LIVE);
+  assert.equal(done.code, 0, done.log); assert.match(done.log, /names run 2026121100, not 2026121200/);
+  assert.deepEqual(done.writes.map(line => line.match(/\/(\d{10})\/members\//)[1]), [OLD, OLDER, '2026120800'], 'newest first');
+  assert.deepEqual(store.names('runs').filter(name => name.endsWith('live-members-index.json')), [copyOf(YESTERDAY)]);
+  for (const [fail, why] of [['cat .*/2026121100/members/live-members', /the live members index of run 2026121100 could not be checked against the live record or removed/],
+    ['^\\S+ lsf -R', /runs\/ could not be listed \(rclone exit 1\), so the live copies are not checked/]]) {
+    const again = ready(t); again.put(copyOf(YESTERDAY), 'a live copy'); again.put(copyOf(OLD), 'not json either');
+    const left = again.step('members', LIVE, {fail});
+    assert.equal(left.code, 1, left.log); assert.match(left.log, why);
+    assert.equal(again.get(copyOf(RUN)), null, 'nothing written');
+  }
+  const stuck = ready(t); stuck.put(copyOf(OLD), 'not json'); stuck.put(copyOf(OLDER), 'not json');
+  const failed = stuck.step('members', LIVE, {fail: `deletefile .*/${OLD}/`});
+  assert.equal(failed.code, 1); assert.match(failed.log, /the live members index of run 2026121000 could not be checked/);
+  assert.equal(stuck.get(copyOf(OLDER)), null, 'the others still go'); assert.equal(stuck.get(copyOf(RUN)), null);
 });
 
 test('only these steps name the live copy, and the fake store really holds files', t => {
