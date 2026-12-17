@@ -1021,10 +1021,11 @@ jobs:
   # continue-on-error: a members failure never turns this workflow red, and run and serve have finished before it
   # starts. The layer is built on the runner and leaves it only to staging, only with the publish switch on; it
   # never sits in the private store. With the publish switch off, every members folder on staging is removed.
-  # The live site has a switch of its own, FUSION_MEMBERS_LAYER_LIVE_SERVE: see the last two steps.
+  # The live site has a switch of its own, FUSION_MEMBERS_LAYER_LIVE_SERVE: see the three steps before the regional watch.
   # The member display (FUSION_MEMBERS_DISPLAY_STAGING_SERVE, staging only) adds three steps after the layer's serve
-  # step. The capped steps sum to 121 minutes (pull 20, members pull 10, daily 40, store 20, layer serve 10, display
-  # export 8, check 3 and upload 5, live 5), inside the job's 130, so the !cancelled() steps at the end still run.
+  # step. The capped steps sum to 128 minutes (pull 20, members pull 10, daily 40, store 20, layer serve 10, display
+  # export 8, check 3 and upload 5, live 5, regional watch 2 and 5), inside the job's 130, so the !cancelled() steps at the
+  # end still run. The regional watch comes last of all: whatever it does, everything before it is done.
   members:
     name: extra models at the pin (members layer)
     needs: [run, serve]
@@ -1785,6 +1786,52 @@ jobs:
             fi
           done
           test -z "$left" || { echo "::error::not withdrawn: the live members index of run$left could not be deleted; the live site can still read the extra models of each run named here."; exit 1; }
+      # The daily watch of the regional models (atmos docs/FUSION_MEMBERS_LAYER.md, "The daily watch W1"), two steps, last in
+      # the job: they change nothing anywhere and cannot fail it. This one reads, with the staging key and without atmos
+      # code: the members index staging has now, after the steps above, and that of the run before; with the live switch on
+      # also the live index and the live copy of the run it names. A file that is empty: the store has no such object. No
+      # file: it could not be read. Four reads of at most 25 s.
+      - name: Read what the regional watch compares (read only; no atmos code here)
+        if: ${{ !cancelled() && steps.issued.outputs.exists == 'true' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          got="$RUNNER_TEMP/members/watch"; rm -rf "$got"; mkdir -p "$got"
+          read_one() {
+            local code=0
+            timeout -k 5 20 rclone --s3-no-check-bucket cat "$1" > "$got/part" 2>/dev/null || code=$?
+            if [ "$code" = 0 ] || { [ ! -s "$got/part" ] && [[ "$code" =~ ^(3|4)$ ]]; }; then mv "$got/part" "$got/$2"
+            else rm -f "$got/part"; echo "::notice::the regional watch could not read $2 (rclone exit $code)."; fi
+          }
+          read_one "$SERVED_RUNS/$RUN_ID/members/members-index.json" index.json
+          for run in $(jq -rn --arg day "$RUN_DATE" '($day + "T00:00:00Z" | fromdate) - 86400 | strftime("%Y%m%d00")'); do read_one "$SERVED_RUNS/$run/members/members-index.json" previous-index.json; done
+          if [ "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 ]; then exit 0; fi
+          read_one "$LIVE_INDEX" live-index.json
+          for run in $(jq -r '.runs.ecmwf_ifs' "$got/live-index.json" 2>/dev/null | grep -E '^[0-9]{8}00$' || true); do read_one "$SERVED_RUNS/$run/members/live-members-index.json" live-copy.json; done
+      # Forecasts only, words and counts only. The index and the live copy are looked at in every slot, the numbers (offset
+      # and pull) at a slot that had a layer to build: the states are on the runner only then. `ok` covers the checks the line
+      # names, so a warning of an earlier slot stands. A watch that breaks or takes over 4 minutes says "warn unchecked".
+      - name: Regional watch W1 (forecasts only; no key here; never fails the job)
+        if: ${{ !cancelled() && steps.issued.outputs.exists == 'true' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          NUMBERS: ${{ steps.todo.outcome != 'success' || steps.todo.outputs.layer == 'true' }}
+        run: |
+          if [ ! -f data/fusion_members_watch.py ]; then echo "::notice::data/fusion_members_watch.py is not on this atmos commit; no regional watch."; exit 0; fi
+          got="$RUNNER_TEMP/members/watch"
+          args=(--index "$got/index.json" --previous-index "$got/previous-index.json")
+          if [ "$NUMBERS" = true ]; then args+=(--state "$RUNNER_TEMP/learned/state" --members-state "$RUNNER_TEMP/members/state"); fi
+          if [ "$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1 ]; then args+=(--live-index "$got/live-index.json" --live-copy "$got/live-copy.json"); fi
+          code=0; said="$(timeout -k 10 240 data/.venv/bin/python -I data/fusion_members_watch.py --run "$RUN_DATE" "${args[@]}")" || code=$?
+          echo "$said"
+          last="$(tail -1 <<<"$said" | grep -E '^regional-watch run=[0-9]{10} (ok|warn) ?' || true)"
+          if [ -z "$last" ]; then last="regional-watch run=$RUN_ID warn unchecked"; echo "$last"; code=1; fi
+          echo "$last" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" != 0 ]; then echo "::warning::$last"; fi
 
   # Dispatch only: the members' history (station values), resumable; runs stored whole are skipped. Starts only when
   # today's shadow issue is stored, like the members job. Holds the store's one concurrency group for at most the
