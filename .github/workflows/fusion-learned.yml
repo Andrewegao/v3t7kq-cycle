@@ -1655,17 +1655,19 @@ jobs:
       # describes: an error, nothing written. Until the copy is there the live Worker answers 404 for this run's extra
       # models and the card shows the learned value alone. The layers are never copied: both sites read the same ones.
       # The regional models the live site may show are a record of their own in atmos, ops/fusion/members-layer-live.v1.json
-      # (an empty list: none). It is checked here, without a key, and handed to the step below as a copy. Without a valid
-      # record that step writes nothing and removes nothing, and fails.
+      # (an empty list: none). It is read from the checked-out commit, not from the working tree (steps above run code in
+      # that checkout), checked here without a key, and handed to the step below as a copy. Without a valid record that
+      # step writes nothing and removes nothing, and fails.
       - name: Check the live record of the regional models (live members switch only; no key here)
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
         run: |
           test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1
           record=ops/fusion/members-layer-live.v1.json allowed="$RUNNER_TEMP/members-layer-live.json"
           rm -f "$allowed"
-          test -f "$record" || { echo "::error::this atmos commit has no $record, so no live members index is written and those there stay."; exit 1; }
-          jq -e -s 'length == 1 and (.[0] | .schemaVersion == 1 and .target == "live" and (.members | type == "array" and all(.[]; type == "string" and . != "") and length == (unique | length)))' "$record" >/dev/null 2>&1 || { echo "::error::$record is not a live record of unique model ids (schemaVersion 1, target live, members a list of strings), so no live members index is written and those there stay."; exit 1; }
-          cp "$record" "$allowed"
+          git cat-file -e "HEAD:$record" 2>/dev/null || { echo "::error::this atmos commit has no $record, so no live members index is written and those there stay."; exit 1; }
+          git show "HEAD:$record" > "$RUNNER_TEMP/members-layer-live.read.json"
+          jq -e -s 'length == 1 and (.[0] | .schemaVersion == 1 and .target == "live" and (.members | type == "array" and all(.[]; type == "string" and . != "") and length == (unique | length)))' "$RUNNER_TEMP/members-layer-live.read.json" >/dev/null 2>&1 || { echo "::error::$record is not a live record of unique model ids (schemaVersion 1, target live, members a list of strings), so no live members index is written and those there stay."; exit 1; }
+          mv "$RUNNER_TEMP/members-layer-live.read.json" "$allowed"
           echo "Live record of the regional models: $(jq -c .members "$allowed")" >> "$GITHUB_STEP_SUMMARY"
       # The step with the key: first every live copy on staging that names a model outside the record goes (all of them
       # while the record allows none), then the run's staging index must name only models the record allows. One region's
@@ -1698,8 +1700,11 @@ jobs:
           left=""
           for run in $(cut -d/ -f1 <<<"$found" | grep -E '^[0-9]{10}$' | sort -r || true); do
             if ! rclone --s3-no-check-bucket cat "$SERVED_RUNS/$run/members/live-members-index.json" > "$live/copy.json"; then left="$left $run"
-            elif ! jq -e --slurpfile allowed "$allowed" "$within" "$live/copy.json" >/dev/null 2>&1; then
-              if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then echo "::notice::removed: the live members index of run $run, which names a model the live record does not allow"; else left="$left $run"; fi
+            elif ! jq -e -s --slurpfile allowed "$allowed" "length == 1 and (.[0] | $within)" "$live/copy.json" >/dev/null 2>&1; then
+              why="it names a model the live record does not allow"
+              if jq -e '.members == []' "$allowed" >/dev/null; then why="the live record allows no regional model"
+              elif ! jq -e -s 'length == 1 and (.[0].regions | type == "object") and all(.[0].regions[]; .members | type == "array")' "$live/copy.json" >/dev/null 2>&1; then why="it is not one members index with a list of models for each region"; fi
+              if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then echo "::notice::removed: the live members index of run $run, because $why"; else left="$left $run"; fi
             fi
           done
           test -z "$left" || { echo "::error::the live members index of run$left could not be checked against the live record or removed, so no live members index is written."; exit 1; }
@@ -1716,15 +1721,16 @@ jobs:
           if [ ! -s "$live/members-index.json" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::Staging has no members layer of run $RUN_ID; it gets no live members index."; exit 0; fi
           test "$code" = 0 || { echo "::error::the staging members index could not be read (rclone exit $code); no live members index is written."; exit 1; }
           test "$(wc -c < "$live/members-index.json")" -le 8192 || { echo "::error::the staging members index is over the 8192 bytes the live Worker serves; no live members index is written."; exit 1; }
+          jq -e -s 'length == 1' "$live/members-index.json" >/dev/null 2>&1 || { echo "::error::the staging members index is not exactly one JSON document; no live members index is written."; exit 1; }
           jq -e '.schemaVersion == 1 and .kind == "weatherx-fusion-members-index"' "$live/members-index.json" >/dev/null || { echo "::error::the staging members index is not a members index of schema version 1; no live members index is written."; exit 1; }
           test "$(jq -r .runId "$live/members-index.json")" = "$RUN_ID" || { echo "::error::the staging members index does not name run $RUN_ID; no live members index is written."; exit 1; }
           jq -e '(.regions | length) > 0 and (.regions | to_entries | all((.key | test("\\A[a-z0-9]{1,8}\\z")) and .value.key == "layer-\(.key).bin" and (.value.buildId | tostring | test("\\A[0-9a-f]{32}\\z"))))' "$live/members-index.json" >/dev/null || { echo "::error::the staging members index lists no region, or a layer without its own name or build id; no live members index is written."; exit 1; }
           #    Every model it names is one the live record allows (before the "already copied" exit below).
           if ! jq -e --slurpfile allowed "$allowed" "$within" "$live/members-index.json" >/dev/null 2>&1; then
             outside="$(jq -r --slurpfile allowed "$allowed" '[.regions[].members[]?] - $allowed[0].members | map(tostring) | unique | join(" ")' "$live/members-index.json" || true)"
-            code=0; if grep -qx "$RUN_ID/members/live-members-index.json" <<<"$found"; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json" || code=$?; fi
+            code=0; gone="the run had none"; if grep -qx "$RUN_ID/members/live-members-index.json" <<<"$found"; then gone="the run's earlier one is removed"; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json" || code=$?; fi
             [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::error::the staging members index of run $RUN_ID names a model the live record does not allow, and the run's live members index could not be removed (rclone exit $code)."; exit 1; }
-            echo "::error::the staging members index of run $RUN_ID names a model the live record does not allow (${outside:-a region without a list of models}), so no live members index is written for it and any earlier one is removed."; exit 1
+            echo "::error::the staging members index of run $RUN_ID names a model the live record does not allow (${outside:-a region without a list of models}), so no live members index is written for it and $gone."; exit 1
           fi
           # 3. The layers beside it are exactly the listed ones, each with the listed size. Each header (its first 80 bytes)
           #    opens as a version 1 layer with 80 header bytes, of this region and this run, and carries the listed build.

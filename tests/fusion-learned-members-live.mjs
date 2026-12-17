@@ -896,9 +896,20 @@ test('check 4: an index of other tiles, or that shows a field staging does not s
 
 // The live record of the regional models (atmos ops/fusion/members-layer-live.v1.json): a step without a key checks it and
 // hands the live step a copy; the live step writes only an index whose every model the record allows.
-const recordStep = (store, record, options = {}) => {
-  if (record !== undefined) local(store, RECORD_FILE, record); else rmSync(join(store.temp, RECORD_FILE), {force: true});
-  store.allow(null);
+// The step reads the record from the checked-out commit: the fake checkout is a git repository holding the record
+// (undefined: a commit without it); `edited` is what the working tree says afterwards (undefined: the same).
+const GIT_ENV = {...process.env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid'};
+const git = (store, ...args) => { const done = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], {cwd: store.temp, env: GIT_ENV, encoding: 'utf8'}); assert.equal(done.status, 0, done.stderr); };
+function checkout(store, record, edited) {
+  rmSync(join(store.temp, '.git'), {recursive: true, force: true}); rmSync(join(store.temp, 'ops'), {recursive: true, force: true});
+  git(store, 'init', '-q'); local(store, 'README', 'atmos');
+  if (record !== undefined) local(store, RECORD_FILE, record);
+  git(store, 'add', 'README', ...(record !== undefined ? [RECORD_FILE] : [])); git(store, 'commit', '-q', '-m', 'atmos');
+  if (edited !== undefined) local(store, RECORD_FILE, edited);
+}
+const recordStep = (store, record, options = {}, {stale = false, edited} = {}) => {
+  checkout(store, record, edited);
+  if (!stale) store.allow(null);
   return store.step('members', RECORD, options);
 };
 const allowedCopy = store => existsSync(join(store.temp, ALLOWED)) ? readFileSync(join(store.temp, ALLOWED), 'utf8') : null;
@@ -956,12 +967,14 @@ test('an index whose every model the record allows gives the same copy as before
     const after = store.snapshot(); delete after[copyOf(RUN)]; assert.deepEqual(after, before);
   }
   for (const [members, change, named] of [[['dwd_icon_eu'], () => {}, /\(cmc_gem_hrdps\)/], [MODELS, index => { index.regions.eu.members = ['dwd_icon_eu', 'icon_d2']; }, /\(icon_d2\)/],
-    [MODELS, index => { delete index.regions.na.members; }, /\(a region without a list of models\)/], [MODELS, index => { index.regions.na.members = 'cmc_gem_hrdps'; }, /a region without a list of models/]]) {
+    [MODELS, index => { delete index.regions.na.members; }, /\(a region without a list of models\)/], [MODELS, index => { index.regions.na.members = 'cmc_gem_hrdps'; }, /a region without a list of models/],
+    [MODELS, index => { index.regions.na.members = {k: 'cmc_gem_hrdps'}; }, /\(a region without a list of models\)/]]) {
     const store = ready(t); store.allow(members); staged(store, change);
     const before = store.snapshot(), done = store.step('members', LIVE);
     unchanged(store, done, before, /::error::the staging members index of run 2026121200 names a model the live record does not allow/, 1);
     assert.match(done.log, named);
     assert.doesNotMatch(done.calls.join('\n'), /layer-/, 'refused before any layer is read');
+    assert.match(done.log, /no live members index is written for it and the run had none\./);
   }
 });
 
@@ -970,7 +983,7 @@ test("a refused index takes the run's earlier live copy with it, though that cop
   assert.equal(store.step('members', LIVE).code, 0); const earlier = store.get(copyOf(RUN)); assert.notEqual(earlier, null);
   staged(store, index => { index.regions.eu.members = ['dwd_icon_eu']; });
   const done = store.step('members', LIVE);
-  assert.equal(done.code, 1, done.log); assert.match(done.log, /names a model the live record does not allow \(dwd_icon_eu\)/);
+  assert.equal(done.code, 1, done.log); assert.match(done.log, /names a model the live record does not allow \(dwd_icon_eu\), so no live members index is written for it and the run's earlier one is removed\./);
   assert.deepEqual(done.writes.map(line => line.replace(/ weatherx:.*\/runs\//, ' ')), ['deletefile 2026121200/members/live-members-index.json']);
   assert.equal(store.get(copyOf(RUN)), null);
   const stuck = ready(t); stuck.allow(['cmc_gem_hrdps']); stuck.step('members', LIVE); staged(stuck, index => { index.regions.eu.members = ['dwd_icon_eu']; });
@@ -1022,6 +1035,45 @@ test('the sweep: a live copy of any run naming a model outside the record goes; 
   const failed = stuck.step('members', LIVE, {fail: `deletefile .*/${OLD}/`});
   assert.equal(failed.code, 1); assert.match(failed.log, /the live members index of run 2026121000 could not be checked/);
   assert.equal(stuck.get(copyOf(OLDER)), null, 'the others still go'); assert.equal(stuck.get(copyOf(RUN)), null);
+});
+
+test('the record is read from the checked-out commit: an edit in the working tree after checkout allows nothing more', t => {
+  const store = ready(t), done = recordStep(store, liveMembers(['dwd_icon_eu']), {}, {edited: liveMembers(MODELS)});
+  assert.equal(done.code, 0, done.log); assert.deepEqual(JSON.parse(allowedCopy(store)).members, ['dwd_icon_eu']);
+  const before = store.snapshot(), live = store.step('members', LIVE);
+  unchanged(store, live, before, /names a model the live record does not allow \(cmc_gem_hrdps\)/, 1);
+  const added = ready(t), missing = recordStep(added, undefined, {}, {edited: liveMembers(MODELS)});         // a record only in the working tree
+  assert.equal(missing.code, 1); assert.match(missing.log, /this atmos commit has no ops\/fusion\/members-layer-live\.v1\.json/); assert.equal(allowedCopy(added), null);
+});
+
+test('a copy left in the runner by an earlier step is never used: the record step removes it first', t => {
+  for (const record of [undefined, 'not json', liveMembers(['dwd_icon_eu', 'dwd_icon_eu'])]) {
+    const store = ready(t);                                                                       // the store's copy allows every model
+    const done = recordStep(store, record, {}, {stale: true});
+    assert.equal(done.code, 1, done.log); assert.equal(allowedCopy(store), null, 'the stale copy is gone');
+    const before = store.snapshot();
+    unchanged(store, store.step('members', LIVE, {success: false}), before, /there is no checked live record/, 1);
+  }
+});
+
+test('a staging members index or a live copy that is more than one JSON document is not taken for one', t => {
+  const store = ready(t), index = store.get(indexName);
+  for (const two of [`"x"\n${index}`, `${index}${index}`, `${index}{}\n`]) {
+    store.put(indexName, two);
+    const before = store.snapshot();
+    unchanged(store, store.step('members', LIVE), before, /::error::the staging members index is not exactly one JSON document/, 1);
+  }
+  const swept = ready(t), copy = swept.get(indexName);
+  swept.put(copyOf(OLD), `${copy}${copy}`); swept.put(copyOf(OLDER), text({...membersIndex(OLDER, {}), regions: {na: {members: {k: 'cmc_gem_hrdps'}}}}));
+  swept.put(copyOf(YESTERDAY), text({...membersIndex(YESTERDAY, {}), regions: {na: {members: ['metno_nordic_pp', 'other_model']}}}));
+  const done = swept.step('members', LIVE);
+  assert.equal(done.code, 0, done.log);
+  assert.match(done.log, /::notice::removed: the live members index of run 2026121000, because it is not one members index with a list of models for each region/);
+  assert.match(done.log, /::notice::removed: the live members index of run 2026120900, because it is not one members index with a list of models for each region/);
+  assert.match(done.log, /::notice::removed: the live members index of run 2026121100, because it names a model the live record does not allow/);
+  for (const run of [OLD, OLDER, YESTERDAY]) assert.equal(swept.get(copyOf(run)), null);
+  const empty = ready(t); empty.put(copyOf(OLD), copy); empty.allow([]);
+  assert.match(empty.step('members', LIVE).log, /::notice::removed: the live members index of run 2026121000, because the live record allows no regional model/);
 });
 
 test('only these steps name the live copy, and the fake store really holds files', t => {
