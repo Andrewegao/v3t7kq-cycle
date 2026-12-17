@@ -28,6 +28,7 @@ const RECORD = 'Check the live record of the regional models (live members switc
 const RECORD_FILE = 'ops/fusion/members-layer-live.v1.json', ALLOWED = 'members-layer-live.json';
 const MODELS = ['cmc_gem_hrdps', 'dwd_icon_eu', 'metno_nordic_pp'];
 const liveMembers = members => ({schemaVersion: 1, target: 'live', decided: '2026-12-14', source: 'x', members});
+const WATCH_READ = 'Read what the regional watch compares (read only; no atmos code here)', WATCH = 'Regional watch W1 (forecasts only; no key here; never fails the job)';
 const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
   FUSION_MEMBERS_LAYER_STAGING_SERVE: '1', FUSION_MEMBERS_LAYER_LIVE_SERVE: '1'};
 
@@ -1078,7 +1079,51 @@ test('a staging members index or a live copy that is more than one JSON document
 
 test('only these steps name the live copy, and the fake store really holds files', t => {
   const holders = Object.entries(jobs).flatMap(([job, {steps}]) => steps.filter(step => String(step.run).replace(/^\s*#.*$/gm, '').includes('live-members-index')).map(step => `${job}: ${step.name}`));
-  assert.deepEqual(holders, [`serve: ${WITHDRAW}`, `members: ${LIVE}`, `members: ${WITHDRAW}`]);
+  assert.deepEqual(holders, [`serve: ${WITHDRAW}`, `members: ${LIVE}`, `members: ${WITHDRAW}`, `members: ${WATCH_READ}`]);
   const store = ready(t);
   assert.ok(statSync(store.path(`runs/${RUN}/members/layer-na.bin`)).size > 80);
+});
+
+// The regional watch (atmos data/fusion_members_watch.py), the last two steps of the members job. `answer` is what the
+// stand-in for atmos's Python prints and how it ends; the arguments it was given are in the calls.
+const ISSUED = {issued: {outputs: {exists: 'true'}}, todo: {outcome: 'success', outputs: {layer: 'true'}}};
+function watching(t, answer = 'echo "regional-watch run=$RUN_ID ok checks=models"') {
+  const store = ready(t), got = name => { const file = join(store.temp, 'members/watch', name); return existsSync(file) ? readFileSync(file, 'utf8') : null; };
+  writeFileSync(join(store.bin, 'timeout'), '#!/bin/bash\nshift 3\nexec "$@"\n', {mode: 0o755});
+  writeFileSync(join(store.temp, 'data/.venv/bin/python'), `#!/bin/bash\necho "atmos $*" >> "$FAKE_LOG"\n${answer}\n`, {mode: 0o755});
+  writeFileSync(join(store.temp, 'data/fusion_members_watch.py'), '');
+  return {store, got, run: (name, options = {}) => store.step('members', name, {steps: ISSUED, ...options})};
+}
+
+test('the watch reader only reads: an object the store does not have is an empty file, a failed read is no file', t => {
+  for (const missing of [3, 4]) {
+    const {store, got, run} = watching(t); store.missing = missing; store.layers(YESTERDAY);
+    const before = store.snapshot(); unchanged(store, run(WATCH_READ), before, /^$/, 0);
+    assert.equal(got('index.json'), store.get(`runs/${RUN}/members/members-index.json`));
+    assert.equal(got('previous-index.json'), store.get(`runs/${YESTERDAY}/members/members-index.json`));
+    assert.equal(got('live-index.json'), store.get('live-index.json')); assert.equal(got('live-copy.json'), '');
+    store.put(copyOf(RUN), 'the copy'); assert.equal(run(WATCH_READ).code, 0); assert.equal(got('live-copy.json'), 'the copy');
+    assert.match(run(WATCH_READ, {fail: 'live-members-index'}).log, /could not read live-copy\.json \(rclone exit 1\)/); assert.equal(got('live-copy.json'), null);
+    run(WATCH_READ, {fail: 'live-index'}); assert.deepEqual([got('live-index.json'), got('live-copy.json')], [null, null]);
+    const off = run(WATCH_READ, {vars: {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: ''}}); assert.equal(off.calls.length, 2); assert.equal(got('live-index.json'), null);
+    rmSync(store.path(`runs/${RUN}/members/members-index.json`)); run(WATCH_READ); assert.equal(got('index.json'), '');             // the serve step failed: staging has none
+    run(WATCH_READ, {fail: `${RUN}/members/members-index`}); assert.equal(got('index.json'), null);
+  }
+  const {run} = watching(t); assert.equal(run(WATCH_READ, {vars: {...ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}}).ran, false);
+});
+
+test('the watch never fails the job, never stays silent, and is given what the reader read', t => {
+  const {store, run} = watching(t), done = run(WATCH); assert.equal(done.code, 0); assert.doesNotMatch(done.log, /::warning::/);
+  const built = join(store.temp, 'members/out', RUN, 'members'); mkdirSync(built, {recursive: true}); writeFileSync(join(built, 'members-index.json'), '{}');
+  const states = / --state \S+\/learned\/state --members-state \S+\/members\/state\b/, live = / --live-index \S+\/watch\/live-index\.json --live-copy \S+\/watch\/live-copy\.json$/;
+  const index = /--run 2026-12-12 --index \S+\/members\/watch\/index\.json --previous-index \S+\/members\/watch\/previous-index\.json/;     // never the runner's own build
+  const call = options => run(WATCH, options).calls[0];
+  for (const said of [done.calls[0], call()]) for (const part of [index, states, live]) assert.match(said, part);
+  const later = call({steps: {...ISSUED, todo: {outcome: 'success', outputs: {layer: 'false'}}}}); assert.match(later, index); assert.doesNotMatch(later, states); assert.match(later, live);
+  assert.match(call({steps: {...ISSUED, todo: {outcome: 'failure'}}}), states);                                                       // not silent about it
+  const off = call({vars: {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: ''}}); assert.match(off, index); assert.doesNotMatch(off, /--live/);
+  const warn = watching(t, 'echo "regional-watch run=$RUN_ID warn offset checks=models"; exit 3').run(WATCH); assert.equal(warn.code, 0); assert.match(warn.log, /^::warning::regional-watch run=2026121200 warn offset checks=models$/m);
+  for (const broken of ['exit 1', 'kill -9 $$', 'echo "Traceback"; exit 1', 'exit 0']) {
+    const bad = watching(t, broken).run(WATCH); assert.equal(bad.code, 0); assert.match(bad.log, /^::warning::regional-watch run=2026121200 warn unchecked$/m);
+  }
 });

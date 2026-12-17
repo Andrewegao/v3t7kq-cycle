@@ -235,7 +235,8 @@ function validateMembersCompleteness(workflow) {
 // layer. The export runs atmos code and holds no key; the check holds no key and runs no atmos code; the upload holds the
 // staging key and runs rclone and jq only. None of them can fail the job or keep the !cancelled() steps after them from
 // running. The samples are removed right after the export in every case, and in the daily step as before when the
-// export will not run. The capped steps sum to 121 minutes inside the job's 130 (a margin of 9).
+// export will not run. The capped steps sum to 128 minutes inside the job's 130 (a margin of 2; the last 7 are the
+// regional watch's, so the steps before it keep a margin of 9).
 function validateMemberDisplay(job) {
   const steps = job.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1), names = steps.map(step => step.split('\n')[0]);
   const at = name => { const i = names.indexOf(`name: ${name}`); assert.ok(i >= 0, `member display step: ${name}`); return i; };
@@ -291,9 +292,9 @@ function validateMemberDisplay(job) {
   const served = steps[names.findIndex(name => name.startsWith("name: Does staging already have this run's layer"))];
   assert.deepEqual(served.match(/^.*display=missing.*$/gm), ['            echo "display=missing" >> "$GITHUB_OUTPUT"'], 'display=missing is written in one place');
   assert.ok(served.indexOf('\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 ] || [ ! -s "$published" ] ') > served.indexOf('            : > "$published"; echo "has=true"'), 'the display index is read only after the layer index, and only with the switch on');
-  // the caps: 121 minutes of capped steps inside the job's 130
+  // the caps: 128 minutes of capped steps inside the job's 130
   assert.match(job, /^    timeout-minutes: 130$/m);
-  assert.equal([...job.matchAll(/^        timeout-minutes: (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 121);
+  assert.equal([...job.matchAll(/^        timeout-minutes: (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 128);
   for (const i of [exported, check, upload]) assert.match(steps[i], /^        continue-on-error: true$/m);
 }
 {
@@ -362,9 +363,10 @@ for (const workflowName of workflowNames) {
       //
       // A second exception of the same shape, the members job (owner 2026-12-09: the daily extra-models
       // layer, served to staging only behind the owner's publish switch): it names the same staging pair,
-      // only in its seven rclone-only steps (never in a step that runs atmos code), behind its own switches
+      // only in its eight rclone-only steps (never in a step that runs atmos code), behind its own switches
       // FUSION_MEMBERS_LAYER and FUSION_MEMBERS_LAYER_STAGING_SERVE, and only under runs/ of the same
-      // staging prefix, where it may write or remove nothing but runs/<run>/members/. Its last two steps write and
+      // staging prefix, where it may write or remove nothing but runs/<run>/members/. Its last two steps before the
+      // regional watch write and
       // remove runs/<run>/members/live-members-index.json, the one object that lets the live Worker answer a run's
       // extra models, behind a further switch FUSION_MEMBERS_LAYER_LIVE_SERVE. The one staging path outside runs/
       // is live-index.json, which this job only ever reads. The member display (FUSION_MEMBERS_DISPLAY_STAGING_SERVE, atmos
@@ -387,7 +389,7 @@ for (const workflowName of workflowNames) {
       assert.match(serveJob, /^      FUSION_MEMBERS_LAYER_LIVE_SERVE: \$\{\{ vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE \}\}$/m);
       assert.match(serveJob, /^      FUSION_MEMBERS_DISPLAY_STAGING_SERVE: \$\{\{ vars\.FUSION_MEMBERS_DISPLAY_STAGING_SERVE \}\}$/m);
       assert.equal((membersJob.match(/^\s+(?:SERVED_RUNS|LIVE_INDEX):/gm) || []).length, 2, 'each staging place is set once');
-      // the staging pair lives in step env only, in exactly seven steps, none of which runs Python or atmos code
+      // the staging pair lives in step env only, in exactly eight steps, none of which runs Python or atmos code
       assert.doesNotMatch(membersJob.split(/^    steps:\n/m)[0], /secrets\.R2_/);
       const membersStagingSteps = membersJob.split(/^    steps:\n/m)[1].split(/^      - /m).filter(step => /secrets\.R2_/.test(step));
       assert.deepEqual(membersStagingSteps.map(step => step.split('\n')[0]), [
@@ -397,7 +399,16 @@ for (const workflowName of workflowNames) {
         'name: Serve the members layer to staging (owner\'s publish switch only)',
         'name: Upload the member display to staging (display switch only; the approved files, then the index, read back)',
         'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)',
-        'name: Withdraw every live members index (any of the four switches it needs is off)']);
+        'name: Withdraw every live members index (any of the four switches it needs is off)',
+        'name: Read what the regional watch compares (read only; no atmos code here)']);
+      // the regional watch (atmos docs/FUSION_MEMBERS_LAYER.md, "The daily watch W1"): the last two steps, neither can fail the
+      // job; the reader only reads, and the step that runs atmos code holds no key
+      const watchSteps = membersJob.replace(/^\s*#.*\n/gm, '').split(/^      - /m).slice(-2);
+      assert.deepEqual(watchSteps.map(step => step.split('\n')[0]), ['name: Read what the regional watch compares (read only; no atmos code here)',
+        'name: Regional watch W1 (forecasts only; no key here; never fails the job)']);
+      for (const step of watchSteps) assert.match(step, /^        continue-on-error: true$/m);
+      assert.deepEqual(watchSteps[0].match(/rclone --s3-no-check-bucket \S+/g), ['rclone --s3-no-check-bucket cat']);
+      assert.doesNotMatch(watchSteps[1], /secrets\.|RCLONE_|\brclone\b|SERVED_RUNS|LIVE_INDEX/);
       for (const step of membersStagingSteps) assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE/);
       assert.match(membersStagingSteps[0], /^        if: \$\{\{ vars\.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' \}\}$/m);
       // the one member display withdrawal of this job: switch off, or (switch on) a valid record that names no member
@@ -508,7 +519,8 @@ for (const workflowName of workflowNames) {
       assert.deepEqual(membersJob.match(/^.*"\$LIVE_INDEX".*$/gm).map(line => line.trim()), [
         'live="$(rclone --s3-no-check-bucket cat "$LIVE_INDEX")" || code=$?',
         'test "$LIVE_INDEX" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json',
-        'code=0; rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$live/live-index.json" || code=$?']);
+        'code=0; rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$live/live-index.json" || code=$?',
+        'read_one "$LIVE_INDEX" live-index.json']);
       assert.equal(workflow.split('"$live/members-index.json" "$SERVED').length - 1, 1, 'live-members-index.json is written in one place');
       assert.doesNotMatch(workflow.replace(serveJob, '').replace(membersJob, '').replace(/^\s*#.*$/gm, ''), /live-members-index|FUSION_MEMBERS_LAYER_LIVE_SERVE/);
       // The four steps of the members job that publish, check the live record of the regional models (no key), copy for
@@ -680,8 +692,8 @@ for (const workflowName of workflowNames) {
         assert.equal(membersSteps.find(step => step.split('\n')[0] === `name: ${name}`)?.replace(/\n+$/, ''), [`name: ${name}`, ...lines].join('\n'), `members step not as pinned: ${name}`);
       }
       // in this order: the copy after the layer (the member display's steps between them), the record just before the
-      // copy, the withdrawal after the copy, and these three close the job
-      assert.deepEqual(membersSteps.slice(-3).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
+      // copy, the withdrawal after the copy, and after these three only the regional watch, which changes nothing
+      assert.deepEqual(membersSteps.slice(-5, -2).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
       validateMemberDisplay(membersJob);
       assert.match(membersStagingSteps[2], /^        run: \|\n          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then /m);
       assert.match(membersStagingSteps[3], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n/m);
