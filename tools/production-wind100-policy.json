@@ -4,7 +4,7 @@
   "model": "ecmwf",
   "sourceSha": "9174329db6ca8527569e67f14ef70406dedefb69",
   "previousSourceShas": [],
-  "coreSourceSha": "30a211be7692868f36380b809cd9b2bb01011e6a",
+  "coreSourceSha": "0462d13968f0f48e7fd5145b41c8bac881722cd3",
   "dataBucket": "weatherx-data-production",
   "componentBucket": "weatherx-components-production",
   "pointerKey": "production-candidates/wind100/current-v1.json",
