@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test,{after} from 'node:test';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -838,7 +838,7 @@ const LIVE_BEFORE={schemaVersion:1,releaseId:'git-bacafc52fdfb-run-49421106696',
   buildProfile:{product:'lab',platformAccount:'1',platformDataAuth:'public',accountRelease:'production-account-billing-v1',
     fusionLearned:LIVE_RECEIPT_ENTRY,wind100:'production-native-dynamic-v2',localeBeta:'ru-kk-public-beta-v1'}};
 test('a rollback to the live build without a page entry verifies: its receipt is never read or compared',()=>{
-  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-pages-rollback-'));
+  const temp=realpathSync(mkdtempSync(resolve(tmpdir(),'wx-ui-pages-rollback-')));
   try{
     // The real command, `ui-release.mjs verify production`, in a copy of the tools beside a stand-in controller. Git,
     // the network and the pinned shell verifier are stand-ins that record each call; nothing else answers.
