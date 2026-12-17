@@ -63,7 +63,8 @@ export const TC_RELEASE_PROFILE=Object.freeze({...CORE_RELEASE_PROFILE,tcGuidanc
 // values are the ones Atmos's own staging shell deploy exports for them. The Atmos code behind them, and Atmos's
 // refusal of each in a build marked public, exist only once atmos #1308 (panel) and #1325 (storm guard) are on Atmos
 // master; until then the panel switch does nothing and the storm switch has no Atmos guard, so the profile is not
-// dispatched before both are merged (this repository never sets either variable for any other profile).
+// dispatched before both are merged. The only other profile that sets a page variable is public-combined-learned-v1,
+// from its own rows (PUBLIC_PAGE_SWITCHES in ui-public-combined-learned.mjs), never from the fields below.
 export const MEMBER_DISPLAY_PROFILE=Object.freeze({...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST,
   stagingDisasterPanel:'1',stagingStormPage:'v6'});
 export function memberDisplayProfile(profile){validateProfile(profile);return profile.memberDisplay===MEMBER_DISPLAY_REQUEST;}
@@ -74,7 +75,7 @@ export const STAGING_SWITCHES=Object.freeze({
 });
 // The build variables of every test-site switch: removed from the environment for every profile before any is set.
 export const STAGING_SWITCH_VARIABLES=Object.freeze(['VITE_MEMBER_DISPLAY',...Object.values(STAGING_SWITCHES).map(row=>row.variable)]);
-// What a build of this profile turns on, for its one log line. Every other profile turns on none.
+// What a build of this profile turns on, for its one log line. Every other profile turns on no test-site switch.
 export function stagingSwitchesOn(profile){
   if(!memberDisplayProfile(profile))return [];
   return ['member display',...Object.entries(STAGING_SWITCHES).filter(([field,row])=>profile[field]===row.value).map(([,row])=>row.name)];

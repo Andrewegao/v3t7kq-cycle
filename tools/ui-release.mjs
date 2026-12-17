@@ -22,7 +22,8 @@ import {memberDisplayProfile,stagingLearnedOrigin,STAGING_ORIGIN_SECRET,STAGING_
 import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
-import {PUBLIC_COMBINED_LEARNED_REQUEST,FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment} from './ui-public-combined-learned.mjs';
+import {PUBLIC_COMBINED_LEARNED_REQUEST,FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment,
+  PUBLIC_PAGE_SWITCHES,publicPageBuildEnvironment} from './ui-public-combined-learned.mjs';
 import {REQUIRED_DATA_PATH,requireStagingData} from './ui-required-data-preflight.mjs';
 import {assertCombinedSource} from './ui-combined-source-guard.mjs';
 
@@ -596,6 +597,7 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   validateProfile(profile);
   // Stops here, before any build, while the live host is unpinned.
   const fusionLearned=publicCombinedLearnedProfile(profile)?fusionLearnedBuildEnvironment():{};
+  const publicPages=publicCombinedLearnedProfile(profile)?publicPageBuildEnvironment():{};
   const wind100=resolveWind100BuildPin(profile,env);
   const core=coreReleaseProfile(profile);
   const productionAccount=accountServingProductionProfile(profile);
@@ -627,11 +629,12 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   // The ambient environment is passed through, so a learned name left in it would reach the build. Remove every
   // one for every profile; only public-combined-learned-v1 gets the four values back, with the pinned origin.
   for(const key of FUSION_LEARNED_ENVIRONMENT_NAMES)delete result[key];
-  // The test-site switches (member display, disaster panel, storm page) and the staging origin secret never reach
-  // receipt verification, for any profile.
+  // The ambient test-site switches (member display, disaster panel, storm page) and the staging origin secret never
+  // reach receipt verification, for any profile. Only public-combined-learned-v1 gets both page variables back, on or
+  // '0' by its own rows (PUBLIC_PAGE_SWITCHES): the deploy guard compares the receipt with this environment.
   for(const key of STAGING_SWITCH_VARIABLES)delete result[key];
   delete result[STAGING_ORIGIN_SECRET];
-  return Object.assign(result,fusionLearned);
+  return Object.assign(result,fusionLearned,publicPages);
 }
 // The staging origin secret's one read: build() takes it first, and it is deleted from this process's environment at
 // once, so no child (git, npm, Wrangler, the receipt builder) can inherit it under that name. The value itself still
@@ -761,6 +764,8 @@ async function build() {
   const buildEnv=publicBuildEnvironment(profile,selection,process.env,stagingOrigin);
   // One line saying which test-site switches this build turns on (names only, no value of any secret).
   const switchesOn=stagingSwitchesOn(profile);console.log(`test-site switches on: ${switchesOn.length?switchesOn.join(', '):'none'}`);
+  const pagesOn=publicCombinedLearnedProfile(profile)?PUBLIC_PAGE_SWITCHES.map(row=>row.name):[];
+  console.log(`public page switches on: ${pagesOn.length?pagesOn.join(', '):'none'}`);
   sourceIdentity(profile);
   const app = resolve(SOURCE, 'app'), shell = resolve(process.env.RUNNER_TEMP, 'ui-public-shell');
   copyPublicShell(profile,{publicDir:resolve(app,'public'),shell});
