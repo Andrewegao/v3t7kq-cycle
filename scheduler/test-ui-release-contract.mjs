@@ -237,6 +237,64 @@ function validateMembersCompleteness(workflow) {
 // running. The samples are removed right after the export in every case, and in the daily step as before when the
 // export will not run. The capped steps sum to 128 minutes inside the job's 130 (a margin of 2; the last 7 are the
 // regional watch's, so the steps before it keep a margin of 9).
+// fusion-learned.yml, the member display on the live site: the owner's own switch FUSION_MEMBERS_DISPLAY_LIVE_SERVE on top of
+// FUSION_MEMBERS_LAYER_LIVE_SERVE. Three steps of the members job after the live members steps and before the regional watch:
+// the live display record (atmos ops/fusion/members-display-live.v1.json) checked without a key, the copy of the staging
+// display of the models that record names to runs/<run>/members/live-display/ (the index live-display-index.json last, read
+// back), and the withdrawal with any switch off, which the serve job also has. None can fail the job; none writes
+// live-index.json, a live members index, a members index or a layer.
+const LIVE_DISPLAY_SWITCHES = ['FUSION_MEMBERS_DISPLAY_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_MEMBERS_LAYER', 'FUSION_LEARNED_LIVE_SERVE'];
+function validateLiveMemberDisplay(membersJob, serveJob) {
+  const stepsOf = job => job.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1);
+  const steps = stepsOf(membersJob), names = steps.map(step => step.split('\n')[0]);
+  const record = 'name: Check the live display record (live display switch only; no key here)';
+  const copy = 'name: Live member display (live display switch only; the staging display of the models the live record names, then the index, read back)';
+  const withdraw = 'name: Withdraw every live member display (the live display switch or a switch it needs is off)';
+  assert.deepEqual(names.slice(-5, -2), [record, copy, withdraw], 'the live display steps come after the live members steps, before the regional watch');
+  assert.equal(names[names.length - 6], 'name: Withdraw every live members index (any of the four switches it needs is off)');
+  const [recordStep, copyStep, withdrawStep] = steps.slice(-5, -2);
+  const on = "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}\n        continue-on-error: true\n";
+  assert.ok(recordStep.startsWith(`${record}\n${on}        run: |\n          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1\n`), 'the live display record step: gated, never fails the job');
+  assert.doesNotMatch(recordStep, /secrets\.|RCLONE_|\brclone\b|weatherx:|SERVED_RUNS|LIVE_INDEX|python|data\//, 'the live display record is checked without a key');
+  assert.ok(recordStep.includes('\n          record=ops/fusion/members-display-live.v1.json allowed="$RUNNER_TEMP/members-display-live.json"\n'));
+  assert.ok(recordStep.includes('\n          git show "HEAD:$record" > "$RUNNER_TEMP/members-display-live.read.json"\n'), 'the record from the checked-out commit');
+  assert.ok(recordStep.includes('.target == "live"'));
+  assert.ok(copyStep.startsWith(`${copy}\n${on}        env:\n`), 'the live display copy: gated on both switches, never fails the job');
+  assert.ok(copyStep.includes('\n        run: |\n          set -f\n          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1\n          test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1\n'));
+  for (const name of ['FUSION_MEMBERS_LAYER', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_LEARNED_LIVE_SERVE']) assert.ok(copyStep.includes(`"${name}=$${name}"`), `the copy also asks ${name}`);
+  assert.doesNotMatch(copyStep, /python|data\/|\.py\b|\bexit [1-9]|::error::|set -x|\bpurge\b|\bsync\b/, 'rclone and jq only, and every refusal leaves the job green');
+  // every write and removal is below runs/<run>/members/live-display/, never the live index, a live members index or a layer
+  for (const step of [copyStep, withdrawStep]) for (const [line] of step.matchAll(/^.*\brclone --s3-no-check-bucket (?:copy|copyto|delete|deletefile|moveto|move)\b.*$/gm)) {
+    const target = line.match(/(?:copy(?:to)? "\$(?:ld\/files|made)"|copy "\$SERVED_RUNS\/\$RUN_ID\/members\/display"|delete(?:file)?) "([^"]+)"/);
+    assert.ok(target, line);
+    if (target[1] === '$ld/files') continue; // the read from staging to the runner
+    assert.match(target[1], /^\$SERVED_RUNS\/\$(?:run|RUN_ID)\/members\/live-display(?:\/(?:live-display-index\.json|\$name))?$/, line);
+  }
+  assert.doesNotMatch(copyStep, /"\$SERVED_RUNS[^"]*(?:live-index\.json|live-members-index|members-index\.json|layer-)/, 'the copy touches no index but its own');
+  // the order: the name check, the files, then the index, then its read-back; the 48 h stop before any write
+  const at = text => { const i = copyStep.indexOf(text); assert.ok(i > 0, text); return i; };
+  const order = [at("within='$allowed[0].members != [] and (.members | type == \"array\") and ([.members[].id, (.absent // [])[].id] - $allowed[0].members == [])'"),
+    at('<= 172800'), at('jq -e --slurpfile allowed "$allowed" "$within" "$made" >/dev/null || stop'),
+    at('rclone --s3-no-check-bucket copy "$ld/files" "$SERVED_RUNS/$RUN_ID/members/live-display"'),
+    at('rclone --s3-no-check-bucket copyto "$made" "$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json"'),
+    at('rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json" 2>/dev/null | cmp -s - "$made"')];
+  assert.ok(order.every((i, k) => k === 0 || i > order[k - 1]), `the live display copy is not in its order: ${order}`);
+  assert.ok(copyStep.includes(`grep -qxF "\${BASH_REMATCH[1]}" "$ld/record-members.txt" || stop`), 'each file name of a member the record names');
+  assert.ok(copyStep.includes('test "$(sha256sum < "$ld/files/$1" | cut -c1-64)" = "$3" || stop'), 'each file the stated bytes');
+  // the withdrawal: in both jobs, with any of the five switches off, never a failure
+  const off = `!cancelled() && ${''}`;
+  // (continue-on-error in the members job; the serve job has none, and there the step exits 0 after every rclone call)
+  for (const [job, prefix, base, rest] of [[membersJob, "steps.start.outcome == 'success' && ", '$SERVED_RUNS', '        continue-on-error: true\n'], [serveJob, '', '$SERVED/runs', '']]) {
+    const step = stepsOf(job).find(text => text.startsWith(withdraw));
+    assert.ok(step, 'the live display withdrawal is in both jobs');
+    assert.ok(step.includes(`\n        if: \${{ ${off}${prefix}(${LIVE_DISPLAY_SWITCHES.map(name => `vars.${name} != '1'`).join(' || ')}) }}\n${rest}        env:\n`), 'the withdrawal asks all five switches and never fails the job');
+    assert.ok(step.includes(`\n          set -f\n          ${LIVE_DISPLAY_SWITCHES.map(name => `test "$${name}" != 1`).join(' || ')}\n`), 'and tests them again first');
+    assert.ok(step.includes(`\n            timeout -k 10 60 rclone --s3-no-check-bucket delete "${base}/$run/members/live-display" --include /live-display-index.json || code=$?\n            timeout -k 10 60 rclone --s3-no-check-bucket delete "${base}/$run/members/live-display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?\n`), 'the index first, then display files only');
+    assert.ok(step.includes('-ge 120 ]; then'), 'bounded');
+    assert.doesNotMatch(step, /\bexit [1-9]|::error::|\bpurge\b/);
+    for (const name of LIVE_DISPLAY_SWITCHES) assert.equal(job.split(`\n      ${name}: \${{ vars.${name} }}\n`).length - 1, 1, `${name} in the job's env`);
+  }
+}
 function validateMemberDisplay(job) {
   const steps = job.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1), names = steps.map(step => step.split('\n')[0]);
   const at = name => { const i = names.indexOf(`name: ${name}`); assert.ok(i >= 0, `member display step: ${name}`); return i; };
@@ -320,6 +378,24 @@ function validateMemberDisplay(job) {
     assert.throws(() => validateMemberDisplay(job(learned.replace(from, () => to))), why, `fault not caught: ${from.slice(0, 80)}`);
   }
 }
+{
+  const learned = await readWorkflow('fusion-learned.yml');
+  const jobOf = (workflow, name) => workflow.split(new RegExp(`^  ${name}:\\n`, 'm'))[1].split(/^  [a-z-]+:\n/m)[0];
+  validateLiveMemberDisplay(jobOf(learned, 'members'), jobOf(learned, 'serve'));
+  const copyIf = "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}\n        continue-on-error: true\n        env:\n";
+  for (const [from, to, why] of [
+    [copyIf, copyIf.replace("        continue-on-error: true\n", ''), /live display copy/],
+    [copyIf, copyIf.replace(" && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1'", ''), /live display copy/],
+    ['"$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json" || code=$?', '"$SERVED_RUNS/$RUN_ID/members/live-members-index.json" || code=$?', /live-members-index|no index but its own|order/],
+    ['          jq -e --slurpfile allowed "$allowed" "$within" "$made" >/dev/null || stop', '          true || stop', /\$made/],
+    ["          now=\"$(date -u +%s)\"\n          jq -n -e --arg r \"$RUN_ID\" --argjson now \"$now\" '$now - (\"\\($r[0:4])-\\($r[4:6])-\\($r[6:8])T00:00:00Z\" | fromdateiso8601) <= 172800' >/dev/null || { echo \"::notice::Run $RUN_ID is more than 48 h old; no live member display is written.\"; exit 0; }\n", '', /172800/],
+    [" || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}\n        continue-on-error: true\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}\n        run: |\n          set -f\n          test \"$FUSION_MEMBERS_DISPLAY_LIVE_SERVE\"", ") }}\n        continue-on-error: true\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}\n        run: |\n          set -f\n          test \"$FUSION_MEMBERS_DISPLAY_LIVE_SERVE\"", /five switches/],
+  ]) {
+    assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from.slice(0, 80)}`);
+    const changed = learned.replace(from, () => to);
+    assert.throws(() => validateLiveMemberDisplay(jobOf(changed, 'members'), jobOf(changed, 'serve')), why, `fault not caught: ${from.slice(0, 80)}`);
+  }
+}
 for (const workflowName of workflowNames) {
   const workflow = await readWorkflow(workflowName);
   for (const line of workflow.split('\n').filter((candidate) => /\buses:/.test(candidate))) {
@@ -382,12 +458,13 @@ for (const workflowName of workflowNames) {
       assert.match(membersJob, /^          test "\$FUSION_MEMBERS_LAYER" = 1$/m);
       assert.deepEqual([...new Set(membersJob.match(/weatherx:[A-Za-z0-9_.\/-]+/g))],
         ['weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs', 'weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json']);
-      for (const name of ['FUSION_MEMBERS_LAYER', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_LEARNED_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE', 'FUSION_MEMBERS_DISPLAY_STAGING_SERVE']) {
+      for (const name of ['FUSION_MEMBERS_LAYER', 'FUSION_MEMBERS_LAYER_STAGING_SERVE', 'FUSION_LEARNED_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE', 'FUSION_MEMBERS_DISPLAY_STAGING_SERVE', 'FUSION_MEMBERS_DISPLAY_LIVE_SERVE']) {
         assert.equal(membersJob.split(`\n      ${name}: \${{ vars.${name} }}\n`).length - 1, 1, name);
         assert.equal((membersJob.match(new RegExp(`^\\s+${name}:`, 'gm')) || []).length, 1, `${name} is set once`);
       }
       assert.match(serveJob, /^      FUSION_MEMBERS_LAYER_LIVE_SERVE: \$\{\{ vars\.FUSION_MEMBERS_LAYER_LIVE_SERVE \}\}$/m);
       assert.match(serveJob, /^      FUSION_MEMBERS_DISPLAY_STAGING_SERVE: \$\{\{ vars\.FUSION_MEMBERS_DISPLAY_STAGING_SERVE \}\}$/m);
+      assert.match(serveJob, /^      FUSION_MEMBERS_DISPLAY_LIVE_SERVE: \$\{\{ vars\.FUSION_MEMBERS_DISPLAY_LIVE_SERVE \}\}$/m);
       assert.equal((membersJob.match(/^\s+(?:SERVED_RUNS|LIVE_INDEX):/gm) || []).length, 2, 'each staging place is set once');
       // the staging pair lives in step env only, in exactly eight steps, none of which runs Python or atmos code
       assert.doesNotMatch(membersJob.split(/^    steps:\n/m)[0], /secrets\.R2_/);
@@ -400,6 +477,8 @@ for (const workflowName of workflowNames) {
         'name: Upload the member display to staging (display switch only; the approved files, then the index, read back)',
         'name: Live members index (live members switch only; checks, then a byte copy of the staging members index)',
         'name: Withdraw every live members index (any of the four switches it needs is off)',
+        'name: Live member display (live display switch only; the staging display of the models the live record names, then the index, read back)',
+        'name: Withdraw every live member display (the live display switch or a switch it needs is off)',
         'name: Read what the regional watch compares (read only; no atmos code here)']);
       // the regional watch (atmos docs/FUSION_MEMBERS_LAYER.md, "The daily watch W1"): the last two steps, neither can fail the
       // job; the reader only reads, and the step that runs atmos code holds no key
@@ -443,8 +522,8 @@ for (const workflowName of workflowNames) {
       // publish switch is the first thing each switched step tests
       // the member display withdrawal lists the runs once, bounded, and keeps only run ids (as the loop line below pins)
       const displayListing = `          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?`;
-      assert.equal(membersJob.split(`\n${displayListing}\n`).length - 1, 1);
-      assert.equal(membersJob.split(`\n          for run in $(printf '%s\\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do\n`).length - 1, 1);
+      assert.equal(membersJob.split(`\n${displayListing}\n`).length - 1, 2, 'the staging and the live display withdrawals');
+      assert.equal(membersJob.split(`\n          for run in $(printf '%s\\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do\n`).length - 1, 2);
       // and stays bounded (it must never block the ingest): the step whole (comment lines aside), as the serve job's
       // withdrawal is pinned: every rclone call under timeout -k 10 60, the clock started once before the loop, and no
       // new run started after 120 s (a run already started can still take its three calls)
@@ -480,8 +559,9 @@ for (const workflowName of workflowNames) {
         "          done"];
       assert.equal(membersStagingSteps[1].replace(/^\s*#.*\n/gm, '').replace(/\n+$/, ''), displayWithdrawal.join('\n'), 'members step not as pinned: the member display withdrawal');
       const liveMembersListing = `          found="$(rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-members-index.json' "$SERVED_RUNS/")" || code=$?`;
+      const liveDisplayListing = `          found="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-display/live-display-index.json' "$SERVED_RUNS/")" || code=$?`;
       for (const step of membersStagingSteps) {
-        for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) if (line !== liveMembersListing && line !== displayListing) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
+        for (const [line] of step.matchAll(/^.*"\$SERVED_RUNS\/".*$/gm)) if (line !== liveMembersListing && line !== displayListing && line !== liveDisplayListing) assert.match(line, /\$\(rclone --s3-no-check-bucket lsf --dirs-only "\$SERVED_RUNS\/" (?:2>\/dev\/null )?\| tr -d \/ \| grep -E '\^\[0-9\]\{10\}\$'/, line);
         assert.doesNotMatch(step, /\.\.|\$\{SERVED_RUNS|\$SERVED_RUNS(?![\/"])|"\$SERVED_RUNS"(?! = weatherx:)|weatherx:(?!weatherx-data-staging\/fusion-learned-staging\/v1\/(?:runs|live-index\.json)$)|\$\{LIVE_INDEX|\$LIVE_INDEX(?!")|^\s*(?:SERVED_RUNS|LIVE_INDEX)=|^\s*(?:run|old|RUN_ID|dir)=(?!"\$RUNNER_TEMP\/members\/out\/\$RUN_ID\/members"$)|secrets\[|toJSON\(secrets|\b(?:bash|sh|node|perl|ruby|source)\b /m);
       }
       assert.doesNotMatch(workflow, /secrets\[|toJSON\(secrets\)/);
@@ -504,7 +584,18 @@ for (const workflowName of workflowNames) {
         "code=0; gone=\"the run had none\"; if grep -qx \"$RUN_ID/members/live-members-index.json\" <<<\"$found\"; then gone=\"the run's earlier one is removed\"; rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/live-members-index.json\" || code=$?; fi",
         'rclone --s3-no-check-bucket copyto "$live/members-index.json" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"',
-        'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then'];
+        'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then',
+        // the member display on the live site: below runs/<run>/members/live-display/ only, the index last and read back
+        "timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/live-display\" --include /live-display-index.json || code=$?",
+        "timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/live-display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
+        "code=0; timeout -k 10 150 rclone --s3-no-check-bucket copy \"$SERVED_RUNS/$RUN_ID/members/display\" \"$ld/files\" --files-from \"$ld/names.txt\" --no-traverse --transfers 8 || code=$?",
+        "code=0; timeout -k 10 150 rclone --s3-no-check-bucket copy \"$SERVED_RUNS/$RUN_ID/members/display\" \"$ld/files\" --files-from \"$ld/names.txt\" --no-traverse --transfers 8 || code=$?",
+        "code=0; timeout -k 10 150 rclone --s3-no-check-bucket copy \"$ld/files\" \"$SERVED_RUNS/$RUN_ID/members/live-display\" --files-from \"$ld/names.txt\" --no-traverse --transfers 8 || code=$?",
+        "code=0; timeout -k 10 60 rclone --s3-no-check-bucket copyto \"$made\" \"$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json\" || code=$?",
+        "timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json\" || echo \"::warning::the live display index of run $RUN_ID could not be removed.\"",
+        "timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/live-display/$name\" || { echo \"::warning::$name could not be removed; a later run tries again.\"; continue; }",
+        "timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/live-display\" --include /live-display-index.json || code=$?",
+        "timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/live-display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?"];
       // a step without its comment lines and without the words "(rclone exit $code)" of its messages
       const commands = step => step.replace(/^\s*#.*\n/gm, '').replaceAll('(rclone exit $code)', '');
       const membersWritesSeen = [];
@@ -520,6 +611,8 @@ for (const workflowName of workflowNames) {
         'live="$(rclone --s3-no-check-bucket cat "$LIVE_INDEX")" || code=$?',
         'test "$LIVE_INDEX" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json',
         'code=0; rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$live/live-index.json" || code=$?',
+        'test "$LIVE_INDEX" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json',
+        'code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$ld/live-index.json" || code=$?',
         'read_one "$LIVE_INDEX" live-index.json']);
       assert.equal(workflow.split('"$live/members-index.json" "$SERVED').length - 1, 1, 'live-members-index.json is written in one place');
       assert.doesNotMatch(workflow.replace(serveJob, '').replace(membersJob, '').replace(/^\s*#.*$/gm, ''), /live-members-index|FUSION_MEMBERS_LAYER_LIVE_SERVE/);
@@ -693,7 +786,8 @@ for (const workflowName of workflowNames) {
       }
       // in this order: the copy after the layer (the member display's steps between them), the record just before the
       // copy, the withdrawal after the copy, and after these three only the regional watch, which changes nothing
-      assert.deepEqual(membersSteps.slice(-5, -2).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
+      assert.deepEqual(membersSteps.slice(-8, -5).map(step => step.split('\n')[0]), Object.keys(pinnedMembersSteps).slice(1).map(name => `name: ${name}`));
+      validateLiveMemberDisplay(membersJob, serveJob);
       validateMemberDisplay(membersJob);
       assert.match(membersStagingSteps[2], /^        run: \|\n          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then /m);
       assert.match(membersStagingSteps[3], /^        run: \|\n          test "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n/m);
@@ -736,7 +830,8 @@ for (const workflowName of workflowNames) {
         'name: Write the live index (live switch only; checks 1 to 4, then the one write, last)',
         'name: Withdraw the live index (live switch off)',
         'name: Keep the newest 3 run folders (never one either index names; tiles only)',
-        'name: Withdraw every live members index (any of the four switches it needs is off)']);
+        'name: Withdraw every live members index (any of the four switches it needs is off)',
+        'name: Withdraw every live member display (the live display switch or a switch it needs is off)']);
       const [compareStep, putStep, , , liveStep, withdrawLiveStep, retainStep] = stagingSteps;
       for (const step of stagingSteps) {
         assert.doesNotMatch(step, /python|data\/|\.py\b|GITHUB_WORKSPACE|\b(?:bash|sh|node|perl|ruby|source|eval)\b |\bxargs\b|\bcurl\b|\baws\b/);
@@ -754,14 +849,16 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket delete "$SERVED/runs/$old" --include \'/tile-*.bin.gz\'',
-        'if rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/live-members-index.json"; then'];
+        'if rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/live-members-index.json"; then',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/live-display" --include /live-display-index.json || code=$?',
+        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/live-display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?'];
       const writesSeen = [];
       for (const step of stagingSteps) for (const [line] of commands(step).matchAll(/^.*\brclone\b.*$/gm)) {
         const calls = [...line.matchAll(/\brclone\s+(?:--[\w-]+(?:=\S+)?\s+)*([a-z]+)/g)].map(match => match[1]);
         assert.ok(calls.length >= 1, line);
         if (calls.every(verb => verb === 'cat' || verb === 'lsf')) {
           for (const [path] of line.matchAll(/"\$SERVED[^"]*"/g)) {
-            assert.match(path, /^"\$SERVED\/(?:|index\.json|live-index\.json|\$name|runs\/|runs\/\$RUN\/|runs\/\$run\/members\/display\/)"$/, path);
+            assert.match(path, /^"\$SERVED\/(?:|index\.json|live-index\.json|\$name|runs\/|runs\/\$RUN\/|runs\/\$run\/members\/(?:live-)?display\/)"$/, path);
           }
           continue;
         }
@@ -778,7 +875,7 @@ for (const workflowName of workflowNames) {
         assert.ok(line.trim() === 'test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1' || line.trim() === stagingWrites[1] || /\brclone --s3-no-check-bucket lsf --files-only --include \/(?:live-)?index\.json (?:--include \/live-index\.json )?"\$SERVED\/"\)"$/.test(line), line);
       }
       for (const [, target] of serveJob.matchAll(/\b(?:purge|delete|deletefile|rmdirs?)\s+(?:--[\w-]+\s+)*("[^"]*")/g)) {
-        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|runs\/\$run\/members\/display|runs\/\$run\/members\/live-members-index\.json|live-index\.json)"$/, target);
+        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|runs\/\$run\/members\/(?:live-)?display|runs\/\$run\/members\/live-members-index\.json|live-index\.json)"$/, target);
       }
       assert.deepEqual([...new Set([...serveJob.matchAll(/"\$SERVED\/(?!runs\/)([^"$]+)"/g)].map(match => match[1]))].sort(),
         ['index.json', 'live-index.json']);
@@ -1099,10 +1196,12 @@ for (const workflowName of workflowNames) {
         assert.ok(step, name);
         assert.equal(step.replace(/\n+$/, ''), [`name: ${name}`, ...pinnedServeSteps[name]].join('\n'), `serve step not as pinned: ${name}`);
       }
-      // in this order, the last eight closing the job; nothing in serve may continue after its own failure
+      // in this order, the last eight before the live member display withdrawal, which closes the job; nothing in serve
+      // may continue after its own failure
       const pinnedAt = pinnedNames.map(stepNamed);
       assert.deepEqual(pinnedAt, [...pinnedAt].sort((a, b) => a - b));
-      assert.deepEqual(pinnedAt.slice(2), [8, 7, 6, 5, 4, 3, 2, 1].map(back => serveSteps.length - back));
+      assert.deepEqual(pinnedAt.slice(2), [9, 8, 7, 6, 5, 4, 3, 2].map(back => serveSteps.length - back));
+      assert.ok(serveSteps.at(-1).startsWith('name: Withdraw every live member display (the live display switch or a switch it needs is off)\n'));
       assert.doesNotMatch(serveJob.replace(/^\s*#.*\n/gm, ''), /continue-on-error/);
       // the stored-issue answer: in the run job's skip of an issued run and live check 2 (then the members jobs' own), only these
       assert.deepEqual([...workflow.matchAll(/^\s*exists = .*$/gm)].map(match => match[0].trim()),
