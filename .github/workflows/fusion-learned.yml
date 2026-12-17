@@ -91,19 +91,20 @@
 # runs/<run>/members/display/ from every run folder (only display files; the layer, its indexes and the tiles stay).
 # With FUSION_MEMBERS_LAYER_STAGING_SERVE off the whole members folders go anyway, the display with them.
 #
-# The member display on the live site: a switch of its own, FUSION_MEMBERS_DISPLAY_LIVE_SERVE (unset: off), set by the owner.
-# Only with it exactly '1' and FUSION_MEMBERS_LAYER_LIVE_SERVE '1' (and the three switches that one needs), three steps
-# follow the live members steps at the end of each members run: a keyless check of the atmos record
-# ops/fusion/members-display-live.v1.json (schemaVersion 1, target live, members a list of ids; empty means none), then,
-# when live-index.json names the day's run and it is at most 48 h old, a copy of the staging display of that run
-# (runs/<run>/members/display/) to runs/<run>/members/live-display/ in the same staging prefix the live Worker reads:
-# only the files of member ids that are in both the record and the run's display index (same names, each held to the
-# bytes and SHA-256 the index or its manifest states), then live-display-index.json, last, read back: the staging display
-# index with only those members (and absent entries). A live display index naming an id outside the record is removed
-# (index first). Every refusal or failure is a notice or a warning; the steps never fail the job and never touch
-# live-index.json, a live members index, a members index or a layer. Off (or any switch it needs off): the next serve or
-# members run removes runs/<run>/members/live-display/ from every run folder (only display files, the index first;
-# bounded, warnings only).
+# The member display on the live site (the atmos live Worker's contract): a switch of its own,
+# FUSION_MEMBERS_DISPLAY_LIVE_SERVE (unset: off), set by the owner. No display file is copied: the live Worker serves the
+# series, manifests, masks and frames from their staging keys under runs/<run>/members/display/, only for the ids and the
+# build the run's live copy names. Only with it exactly '1', FUSION_MEMBERS_LAYER_LIVE_SERVE '1' and the switches those
+# build on ('1' too: FUSION_MEMBERS_LAYER, FUSION_MEMBERS_LAYER_STAGING_SERVE, FUSION_LEARNED_LIVE_SERVE,
+# FUSION_MEMBERS_DISPLAY_STAGING_SERVE), three steps follow the live members steps at the end of each members run: a
+# keyless check of the atmos record ops/fusion/members-display-live.v1.json (schemaVersion 1, target live, members a list
+# of ids; empty means none; missing or invalid: the step fails with a warning and nothing changes), then, when
+# live-index.json names the day's run (at most 48 h old) and every id of that run's published display-index.json
+# (members and absent) is in the record, a byte copy of it to runs/<run>/members/display/live-display-index.json, read
+# back; otherwise that run's live copy is removed. A live copy that is no longer its run's display index byte for byte,
+# or names an id outside the record, is removed; an empty record removes every one. The steps never fail the job and
+# never touch live-index.json, a live members index, a members index, a layer or a display file. Off (or any switch it
+# needs off): the next serve or members run removes every live-display-index.json (bounded, warnings only).
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -1026,30 +1027,24 @@ jobs:
           done
           test -z "$left" || { echo "::error::not withdrawn: the live members index of run$left could not be deleted; the live site can still read the extra models of each run named here."; exit 1; }
       # The member display on the live site: with FUSION_MEMBERS_DISPLAY_LIVE_SERVE or any switch it needs off, every
-      # runs/<run>/members/live-display/ goes at each serve run (also done by the members job). Only below live-display/,
-      # only names of the display's own kinds (anchored, not recursive): the index first, then its files. Bounded, and a
-      # failed listing or removal is a warning (exit 0), as the staging display withdrawal above; the serve job has no
-      # continue-on-error, so the step itself never exits 1 but on the switch and place tests of its first two lines.
-      - name: Withdraw every live member display (the live display switch or a switch it needs is off)
-        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}
+      # runs/<run>/members/display/live-display-index.json goes at each serve run (also done by the members job); the
+      # display files are the staging display's and stay. Bounded, and a failed listing or removal is a warning (exit 0):
+      # the serve job has no continue-on-error, so the step never exits 1 but on the tests of its first two lines.
+      - name: Withdraw every live display index (the live display switch or a switch it needs is off)
+        if: ${{ !cancelled() && (vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           set -f
-          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER" != 1 || test "$FUSION_LEARNED_LIVE_SERVE" != 1
+          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER" != 1 || test "$FUSION_LEARNED_LIVE_SERVE" != 1
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
           began=$SECONDS; code=0
-          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null)" || code=$?
-          if [ "$code" != 0 ]; then echo "::warning::the runs could not be listed (rclone exit $code); the live member displays are left as they are, the next serve or members run tries again."; exit 0; fi
-          for run in $(printf '%s\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do
-            if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the live member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
-            code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED/runs/$run/members/live-display/" 2>/dev/null)" || code=$?
-            if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
-            code=0
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/live-display" --include /live-display-index.json || code=$?
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/live-display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
-            if [ "$code" = 0 ]; then echo "::notice::withdrawn: the live member display of run $run"; else echo "::warning::the live member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
+          found="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/display/live-display-index.json' "$SERVED/runs/")" || code=$?
+          if ! [[ "$code" =~ ^(0|3)$ ]]; then echo "::warning::runs/ could not be listed (rclone exit $code); the live display indexes are left as they are, the next serve or members run tries again."; exit 0; fi
+          for run in $(cut -d/ -f1 <<<"$found" | grep -E '^[0-9]{10}$' | sort -r || true); do
+            if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the live display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
+            if timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json"; then echo "::notice::withdrawn: the live display index of run $run"; else echo "::warning::the live display index of run $run could not be removed; the next serve or members run tries again."; fi
           done
 
   # Extra models at the pin (atmos data/fusion_members_daily.py, docs/FUSION_MEMBERS_LAYER.md "The daily members
@@ -1064,7 +1059,7 @@ jobs:
   # never sits in the private store. With the publish switch off, every members folder on staging is removed.
   # The live site has a switch of its own, FUSION_MEMBERS_LAYER_LIVE_SERVE: see the three steps before the regional watch.
   # The member display on the live site (FUSION_MEMBERS_DISPLAY_LIVE_SERVE) adds three uncapped steps after the live members
-  # steps, bounded in their scripts (each rclone call has its own timeout; the copy starts no new call after 180 s).
+  # steps, bounded in their scripts (each rclone call has its own timeout; no new run is checked after 120 s).
   # The member display (FUSION_MEMBERS_DISPLAY_STAGING_SERVE, staging only) adds three steps after the layer's serve
   # step. The capped steps sum to 128 minutes (pull 20, members pull 10, daily 40, store 20, layer serve 10, display
   # export 8, check 3 and upload 5, live 5, regional watch 2 and 5), inside the job's 130, so the !cancelled() steps at the
@@ -1831,12 +1826,16 @@ jobs:
           done
           test -z "$left" || { echo "::error::not withdrawn: the live members index of run$left could not be deleted; the live site can still read the extra models of each run named here."; exit 1; }
       # The member display on the live site (atmos docs/FUSION_MEMBERS_DISPLAY.md): the owner's own switch,
-      # FUSION_MEMBERS_DISPLAY_LIVE_SERVE (unset: off), on top of FUSION_MEMBERS_LAYER_LIVE_SERVE and the three switches that
-      # one needs. Three steps after the live members steps and before the regional watch, none of which can fail the job
-      # (continue-on-error, and every refusal is a notice or a warning with exit 0); none touches live-index.json, a
-      # live-members-index.json or a layer. The models the live site may show as their own display are a record of their
-      # own in atmos, ops/fusion/members-display-live.v1.json (an empty list: none), read here from the checked-out commit
-      # without a key and handed to the next step as a copy. Without a valid record nothing is written or removed.
+      # FUSION_MEMBERS_DISPLAY_LIVE_SERVE (unset: off), on top of FUSION_MEMBERS_LAYER_LIVE_SERVE and the switches that one
+      # needs. No display file is copied: the live Worker serves the series, manifests, masks and frames from their staging
+      # keys under runs/<run>/members/display/, only for the ids and the build that the run's live copy names. The live copy
+      # is runs/<run>/members/display/live-display-index.json, a byte copy of that run's display-index.json, written only
+      # when every id it names (members and absent) is in the atmos record ops/fusion/members-display-live.v1.json. Three
+      # steps after the live members steps and before the regional watch; none can fail the job (continue-on-error, and a
+      # step that refuses says so in a warning) and none touches live-index.json, a live members index, a members index, a
+      # layer or a staging display file. The record is read here from the checked-out commit (atmos master on a schedule)
+      # without a key and handed to the next step as a copy. Missing, not JSON or not a live record: this step fails with a
+      # warning, nothing is written or removed, and the copies there stay.
       - name: Check the live display record (live display switch only; no key here)
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
         continue-on-error: true
@@ -1844,21 +1843,18 @@ jobs:
           test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1
           record=ops/fusion/members-display-live.v1.json allowed="$RUNNER_TEMP/members-display-live.json"
           rm -f "$allowed"
-          git cat-file -e "HEAD:$record" 2>/dev/null || { echo "::warning::this atmos commit has no $record, so no live member display is written and those there stay."; exit 0; }
+          git cat-file -e "HEAD:$record" 2>/dev/null || { echo "::warning::this atmos commit has no $record, so no live display index is written and those there stay."; exit 1; }
           git show "HEAD:$record" > "$RUNNER_TEMP/members-display-live.read.json"
-          jq -e -s 'length == 1 and (.[0] | .schemaVersion == 1 and .target == "live" and (.members | type == "array" and all(.[]; type == "string" and test("\\A[a-z0-9_]{1,40}\\z")) and length == (unique | length)))' "$RUNNER_TEMP/members-display-live.read.json" >/dev/null 2>&1 || { echo "::warning::$record is not a live record of unique member ids (schemaVersion 1, target live, members a list of ids), so no live member display is written and those there stay."; exit 0; }
+          jq -e -s 'length == 1 and (.[0] | .schemaVersion == 1 and .target == "live" and (.members | type == "array" and all(.[]; type == "string" and test("\\A[a-z0-9_]{1,40}\\z")) and length == (unique | length)))' "$RUNNER_TEMP/members-display-live.read.json" >/dev/null 2>&1 || { echo "::warning::$record is not a live record of unique member ids (schemaVersion 1, target live, members a list of ids), so no live display index is written and those there stay."; exit 1; }
           mv "$RUNNER_TEMP/members-display-live.read.json" "$allowed"
           echo "Live display record of the regional models: $(jq -c .members "$allowed")" >> "$GITHUB_STEP_SUMMARY"
-      # The step with the key; rclone, jq and sha256sum only, no atmos code. In this order: (0) every run's live display
-      # index must show only models the live record names, else that run's live display goes (its index first, then its
-      # files; all of them while the record names none); (1) live-index.json must name this run, which must be at most
-      # 48 h old; (2) the staging display index of this run, in the format the check step holds it to; (3) the live index is
-      # that index with only the members (and absent entries) the live record names, and the keyless name check refuses
-      # any other id; (4) the files that index and its manifests name are read from staging and must have exactly the
-      # stated bytes and SHA-256; (5) they go to runs/<run>/members/live-display/ (same names), then the index last,
-      # live-display-index.json, read back (another body: it is removed again); (6) only then files of neither this nor the
-      # replaced build go. Bounded in the script: every rclone call has its own timeout, and no new call starts after 180 s.
-      - name: Live member display (live display switch only; the staging display of the models the live record names, then the index, read back)
+      # The step with the key; rclone and jq only, no atmos code. (0) Every run's live copy must still be a byte copy of
+      # that run's display-index.json and name only ids the record names; any other goes now (all of them while the
+      # record names none). (1) live-index.json must name this run, at most 48 h old. (2) This run's display-index.json
+      # as published: one display index of this run. (3) The keyless name check: every id of its members and absent
+      # entries is in the record, else the run's live copy goes. (4) The byte copy, then its read-back; a copy that
+      # differs is removed again. Bounded: every rclone call has its own timeout, and no new run is checked after 120 s.
+      - name: Live display index (live display switch only; checks, then a byte copy of the staging display index)
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
         continue-on-error: true
         env:
@@ -1869,143 +1865,73 @@ jobs:
           set -f
           test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1
           test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1
-          for switch in "FUSION_MEMBERS_LAYER=$FUSION_MEMBERS_LAYER" "FUSION_MEMBERS_LAYER_STAGING_SERVE=$FUSION_MEMBERS_LAYER_STAGING_SERVE" "FUSION_LEARNED_LIVE_SERVE=$FUSION_LEARNED_LIVE_SERVE"; do
-            [ "${switch#*=}" = 1 ] || { echo "::notice::FUSION_MEMBERS_DISPLAY_LIVE_SERVE also needs ${switch%%=*}=1; no live member display is written."; exit 0; }
+          for switch in "FUSION_MEMBERS_LAYER=$FUSION_MEMBERS_LAYER" "FUSION_MEMBERS_LAYER_STAGING_SERVE=$FUSION_MEMBERS_LAYER_STAGING_SERVE" "FUSION_LEARNED_LIVE_SERVE=$FUSION_LEARNED_LIVE_SERVE" "FUSION_MEMBERS_DISPLAY_STAGING_SERVE=$FUSION_MEMBERS_DISPLAY_STAGING_SERVE"; do
+            [ "${switch#*=}" = 1 ] || { echo "::notice::FUSION_MEMBERS_DISPLAY_LIVE_SERVE also needs ${switch%%=*}=1; no live display index is written."; exit 0; }
           done
-          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: no live member display is written."; exit 0; fi
+          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: no live display index is written."; exit 1; fi
           test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
           test "$LIVE_INDEX" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/live-index.json
-          [[ "$RUN_ID" =~ ^[0-9]{8}00$ ]] || { echo "::warning::'$RUN_ID' is not a 00 UTC run id; no live member display is written."; exit 0; }
+          [[ "$RUN_ID" =~ ^[0-9]{8}00$ ]] || { echo "::warning::'$RUN_ID' is not a 00 UTC run id; no live display index is written."; exit 1; }
           allowed="$RUNNER_TEMP/members-display-live.json" ld="$RUNNER_TEMP/members/display-live"
-          rm -rf "$ld"; mkdir -p "$ld/files"
-          test -s "$allowed" || { echo "::warning::there is no checked live display record (see the step before), so no live member display is written and those there stay."; exit 0; }
-          stop() { echo "::warning::$1; no live member display of run $RUN_ID is written this time (the live index, the live members index and the layers are untouched)."; exit 0; }
-          began=$SECONDS
-          late() { [ $((SECONDS - began)) -ge 180 ]; }
-          p1='^series-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.bin$'
-          p2='^(manifest-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.json|mask-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}\.png|frame-[a-z0-9]{1,8}-[a-z0-9_]{1,40}-[0-9a-f]{32}-[0-9]{3}\.png)$'
-          jq -r '.members[]' "$allowed" | sort -u > "$ld/record-members.txt"
-          # 0. Every live display index shows only models the record names; any other run's live display goes now.
-          within='$allowed[0].members != [] and (.members | type == "array") and ([.members[].id, (.absent // [])[].id] - $allowed[0].members == [])'
-          code=0
-          found="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/live-display/live-display-index.json' "$SERVED_RUNS/")" || code=$?
-          [[ "$code" =~ ^(0|3)$ ]] || stop "runs/ could not be listed (rclone exit $code), so the live member displays are not checked against the live record"
+          rm -rf "$ld"; mkdir -p "$ld"
+          test -s "$allowed" || { echo "::warning::there is no checked live display record (see the step before), so no live display index is written and those there stay."; exit 1; }
+          within='$allowed[0].members != [] and (.members | type == "array") and ((.absent // []) | type == "array") and ([.members[].id, (.absent // [])[].id] - $allowed[0].members == [])'
+          # 0. Every live copy is still the run's display index byte for byte and names only ids the record names.
+          began=$SECONDS; code=0
+          found="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/display/live-display-index.json' "$SERVED_RUNS/")" || code=$?
+          [[ "$code" =~ ^(0|3)$ ]] || { echo "::warning::runs/ could not be listed (rclone exit $code), so the live display indexes are not checked and none is written."; exit 1; }
           left=""
           for run in $(cut -d/ -f1 <<<"$found" | grep -E '^[0-9]{10}$' | sort -r || true); do
-            code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$run/members/live-display/live-display-index.json" > "$ld/copy.json" || code=$?
+            if [ $((SECONDS - began)) -ge 120 ]; then left="$left $run"; continue; fi
+            code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$run/members/display/live-display-index.json" > "$ld/copy.json" || code=$?
             if [ "$code" != 0 ]; then left="$left $run"; continue; fi
-            if jq -e -s --slurpfile allowed "$allowed" "length == 1 and (.[0] | $within)" "$ld/copy.json" >/dev/null 2>&1; then continue; fi
-            code=0
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/live-display" --include /live-display-index.json || code=$?
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/live-display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
-            if [ "$code" = 0 ]; then echo "::notice::removed: the live member display of run $run, which shows a model the live display record does not name (or the record names none)"; else left="$left $run"; fi
+            code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$run/members/display/display-index.json" > "$ld/source.json" 2>/dev/null || code=$?
+            if [[ "$code" =~ ^(0|3|4)$ ]] && cmp -s "$ld/copy.json" "$ld/source.json" && jq -e -s --slurpfile allowed "$allowed" "length == 1 and (.[0] | $within)" "$ld/copy.json" >/dev/null 2>&1; then continue; fi
+            if [ "$code" != 0 ] && ! [[ "$code" =~ ^(3|4)$ ]]; then left="$left $run"; continue; fi
+            why="it names a model the live display record does not"
+            if jq -e '.members == []' "$allowed" >/dev/null; then why="the live display record names no model"
+            elif ! cmp -s "$ld/copy.json" "$ld/source.json"; then why="it is no longer the run's display index byte for byte"; fi
+            if timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json"; then echo "::notice::removed: the live display index of run $run, because $why"; else left="$left $run"; fi
           done
-          test -z "$left" || stop "the live member display of run$left could not be checked against the live record or removed"
-          if jq -e '.members == []' "$allowed" >/dev/null; then echo "::notice::The live display record names no model, so no live member display is written and none stays."; exit 0; fi
+          test -z "$left" || { echo "::warning::the live display index of run$left could not be checked or removed this time, so no live display index is written."; exit 1; }
+          if jq -e '.members == []' "$allowed" >/dev/null; then echo "::notice::The live display record names no model, so no live display index is written and none stays."; exit 0; fi
           # 1. The live index exists and names this run (a missing object reads as empty, or as rclone exit 3 or 4); the run is at most 48 h old.
           code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$LIVE_INDEX" > "$ld/live-index.json" || code=$?
-          if [ ! -s "$ld/live-index.json" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::There is no live index; run $RUN_ID gets no live member display."; exit 0; fi
-          test "$code" = 0 || stop "the live index could not be read (rclone exit $code)"
+          if [ ! -s "$ld/live-index.json" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::There is no live index; run $RUN_ID gets no live display index."; exit 0; fi
+          test "$code" = 0 || { echo "::warning::the live index could not be read (rclone exit $code); no live display index is written."; exit 1; }
           named="$(jq -r '.runs.ecmwf_ifs' "$ld/live-index.json" 2>/dev/null || true)"
-          if [ "$named" != "$RUN_ID" ]; then echo "::notice::The live index names run ${named:-none}, not $RUN_ID; no live member display is written (a later slot tries again)."; exit 0; fi
+          if [ "$named" != "$RUN_ID" ]; then echo "::notice::The live index names run ${named:-none}, not $RUN_ID; no live display index is written (a later slot tries again)."; exit 0; fi
           now="$(date -u +%s)"
-          jq -n -e --arg r "$RUN_ID" --argjson now "$now" '$now - ("\($r[0:4])-\($r[4:6])-\($r[6:8])T00:00:00Z" | fromdateiso8601) <= 172800' >/dev/null || { echo "::notice::Run $RUN_ID is more than 48 h old; no live member display is written."; exit 0; }
-          # 2. The staging display index of this run, in the display format.
-          index="$ld/display-index.json" made="$ld/live-display-index.json"
+          jq -n -e --arg r "$RUN_ID" --argjson now "$now" '$now - ("\($r[0:4])-\($r[4:6])-\($r[6:8])T00:00:00Z" | fromdateiso8601) <= 172800' >/dev/null || { echo "::notice::Run $RUN_ID is more than 48 h old; no live display index is written."; exit 0; }
+          # 2. This run's display index as published (step 0 removed a live copy whose display index is gone).
+          index="$ld/display-index.json"
           code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" > "$index" || code=$?
-          if [ ! -s "$index" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::Staging has no member display of run $RUN_ID; it gets no live member display."; exit 0; fi
-          test "$code" = 0 || stop "the staging display index could not be read (rclone exit $code)"
-          test "$(wc -c < "$index" | tr -d ' ')" -le 32768 || stop "the staging display index is over 32768 bytes"
-          jq -e -s 'length == 1 and (.[0] | .schemaVersion == 1 and .kind == "weatherx-member-display-index" and (.buildId | type == "string" and test("\\A[0-9a-f]{32}\\z")))' "$index" >/dev/null 2>&1 || stop "the staging display index is not one display index of schema version 1 with a build id"
-          jq -e --arg run "$RUN_ID" '.runId == $run' "$index" >/dev/null || stop "the staging display index does not name run $RUN_ID"
-          build="$(jq -r .buildId "$index")"
-          jq -e --arg b "$build" 'def hex($n): type == "string" and test("\\A[0-9a-f]{\($n)}\\z");
-            def file($k; $cap): type == "object" and .key == $k and (.bytes | type == "number" and . >= 0 and . == floor and . <= $cap) and (.sha256 | hex(64));
-            (.members | type == "array") and ((.absent // []) | type == "array")
-            and all(.members[]; . as $m | ($m.id | type == "string" and test("\\A[a-z0-9_]{1,40}\\z")) and ($m.region | type == "string" and test("\\A[a-z0-9]{1,8}\\z"))
-              and ($m.series | file("series-\($m.region)-\($m.id)-\($b).bin"; 1000000000000))
-              and ($m.map.manifest | file("manifest-\($m.region)-\($m.id)-\($b).json"; 16384))
-              and ($m.map.mask | file("mask-\($m.region)-\($m.id)-\($b).png"; 8388608))
-              and ($m.leads | type == "array" and length >= 1 and length <= 1000))
-            and all((.absent // [])[]; (.id | type == "string" and test("\\A[a-z0-9_]{1,40}\\z")) and (.region | type == "string" and test("\\A[a-z0-9]{1,8}\\z")))
-            and ([.members[] | [.region, .id]] | length == (unique | length))' "$index" >/dev/null || stop "an entry of the staging display index does not have the format's names, sizes, hashes and leads"
-          # 3. The live index: the staging index with only the members the live record names (also among the absent ones).
-          jq -c --slurpfile allowed "$allowed" '.members |= map(select(.id | IN($allowed[0].members[]))) | if has("absent") then .absent |= map(select(.id | IN($allowed[0].members[]))) else . end' "$index" > "$made"
-          #    The keyless name check (as for the live members index): every id the live index names is one the record names.
-          jq -e --slurpfile allowed "$allowed" "$within" "$made" >/dev/null || stop "the live display index would name a model the live display record does not"
-          if jq -e '.members == []' "$made" >/dev/null; then echo "::notice::The member display of run $RUN_ID on staging shows no model the live display record names; no live member display is written."; exit 0; fi
-          code=0; timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json" > "$ld/published.json" 2>/dev/null || code=$?
-          if [ "$code" = 0 ] && cmp -s "$ld/published.json" "$made"; then echo "::notice::Run $RUN_ID already has this live member display; nothing written."; exit 0; fi
-          was="$(jq -r '.buildId // empty' "$ld/published.json" 2>/dev/null | grep -E '^[0-9a-f]{32}$' || true)"
-          # 4. The files: the series, manifest and mask of each member shown, then each manifest's frames; each read from
-          #    the staging display and held to the bytes and SHA-256 the index or its manifest states.
-          member="^[a-z]+-[a-z0-9]{1,8}-([a-z0-9_]{1,40})-$build[.-]"
-          jq -r '.members[] | (.series, .map.manifest, .map.mask) | "\(.key) \(.bytes) \(.sha256)"' "$made" > "$ld/expected.txt"
-          take() {
-            [[ "$1" =~ $p1 || "$1" =~ $p2 ]] || stop "$1 is not a name of the display format"
-            [[ "$1" =~ $member ]] || stop "$1 is not of build $build"
-            grep -qxF "${BASH_REMATCH[1]}" "$ld/record-members.txt" || stop "$1 is of member ${BASH_REMATCH[1]}, which the live display record does not name"
-            printf '%s\n' "$1" >> "$ld/names.txt"
-          }
-          : > "$ld/names.txt"
-          while read -r name bytes sha; do take "$name"; done < "$ld/expected.txt"
-          late && stop "the live member display took more than 180 s before the files were read"
-          code=0; timeout -k 10 150 rclone --s3-no-check-bucket copy "$SERVED_RUNS/$RUN_ID/members/display" "$ld/files" --files-from "$ld/names.txt" --no-traverse --transfers 8 || code=$?
-          test "$code" = 0 || stop "the staging display files of run $RUN_ID could not be read (rclone exit $code)"
-          same() {
-            { test -f "$ld/files/$1" && ! test -L "$ld/files/$1"; } || stop "$1, which the live index or a manifest names, is not on staging"
-            test "$(wc -c < "$ld/files/$1" | tr -d ' ')" = "$2" || stop "$1 does not have the bytes the index or its manifest states"
-            test "$(sha256sum < "$ld/files/$1" | cut -c1-64)" = "$3" || stop "$1 does not have the SHA-256 the index or its manifest states"
-          }
-          while read -r name bytes sha; do same "$name" "$bytes" "$sha"; done < "$ld/expected.txt"
-          : > "$ld/frames.txt"
-          for entry in $(jq -r '.members[] | "\(.region)/\(.id)/\(.leads | length)"' "$made"); do
-            region="${entry%%/*}" id="${entry#*/}" count="${entry##*/}"; id="${id%/*}"
-            jq -e --arg b "$build" --arg id "$id" --arg region "$region" --argjson n "$count" '.memberDisplay.buildId == $b and .memberDisplay.id == $id and .memberDisplay.region == $region
-              and .variables.temp.file == "frame-\($region)-\($id)-\($b)-{i}.png" and .variables.mask.file == "mask-\($region)-\($id)-\($b).png"
-              and (.frames | type == "array" and length == $n) and ([.frames[].i] == [range(0; $n)]) and (.memberDisplay.frames | type == "array" and length == $n)
-              and all(.memberDisplay.frames[]; (.bytes | type == "number" and . >= 0 and . == floor and . <= 8388608) and (.sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z")))' "$ld/files/manifest-$region-$id-$build.json" >/dev/null || stop "manifest-$region-$id-$build.json does not name its frames as the format says"
-            jq -r --arg b "$build" --arg id "$id" --arg region "$region" '.memberDisplay.frames | to_entries[] | "frame-\($region)-\($id)-\($b)-\("00\(.key)" | .[-3:]).png \(.value.bytes) \(.value.sha256)"' "$ld/files/manifest-$region-$id-$build.json" >> "$ld/frames.txt"
-          done
-          mv "$ld/names.txt" "$ld/names-first.txt"; : > "$ld/names.txt"
-          while read -r name bytes sha; do take "$name"; done < "$ld/frames.txt"
-          late && stop "the live member display took more than 180 s before the frames were read"
-          code=0; timeout -k 10 150 rclone --s3-no-check-bucket copy "$SERVED_RUNS/$RUN_ID/members/display" "$ld/files" --files-from "$ld/names.txt" --no-traverse --transfers 8 || code=$?
-          test "$code" = 0 || stop "the staging display frames of run $RUN_ID could not be read (rclone exit $code)"
-          while read -r name bytes sha; do same "$name" "$bytes" "$sha"; done < "$ld/frames.txt"
-          cat "$ld/names-first.txt" >> "$ld/names.txt"
-          test -z "$(LC_ALL=C sort "$ld/names.txt" | uniq -d)" || stop "a file is named twice"
-          # 5. The files of this build (names carry the build, so nothing the live site reads now is overwritten by other
-          #    bytes), then the index, last, read back.
-          late && stop "the live member display took more than 180 s before the upload"
-          code=0; timeout -k 10 150 rclone --s3-no-check-bucket copy "$ld/files" "$SERVED_RUNS/$RUN_ID/members/live-display" --files-from "$ld/names.txt" --no-traverse --transfers 8 || code=$?
-          test "$code" = 0 || stop "the live display files of run $RUN_ID could not all be written (rclone exit $code); the live display index is not written"
-          code=0; timeout -k 10 60 rclone --s3-no-check-bucket copyto "$made" "$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json" || code=$?
+          if [ ! -s "$index" ] && [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::notice::Staging has no member display of run $RUN_ID; it gets no live display index."; exit 0; fi
+          test "$code" = 0 || { echo "::warning::the display index of run $RUN_ID could not be read (rclone exit $code); no live display index is written."; exit 1; }
+          test "$(wc -c < "$index" | tr -d ' ')" -le 32768 || { echo "::warning::the display index of run $RUN_ID is over 32768 bytes; no live display index is written."; exit 1; }
+          jq -e -s --arg run "$RUN_ID" 'length == 1 and (.[0] | .schemaVersion == 1 and .kind == "weatherx-member-display-index" and .runId == $run and (.buildId | type == "string" and test("\\A[0-9a-f]{32}\\z")) and (.members | type == "array") and all(.members[]; .id | type == "string"))' "$index" >/dev/null 2>&1 || { echo "::warning::the display index of run $RUN_ID is not one display index of this run with a build id; no live display index is written."; exit 1; }
+          # 3. The keyless name check: every id it names, members and absent, is one the live display record names.
+          if ! jq -e --slurpfile allowed "$allowed" "$within" "$index" >/dev/null 2>&1; then
+            outside="$(jq -r --slurpfile allowed "$allowed" '[.members[].id, (.absent // [])[].id] - $allowed[0].members | map(tostring) | unique | join(" ")' "$index" 2>/dev/null || true)"
+            code=0; gone="the run had none"; if grep -qx "$RUN_ID/members/display/live-display-index.json" <<<"$found"; then gone="the run's earlier one is removed"; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || code=$?; fi
+            [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::warning::the display index of run $RUN_ID names a model the live display record does not, and the run's live display index could not be removed (rclone exit $code)."; exit 1; }
+            echo "::notice::The display index of run $RUN_ID names a model the live display record does not (${outside:-an entry without an id}), so no live display index is written for it and $gone."; exit 0
+          fi
+          # 4. The copy: the bytes checked above, then the read-back. A copy that does not read back the same is removed again.
+          if timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null | cmp -s - "$index"; then
+            echo "::notice::Run $RUN_ID already has this live display index; nothing written."; exit 0
+          fi
+          code=0; timeout -k 10 60 rclone --s3-no-check-bucket copyto "$index" "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || code=$?
           if [ "$code" != 0 ]; then echo "::warning::the live display index write of run $RUN_ID reported an error (rclone exit $code); it is read back."; fi
-          if ! timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json" 2>/dev/null | cmp -s - "$made"; then
-            timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-display/live-display-index.json" || echo "::warning::the live display index of run $RUN_ID could not be removed."
-            stop "the live display index of run $RUN_ID does not read back as written; it is removed again"
+          if ! timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null | cmp -s - "$index"; then
+            timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || echo "::warning::the live display index of run $RUN_ID could not be removed."
+            echo "::warning::the live display index of run $RUN_ID does not read back as written; it is removed again."; exit 1
           fi
-          # 6. Only now: files of neither this build nor the replaced one, display kinds only.
-          removed=0; code=0; there="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/live-display/")" || code=$?
-          if [ "$code" != 0 ]; then
-            echo "::warning::the live display folder of run $RUN_ID could not be listed (rclone exit $code); no older live display file is removed this time."
-          else
-            for name in $(grep -E '^(series|manifest|mask|frame)-' <<<"$there" || true); do
-              [[ "$name" =~ $p1 || "$name" =~ $p2 ]] || continue
-              grep -qxF "$name" "$ld/names.txt" && continue
-              if [ -n "$was" ] && [[ "$name" == *"-$was."* || "$name" == *"-$was-"* ]]; then continue; fi
-              late && break
-              timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-display/$name" || { echo "::warning::$name could not be removed; a later run tries again."; continue; }
-              removed=$((removed + 1))
-            done
-          fi
-          echo "::notice::The live site can now read the member display of run $RUN_ID ($(jq -c '[.members[] | "\(.region)/\(.id)"]' "$made"); $(grep -c . "$ld/names.txt") files and the index; $removed older files removed)."
-      # Withdrawal: with the live display switch or any switch it needs off, every runs/<run>/members/live-display/ goes
-      # (also done by the serve job). Only below live-display/, only names of the display's own kinds (anchored, not
-      # recursive): the index first, then its files. Never a failure of the job, bounded as the staging display withdrawal.
-      - name: Withdraw every live member display (the live display switch or a switch it needs is off)
-        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}
+          echo "::notice::The live site can now read the member display of run $RUN_ID ($(jq -c '[.members[] | "\(.region)/\(.id)"]' "$index"), build $(jq -r .buildId "$index"); a byte copy of the staging display index)."
+      # Withdrawal: with the live display switch or any switch it needs off, every live-display-index.json goes (also done
+      # by the serve job); the display files are the staging display's and stay. Never a failure of the job; bounded.
+      - name: Withdraw every live display index (the live display switch or a switch it needs is off)
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}
         continue-on-error: true
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -2013,20 +1939,15 @@ jobs:
           HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}
         run: |
           set -f
-          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER" != 1 || test "$FUSION_LEARNED_LIVE_SERVE" != 1
-          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: live member displays not checked"; exit 0; fi
+          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" != 1 || test "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 || test "$FUSION_MEMBERS_LAYER" != 1 || test "$FUSION_LEARNED_LIVE_SERVE" != 1
+          if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: live display indexes not checked"; exit 0; fi
           test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
           began=$SECONDS; code=0
-          listed="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null)" || code=$?
-          if [ "$code" != 0 ]; then echo "::warning::the runs could not be listed (rclone exit $code); the live member displays are left as they are, the next serve or members run tries again."; exit 0; fi
-          for run in $(printf '%s\n' "$listed" | tr -d / | grep -E '^[0-9]{10}$' || true); do
-            if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the live member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
-            code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/live-display/" 2>/dev/null)" || code=$?
-            if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
-            code=0
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/live-display" --include /live-display-index.json || code=$?
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/live-display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
-            if [ "$code" = 0 ]; then echo "::notice::withdrawn: the live member display of run $run"; else echo "::warning::the live member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
+          found="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf -R --files-only --include '/*/members/display/live-display-index.json' "$SERVED_RUNS/")" || code=$?
+          if ! [[ "$code" =~ ^(0|3)$ ]]; then echo "::warning::runs/ could not be listed (rclone exit $code); the live display indexes are left as they are, the next serve or members run tries again."; exit 0; fi
+          for run in $(cut -d/ -f1 <<<"$found" | grep -E '^[0-9]{10}$' | sort -r || true); do
+            if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the live display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
+            if timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json"; then echo "::notice::withdrawn: the live display index of run $run"; else echo "::warning::the live display index of run $run could not be removed; the next serve or members run tries again."; fi
           done
       # The daily watch of the regional models (atmos docs/FUSION_MEMBERS_LAYER.md, "The daily watch W1"), two steps, last in
       # the job: they change nothing anywhere and cannot fail it. This one reads, with the staging key and without atmos

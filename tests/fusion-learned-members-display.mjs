@@ -45,8 +45,8 @@ for (let i = 0; i < argv.length; i++) {
   const name = argv[i].replace(/^--?/, '');
   if (!argv[i].startsWith('-')) rest.push(argv[i]);
   else if (['include', 'exclude'].includes(name)) opts[name].push(argv[++i]);
-  else if (['format', 'count', 'offset', 'transfers', 'files-from'].includes(name)) opts[name] = argv[++i];
-  else if (['s3-no-check-bucket', 'files-only', 'dirs-only', 'checksum', 'R', 'no-traverse'].includes(name)) opts[name] = true;
+  else if (['format', 'count', 'offset', 'transfers'].includes(name)) opts[name] = argv[++i];
+  else if (['s3-no-check-bucket', 'files-only', 'dirs-only', 'checksum', 'R'].includes(name)) opts[name] = true;
   else { console.error('fake rclone: unknown flag ' + argv[i]); process.exit(2); }
 }
 const [verb, ...names] = rest;
@@ -78,13 +78,6 @@ if (verb === 'cat') {
 } else if (verb === 'copyto') {
   put(target, at(names[1]));
   if (process.env.FAKE_SPOIL && names[1].endsWith(process.env.FAKE_SPOIL)) fs.writeFileSync(at(names[1]), JSON.stringify({buildId: 'f'.repeat(32)}));
-} else if (verb === 'copy') {
-  // only with --files-from (the live member display): each listed name from the first folder to the second
-  if (!opts['files-from']) { console.error('fake rclone: copy without --files-from'); process.exit(2); }
-  for (const name of fs.readFileSync(opts['files-from'], 'utf8').split('\\n').filter(Boolean)) {
-    if (!isFile(path.join(target, name))) { console.error('not found: ' + name); process.exit(3); }
-    put(path.join(target, name), path.join(at(names[1]), name));
-  }
 } else if (verb === 'deletefile') {
   if (!isFile(target)) process.exit(4);
   fs.rmSync(target);
@@ -723,106 +716,107 @@ test('the display steps never fail the job or stop the !cancelled() steps after 
   assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 128);
 });
 
-// The member display on the live site: FUSION_MEMBERS_DISPLAY_LIVE_SERVE on top of the live members switches. The record
-// step (no key), the copy to runs/<run>/members/live-display/ (index live-display-index.json last, read back) and the
-// withdrawal in both jobs. None of them fails the job, and none touches anything outside live-display/.
+// The member display on the live site (the atmos live Worker's contract): FUSION_MEMBERS_DISPLAY_LIVE_SERVE on top of the
+// live members switches. No display file is copied; the live copy is runs/<run>/members/display/live-display-index.json, a
+// byte copy of that run's display-index.json, only when every id it names is in the live record. The record step (no key),
+// the copy (read back) and the withdrawal in both jobs; none fails the job, none writes any other name.
 const LIVE_RECORD = 'Check the live display record (live display switch only; no key here)';
-const LIVE_COPY = 'Live member display (live display switch only; the staging display of the models the live record names, then the index, read back)';
-const LIVE_WITHDRAW = 'Withdraw every live member display (the live display switch or a switch it needs is off)';
+const LIVE_COPY = 'Live display index (live display switch only; checks, then a byte copy of the staging display index)';
+const LIVE_WITHDRAW = 'Withdraw every live display index (the live display switch or a switch it needs is off)';
 const LIVE_ON = {...ON, FUSION_MEMBERS_DISPLAY_LIVE_SERVE: '1'};
-const liveOf = (runner, run = RUN) => runner.names(`runs/${run}/members/live-display`).map(name => name.slice(`runs/${run}/members/live-display/`.length)).sort();
+const liveCopyOf = (run = RUN) => `runs/${run}/members/display/live-display-index.json`;
 function liveCopy(runner, {vars = LIVE_ON, ...rest} = {}) {
   const record = runner.step('members', LIVE_RECORD, {vars});
   assert.equal(record.code, 0, record.log);
   return runner.step('members', LIVE_COPY, {vars, ...rest});
 }
-const outsideLive = snapshot => Object.fromEntries(Object.entries(snapshot).filter(([name]) => !name.includes('/members/live-display/')));
+const withoutLive = snapshot => Object.fromEntries(Object.entries(snapshot).filter(([name]) => !name.endsWith('/live-display-index.json')));
+function liveSetup(t, {record = ['dwd_icon_d2', 'ncep_rrfs_conus'], live = RUN, made = build({members: TWO, absent: [{id: 'ncep_rrfs_conus', region: 'eu', why: 'empty'}]})} = {}) {
+  const runner = new Runner(t);
+  runner.layer(); runner.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: live}})); runner.publish(made); runner.liveRecord(record);
+  return {runner, made};
+}
 
-test('live display: only the models the live record names, the files first and the index last, read back; nothing else changes', t => {
-  const runner = new Runner(t), made = build({members: TWO, absent: [{id: 'ncep_rrfs_conus', region: 'eu', why: 'empty'}]});
-  runner.layer(); runner.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: RUN}})); runner.publish(made);
-  runner.liveRecord(['dwd_icon_d2']);
-  const before = runner.snapshot();
+test('live display: a byte copy of the run\'s display index when the record names every id; no display file is copied', t => {
+  const {runner, made} = liveSetup(t), before = runner.snapshot();
   const done = liveCopy(runner);
   assert.equal(done.code, 0, done.log);
-  assert.match(done.log, /The live site can now read the member display of run 2026121400 \(\["eu\/dwd_icon_d2"\]/);
-  const shown = Object.keys(made.files).filter(name => name.includes('-dwd_icon_d2-')).sort();
-  assert.deepEqual(liveOf(runner), [...shown, 'live-display-index.json'].sort());
-  for (const name of shown) assert.deepEqual(readFileSync(runner.path(`runs/${RUN}/members/live-display/${name}`)), made.files[name]);
-  const index = JSON.parse(readFileSync(runner.path(`runs/${RUN}/members/live-display/live-display-index.json`), 'utf8'));
-  assert.deepEqual(index.members.map(m => m.id), ['dwd_icon_d2']); assert.deepEqual(index.absent, []); assert.equal(index.buildId, made.build);
-  assert.deepEqual(outsideLive(runner.snapshot()), before, 'nothing outside live-display/ changes');
-  // the index is the last write
-  assert.match(done.writes.at(-1), /^copyto .*\/live-display\/live-display-index\.json$/);
-  // again: nothing written
-  const again = liveCopy(runner); assert.equal(again.code, 0); assert.match(again.log, /already has this live member display/); assert.deepEqual(again.writes, []);
+  assert.match(done.log, /The live site can now read the member display of run 2026121400 \(\["eu\/dwd_icon_d2","na\/ncep_rrfs_conus"\]/);
+  assert.deepEqual(readFileSync(runner.path(liveCopyOf())), made.files['display-index.json'], 'byte for byte');
+  assert.deepEqual(done.writes, [`copyto ${join(runner.temp, 'members/display-live/display-index.json')} ${liveCopyOf()}`], 'one write: the live copy');
+  assert.deepEqual(withoutLive(runner.snapshot()), before, 'nothing else changes');
+  const again = liveCopy(runner); assert.equal(again.code, 0); assert.match(again.log, /already has this live display index/); assert.deepEqual(again.writes, []);
 });
 
-test('live display: refusals write nothing and never fail the step', t => {
-  const setup = (record = ['dwd_icon_d2'], live = RUN) => {
-    const runner = new Runner(t), made = build({members: TWO});
-    runner.layer(); runner.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: live}})); runner.publish(made); runner.liveRecord(record);
-    return {runner, made};
-  };
-  // the live index names another run
-  { const {runner} = setup(['dwd_icon_d2'], YESTERDAY); const done = liveCopy(runner); assert.equal(done.code, 0); assert.match(done.log, /names run 2026121300, not 2026121400/); assert.deepEqual(liveOf(runner), []); }
-  // more than 48 h old
-  { const {runner} = setup(); const done = liveCopy(runner, {now: String(Date.UTC(2026, 11, 16, 1) / 1000)}); assert.equal(done.code, 0); assert.match(done.log, /more than 48 h old/); assert.deepEqual(liveOf(runner), []); }
-  // a file on staging that does not have its stated bytes: no index, a warning
-  { const {runner, made} = setup(); const name = Object.keys(made.files).find(n => n.startsWith('frame-eu-dwd_icon_d2-'));
-    runner.put(`runs/${RUN}/members/display/${name}`, 'other bytes');
-    const done = liveCopy(runner); assert.equal(done.code, 0); assert.match(done.log, /::warning::.*does not have the bytes/); assert.equal(liveOf(runner).includes('live-display-index.json'), false); }
-  // a read-back that differs: the index is removed again
-  { const {runner} = setup(); const done = liveCopy(runner, {spoil: 'live-display-index.json'}); assert.equal(done.code, 0);
-    assert.match(done.log, /does not read back as written/); assert.equal(liveOf(runner).includes('live-display-index.json'), false); }
-  // a record of another target: nothing written, and the step after says so
-  { const {runner} = setup(); runner.liveRecord(['dwd_icon_d2'], {target: 'staging'}); const done = liveCopy(runner); assert.equal(done.code, 0);
-    assert.match(done.log, /no checked live display record/); assert.deepEqual(liveOf(runner), []); }
-  // a needed switch off: the copy says so and writes nothing
-  { const {runner} = setup(); const done = liveCopy(runner, {vars: {...LIVE_ON, FUSION_LEARNED_LIVE_SERVE: '0'}}); assert.equal(done.code, 0);
-    assert.match(done.log, /also needs FUSION_LEARNED_LIVE_SERVE=1/); assert.deepEqual(done.writes, []); }
-});
-
-test('live display: a model the record no longer names leaves the live site; a record that names none leaves nothing', t => {
-  const runner = new Runner(t), made = build({members: TWO});
-  runner.layer(); runner.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: RUN}})); runner.publish(made);
-  runner.liveRecord(['dwd_icon_d2', 'ncep_rrfs_conus']);
+test('live display: an id outside the record (members or absent) writes nothing and removes the run\'s live copy', t => {
+  const {runner, made} = liveSetup(t);
   assert.equal(liveCopy(runner).code, 0);
-  // an older run's live display that shows both
-  for (const name of liveOf(runner)) runner.put(`runs/${YESTERDAY}/members/live-display/${name}`, readFileSync(runner.path(`runs/${RUN}/members/live-display/${name}`)));
-  runner.liveRecord(['dwd_icon_d2']);
-  const narrowed = liveCopy(runner);
-  assert.equal(narrowed.code, 0, narrowed.log);
-  assert.deepEqual(liveOf(runner, YESTERDAY), [], 'the older live display that shows a model outside the record is gone');
-  assert.deepEqual(JSON.parse(readFileSync(runner.path(`runs/${RUN}/members/live-display/live-display-index.json`), 'utf8')).members.map(m => m.id), ['dwd_icon_d2']);
+  runner.liveRecord(['dwd_icon_d2']);  // ncep_rrfs_conus is shown and absent: outside
+  const done = liveCopy(runner);
+  assert.equal(done.code, 0, done.log);
+  assert.equal(existsSync(runner.path(liveCopyOf())), false);
+  assert.deepEqual(displayOf(runner).sort(), Object.keys(made.files).sort(), 'the staging display stays');
+  // absent alone outside the record is enough to refuse
+  const only = liveSetup(t, {record: ['dwd_icon_d2'], made: build({members: [TWO[0]], absent: [{id: 'ncep_rrfs_conus', region: 'na', why: 'empty'}]})});
+  const refused = liveCopy(only.runner); assert.equal(refused.code, 0); assert.match(refused.log, /names a model the live display record does not \(ncep_rrfs_conus\)/);
+  assert.equal(existsSync(only.runner.path(liveCopyOf())), false);
+});
+
+test('live display: not ready or not right: nothing written; the record missing or wrong fails the step and changes nothing', t => {
+  { const {runner} = liveSetup(t, {live: YESTERDAY}); const done = liveCopy(runner); assert.equal(done.code, 0); assert.match(done.log, /names run 2026121300, not 2026121400/); assert.deepEqual(done.writes, []); }
+  { const {runner} = liveSetup(t); const done = liveCopy(runner, {now: String(Date.UTC(2026, 11, 16, 1) / 1000)}); assert.equal(done.code, 0); assert.match(done.log, /more than 48 h old/); assert.deepEqual(done.writes, []); }
+  { const {runner} = liveSetup(t); const done = liveCopy(runner, {spoil: 'live-display-index.json'}); assert.equal(done.code, 1);
+    assert.match(done.log, /::warning::the live display index of run 2026121400 does not read back as written; it is removed again/); assert.equal(existsSync(runner.path(liveCopyOf())), false); }
+  { const {runner} = liveSetup(t); const done = liveCopy(runner, {vars: {...LIVE_ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: '0'}}); assert.equal(done.code, 0);
+    assert.match(done.log, /also needs FUSION_MEMBERS_DISPLAY_STAGING_SERVE=1/); assert.deepEqual(done.writes, []); }
+  // a record of another target, or none at all: the record step fails (continue-on-error), the copy writes and removes nothing
+  for (const spoil of [runner => runner.liveRecord(['dwd_icon_d2'], {target: 'staging'}), runner => { rmSync(join(runner.temp, 'ops/fusion/members-display-live.v1.json')); git(runner.temp, 'commit', '-q', '-am', 'no live record'); }]) {
+    const {runner} = liveSetup(t); assert.equal(liveCopy(runner).code, 0); const before = runner.snapshot();
+    spoil(runner);
+    const record = runner.step('members', LIVE_RECORD, {vars: LIVE_ON}); assert.equal(record.code, 1); assert.match(record.log, /::warning::/);
+    const done = runner.step('members', LIVE_COPY, {vars: LIVE_ON}); assert.equal(done.code, 1); assert.match(done.log, /no checked live display record/);
+    assert.deepEqual(done.calls, []); assert.deepEqual(runner.snapshot(), before, 'the live copy stays');
+  }
+  for (const step of jobs.members.steps.filter(entry => [LIVE_RECORD, LIVE_COPY, LIVE_WITHDRAW].includes(entry.name))) assert.equal(step['continue-on-error'], true, step.name);
+});
+
+test('live display: a live copy that is no longer its run\'s display index goes; an empty record leaves none', t => {
+  const {runner, made} = liveSetup(t);
+  assert.equal(liveCopy(runner).code, 0);
+  // yesterday: a live copy whose display index is another build now, and one run whose display is gone
+  const older = build({run: YESTERDAY, members: TWO});
+  runner.publish(older, YESTERDAY); runner.put(liveCopyOf(YESTERDAY), build({run: YESTERDAY, members: TWO, salt: 'x'}).files['display-index.json']);
+  runner.put(liveCopyOf(OLDEST), made.files['display-index.json']);
+  const done = liveCopy(runner);
+  assert.equal(done.code, 0, done.log);
+  assert.equal(existsSync(runner.path(liveCopyOf(YESTERDAY))), false); assert.equal(existsSync(runner.path(liveCopyOf(OLDEST))), false);
+  assert.match(done.log, /no longer the run's display index byte for byte/);
+  assert.equal(existsSync(runner.path(liveCopyOf())), true, 'this run\'s copy stays');
   runner.liveRecord([]);
-  const none = liveCopy(runner);
-  assert.equal(none.code, 0); assert.match(none.log, /names no model/); assert.deepEqual(liveOf(runner), []);
+  const none = liveCopy(runner); assert.equal(none.code, 0); assert.match(none.log, /names no model/);
+  assert.equal(existsSync(runner.path(liveCopyOf())), false);
   assert.deepEqual(displayOf(runner).sort(), Object.keys(made.files).sort(), 'the staging display stays');
 });
 
-test('live display: switch off, or a switch it needs off: the copy never runs and both jobs withdraw every live display', t => {
-  for (const [name, value] of [...OFF_VALUES.map(v => ['FUSION_MEMBERS_DISPLAY_LIVE_SERVE', v]), ['FUSION_MEMBERS_LAYER_LIVE_SERVE', '0'], ['FUSION_LEARNED_LIVE_SERVE', ''], ['FUSION_MEMBERS_LAYER_STAGING_SERVE', '0']]) {
+test('live display: any switch it needs off: the copy never runs and both jobs remove every live copy, nothing else', t => {
+  const offs = [...OFF_VALUES.map(v => ['FUSION_MEMBERS_DISPLAY_LIVE_SERVE', v]), ['FUSION_MEMBERS_LAYER_LIVE_SERVE', '0'], ['FUSION_LEARNED_LIVE_SERVE', ''],
+    ['FUSION_MEMBERS_LAYER_STAGING_SERVE', '0'], ['FUSION_MEMBERS_DISPLAY_STAGING_SERVE', '0']];
+  for (const [name, value] of offs) {
     const vars = {...LIVE_ON, [name]: value};
     for (const job of ['members', 'serve']) {
       const runner = new Runner(t), made = build({members: TWO});
-      runner.layer(); runner.publish(made);
-      for (const run of [RUN, YESTERDAY]) for (const file of [...Object.keys(made.files).filter(n => n !== 'display-index.json'), 'live-display-index.json', 'notes.txt']) runner.put(`runs/${run}/members/live-display/${file}`, 'x');
-      const before = outsideLive(runner.snapshot());
-      if (job === 'members') {
-        assert.equal(runner.step('members', LIVE_RECORD, {vars}).ran, name === 'FUSION_MEMBERS_DISPLAY_LIVE_SERVE' || name === 'FUSION_MEMBERS_LAYER_LIVE_SERVE' ? false : true);
-      }
+      runner.layer(); runner.publish(made); runner.publish(made, YESTERDAY);
+      for (const run of [RUN, YESTERDAY]) runner.put(liveCopyOf(run), made.files['display-index.json']);
+      const before = withoutLive(runner.snapshot());
+      if (['FUSION_MEMBERS_DISPLAY_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE'].includes(name)) assert.equal(runner.step('members', LIVE_COPY, {vars}).ran, false);
       const done = runner.step(job, LIVE_WITHDRAW, {vars, steps: {start: {outcome: 'success'}}});
-      assert.equal(done.ran, true, `${job} ${name}=${value}`); assert.equal(done.code, 0, done.log);
-      for (const run of [RUN, YESTERDAY]) assert.deepEqual(liveOf(runner, run), ['notes.txt'], 'display files only, the index first');
-      assert.deepEqual(outsideLive(runner.snapshot()), before);
+      assert.equal(done.ran, true, `${job} ${name}=${JSON.stringify(value)}`); assert.equal(done.code, 0, done.log);
+      for (const run of [RUN, YESTERDAY]) assert.equal(existsSync(runner.path(liveCopyOf(run))), false);
+      assert.deepEqual(runner.snapshot(), before, 'only the live copies go');
     }
   }
-  // all five on: no withdrawal in either job
   const runner = new Runner(t);
-  for (const job of ['members', 'serve']) assert.equal(runner.step(job, LIVE_WITHDRAW, {vars: LIVE_ON, steps: {start: {outcome: 'success'}}}).ran, false);
-  // a listing that fails: a warning, exit 0
-  const failing = runner.step('members', LIVE_WITHDRAW, {vars: {...LIVE_ON, FUSION_MEMBERS_DISPLAY_LIVE_SERVE: ''}, steps: {start: {outcome: 'success'}}, fail: 'lsf --dirs-only'});
-  assert.equal(failing.code, 0); assert.match(failing.log, /::warning::the runs could not be listed/);
-  for (const step of jobs.members.steps.filter(entry => [LIVE_RECORD, LIVE_COPY, LIVE_WITHDRAW].includes(entry.name))) assert.equal(step['continue-on-error'], true, step.name);
+  for (const job of ['members', 'serve']) assert.equal(runner.step(job, LIVE_WITHDRAW, {vars: LIVE_ON, steps: {start: {outcome: 'success'}}}).ran, false, `all six on: no withdrawal in ${job}`);
+  const failing = runner.step('members', LIVE_WITHDRAW, {vars: {...LIVE_ON, FUSION_MEMBERS_DISPLAY_LIVE_SERVE: ''}, steps: {start: {outcome: 'success'}}, fail: 'lsf -R'});
+  assert.equal(failing.code, 0); assert.match(failing.log, /::warning::runs\/ could not be listed/);
 });
