@@ -711,9 +711,11 @@ test('the display steps never fail the job or stop the !cancelled() steps after 
     assert.equal(runner.step('members', LIVE, {steps, success: true}).ran, true);
     assert.equal(runner.step('members', WITHDRAW, {vars, steps, success: true}).ran, true);
   }
-  // the caps: 128 minutes of capped steps inside the job's 130 (2 minutes of margin; the last 7 are the regional watch's)
-  assert.equal(jobs.members['timeout-minutes'], 130);
-  assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 128);
+  // the caps: 138 minutes of capped steps inside the job's 140 (2 minutes of margin; the last 7 are the regional watch's,
+  // 10 the live display's three steps: record 1, copy 5, withdrawal 4)
+  assert.equal(jobs.members['timeout-minutes'], 140);
+  assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 138);
+  assert.deepEqual(jobs.members.steps.filter(step => String(step.name).includes('live display')).map(step => step['timeout-minutes']), [1, 5, 4]);
 });
 
 // The member display on the live site (the atmos live Worker's contract): FUSION_MEMBERS_DISPLAY_LIVE_SERVE on top of the
@@ -819,4 +821,82 @@ test('live display: any switch it needs off: the copy never runs and both jobs r
   for (const job of ['members', 'serve']) assert.equal(runner.step(job, LIVE_WITHDRAW, {vars: LIVE_ON, steps: {start: {outcome: 'success'}}}).ran, false, `all six on: no withdrawal in ${job}`);
   const failing = runner.step('members', LIVE_WITHDRAW, {vars: {...LIVE_ON, FUSION_MEMBERS_DISPLAY_LIVE_SERVE: ''}, steps: {start: {outcome: 'success'}}, fail: 'lsf -R'});
   assert.equal(failing.code, 0); assert.match(failing.log, /::warning::runs\/ could not be listed/);
+});
+
+// The live copy first (atmos docs/FUSION_MEMBERS_DISPLAY.md, "Contract for the live step"): the live Worker keeps a display
+// body up to 48 h while a run's live copy lists it, so deleting the file does not withdraw it. Every step that deletes
+// display files removes that run's live copy first, alone, and deletes no file of the run when it cannot.
+const LAYER_PURGE_OF = {serve: 'Withdraw every members layer from staging (members publish switch off)', members: 'Withdraw every members layer from staging (publish switch off)'};
+const firstFor = (writes, run) => writes.findIndex(line => line.includes(`runs/${run}/`));
+test('the live copy first: each withdrawal removes a run\'s live display copy before any of its display files', t => {
+  const cases = [];
+  for (const job of ['serve', 'members']) {
+    cases.push([job, LAYER_PURGE_OF[job], {...LIVE_ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}, 'members folder']);
+    cases.push([job, PURGE_OF[job], {...LIVE_ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ''}, 'member display']);
+  }
+  cases.push(['members', PURGE_OF.members, LIVE_ON, 'member display', []]);   // switches on, a staging record that names no member
+  for (const [job, name, vars, kept, record] of cases) {
+    const runner = new Runner(t, record ? {record} : {}), made = build({members: TWO}), older = build({run: YESTERDAY, members: TWO});
+    runner.layer(); runner.layer(YESTERDAY); runner.publish(made); runner.publish(older, YESTERDAY);
+    runner.put(liveCopyOf(), made.files['display-index.json']); runner.put(liveCopyOf(YESTERDAY), older.files['display-index.json']);
+    const done = runner.step(job, name, {vars, steps: {start: {outcome: 'success'}}});
+    assert.equal(done.ran, true, `${job}: ${name}`); assert.equal(done.code, 0, done.log);
+    for (const run of [RUN, YESTERDAY]) {
+      const first = firstFor(done.writes, run);
+      assert.equal(done.writes[first], `deletefile ${liveCopyOf(run)}`, `${job}: ${name}: the live copy of ${run} goes first, alone`);
+      assert.equal(existsSync(runner.path(liveCopyOf(run))), false);
+      assert.deepEqual(displayOf(runner, run).filter(file => file in made.files || file in older.files), [], `${job}: ${name}: then the display files of ${run}`);
+    }
+    // a live copy that cannot be removed: that run keeps every display file (and its folder), the others go; never a failure
+    const stuck = new Runner(t, record ? {record} : {});
+    stuck.layer(); stuck.layer(YESTERDAY); stuck.publish(made); stuck.publish(older, YESTERDAY);
+    stuck.put(liveCopyOf(), made.files['display-index.json']); stuck.put(liveCopyOf(YESTERDAY), older.files['display-index.json']);
+    const before = stuck.snapshot(), held = stuck.step(job, name, {vars, steps: {start: {outcome: 'success'}}, fail: `deletefile .*/${RUN}/members/display/live-display-index\\.json`});
+    assert.equal(held.code, 0, held.log);
+    assert.match(held.log, new RegExp(`::warning::the live display index of run ${RUN} could not be removed \\(rclone exit 1\\), so its ${kept} stays this time \\(the live copy goes first\\)`));
+    for (const file of Object.keys(before).filter(file => file.startsWith(`runs/${RUN}/`))) assert.ok(existsSync(stuck.path(file)), `${job}: ${name}: ${file} stays`);
+    assert.equal(held.writes.filter(line => line.includes(`runs/${RUN}/`)).length, 1, 'only the failed removal of the live copy');
+    assert.equal(existsSync(stuck.path(liveCopyOf(YESTERDAY))), false); assert.deepEqual(displayOf(stuck, YESTERDAY).filter(file => file in older.files), []);
+  }
+});
+
+test('the live copy first: the upload removes a live copy of a build whose files it would remove, before them; none it cannot read or remove', t => {
+  const ready = () => {
+    const runner = new Runner(t), first = build({members: TWO, salt: 'first'}), second = build({members: TWO, salt: 'second'}), third = build({members: TWO, salt: 'third'});
+    runner.layer(); runner.publish(first); runner.publish(second);      // the published index is the second build's; the first build's files are left over
+    return {runner, first, second, third};
+  };
+  const upload = (runner, made, options = {}) => {
+    runner.local(made);
+    const check = runner.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
+    assert.equal(check.code, 0, check.log);
+    return runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}, ...options});
+  };
+  const oldFiles = made => Object.keys(made.files).filter(name => name !== 'display-index.json');
+  // a live copy of the first build (neither the new nor the replaced one): it goes before the first build's files
+  { const {runner, first, third} = ready(); runner.put(liveCopyOf(), first.files['display-index.json']);
+    const done = upload(runner, third);
+    assert.equal(done.code, 0, done.log);
+    const copyGone = done.writes.indexOf(`deletefile ${liveCopyOf()}`), fileGone = done.writes.findIndex(line => oldFiles(first).some(name => line.endsWith(`/${name}`)));
+    assert.ok(copyGone >= 0 && fileGone > copyGone, `the live copy goes before the first build's files: ${done.writes.join(' | ')}`);
+    assert.equal(existsSync(runner.path(liveCopyOf())), false); assert.match(done.log, /::notice::removed: the live display index of run 2026121400, which named a build whose files may go now/);
+    for (const name of oldFiles(first)) assert.equal(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), false, name); }
+  // a live copy of the replaced build: it stays, and so do that build's files (the live step rewrites it later)
+  { const {runner, second, third} = ready(); runner.put(liveCopyOf(), second.files['display-index.json']);
+    const done = upload(runner, third);
+    assert.equal(done.code, 0, done.log); assert.ok(!done.writes.includes(`deletefile ${liveCopyOf()}`));
+    assert.deepEqual(readFileSync(runner.path(liveCopyOf())), second.files['display-index.json']);
+    for (const name of oldFiles(second)) assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), name); }
+  // no live copy: as before
+  { const {runner, first, third} = ready(); const done = upload(runner, third);
+    assert.equal(done.code, 0, done.log); for (const name of oldFiles(first)) assert.equal(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), false, name); }
+  // a live copy that cannot be read, or that cannot be removed: no older file goes this time
+  for (const fail of [`cat .*/${RUN}/members/display/live-display-index\\.json`, `deletefile .*/${RUN}/members/display/live-display-index\\.json`]) {
+    const {runner, first, third} = ready(); runner.put(liveCopyOf(), first.files['display-index.json']);
+    const done = upload(runner, third, {fail});
+    assert.equal(done.code, 0, done.log);
+    assert.match(done.log, /::warning::the live display index of run 2026121400 could not be read or removed \(rclone exit 1\); no older display file is removed this time/);
+    for (const name of oldFiles(first)) assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), name);
+    assert.ok(existsSync(runner.path(liveCopyOf())));
+  }
 });

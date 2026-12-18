@@ -768,6 +768,34 @@ test('retention keeps the two newest members folders and the one of the run the 
   }
 });
 
+// The member display's live copy first (atmos docs/FUSION_MEMBERS_DISPLAY.md, "Contract for the live step"): the live Worker
+// keeps a display body up to 48 h while a run's live display copy lists it, so the retention removes that copy, alone,
+// before the run's members folder, and keeps the folder when it cannot.
+test('retention removes a run\'s live display copy before its members folder, and keeps the folder when it cannot', t => {
+  const served = {steps: {served: {outputs: {publish: 'true'}}, todo: {outputs: {layer: 'true'}}, daily: {outcome: 'success'}, fuller: {outputs: {publish: 'true'}}}};
+  const displayCopy = run => `runs/${run}/members/display/live-display-index.json`;
+  const day = (options = {}) => {
+    const store = new Store(t); for (const run of [YESTERDAY, OLD, OLDER]) { store.layers(run); store.put(displayCopy(run), 'a live display copy'); store.put(`runs/${run}/members/display/frame-eu-x-${'a'.repeat(32)}-000.png`, 'frame'); }
+    store.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: YESTERDAY}}));
+    build(store, RUN, {na: 'north america'});
+    const done = store.step('members', SERVE_LAYER, {...served, ...options});
+    assert.equal(done.code, 0, done.log);
+    return {store, done};
+  };
+  const {store, done} = day();
+  for (const run of [OLD, OLDER]) {
+    const first = done.writes.findIndex(line => line.includes(`runs/${run}/`));
+    assert.deepEqual(done.writes.slice(first, first + 2), [`deletefile weatherx:weatherx-data-staging/fusion-learned-staging/v1/${displayCopy(run)}`, `purge weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs/${run}/members`], `run ${run}: the live display copy, then the folder`);
+    assert.deepEqual(store.names(`runs/${run}`), []);
+  }
+  assert.equal(store.get(displayCopy(YESTERDAY)), 'a live display copy', 'the two newest keep theirs');
+  // the copy of one run cannot be removed: that run keeps its whole members folder this time; the other goes
+  const stuck = day({fail: `deletefile .*/${OLDER}/members/display/live-display-index\\.json`});
+  assert.equal(stuck.store.get(displayCopy(OLDER)), 'a live display copy'); assert.ok(stuck.store.names(`runs/${OLDER}/members`).length > 2);
+  assert.deepEqual(stuck.store.names(`runs/${OLD}`), []);
+  assert.match(stuck.done.log, /::warning::the live display index of run 2026120900 could not be removed \(rclone exit 1\), so its members folder stays this time \(the live copy goes first\)\./);
+});
+
 test('the serve job never overwrites or deletes a live copy: its syncs and its tile retention leave members/ alone', t => {
   const store = ready(t), build = md('new tables'); store.step('members', LIVE);
   store.put('live-index.json', {buildId: md('tables'), runs: {ecmwf_ifs: RUN}, tiles: {count: 2}});         // not whole: the put step writes again

@@ -235,8 +235,8 @@ function validateMembersCompleteness(workflow) {
 // layer. The export runs atmos code and holds no key; the check holds no key and runs no atmos code; the upload holds the
 // staging key and runs rclone and jq only. None of them can fail the job or keep the !cancelled() steps after them from
 // running. The samples are removed right after the export in every case, and in the daily step as before when the
-// export will not run. The capped steps sum to 128 minutes inside the job's 130 (a margin of 2; the last 7 are the
-// regional watch's, so the steps before it keep a margin of 9).
+// export will not run. The capped steps sum to 138 minutes inside the job's 140 (a margin of 2; the last 7 are the
+// regional watch's, so the steps before it keep a margin of 9; 10 of them are the live display's three steps).
 // fusion-learned.yml, the member display on the live site (the atmos live Worker's contract): the owner's own switch
 // FUSION_MEMBERS_DISPLAY_LIVE_SERVE on top of FUSION_MEMBERS_LAYER_LIVE_SERVE. No display file is copied; the live copy is
 // runs/<run>/members/display/live-display-index.json, a byte copy of that run's display-index.json, only when every id it
@@ -255,13 +255,13 @@ function validateLiveMemberDisplay(membersJob, serveJob) {
   assert.ok(names.indexOf('name: Upload the member display to staging (display switch only; the approved files, then the index, read back)') < names.indexOf(copy), 'after the staging display upload');
   const [recordStep, copyStep, withdrawStep] = steps.slice(-5, -2);
   const on = "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}\n        continue-on-error: true\n";
-  assert.ok(recordStep.startsWith(`${record}\n${on}        run: |\n          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1\n`), 'the live display record step: gated, never fails the job');
+  assert.ok(recordStep.startsWith(`${record}\n${on}        timeout-minutes: 1\n        run: |\n          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1\n`), 'the live display record step: gated, capped, never fails the job');
   assert.doesNotMatch(recordStep, /secrets\.|RCLONE_|\brclone\b|weatherx:|SERVED_RUNS|LIVE_INDEX|python|data\//, 'the live display record is checked without a key');
   assert.ok(recordStep.includes('\n          record=ops/fusion/members-display-live.v1.json allowed="$RUNNER_TEMP/members-display-live.json"\n'));
   assert.ok(recordStep.includes('\n          git show "HEAD:$record" > "$RUNNER_TEMP/members-display-live.read.json"\n'), 'the record from the checked-out commit');
   assert.ok(recordStep.includes('.target == "live"'));
   assert.equal((recordStep.match(/; exit 1; \}/g) || []).length, 2, 'missing or not a live record: the step fails (continue-on-error)');
-  assert.ok(copyStep.startsWith(`${copy}\n${on}        env:\n`), 'the live display copy: gated on both switches, never fails the job');
+  assert.ok(copyStep.startsWith(`${copy}\n${on}        timeout-minutes: 5\n        env:\n`), 'the live display copy: gated on both switches, capped, never fails the job');
   assert.ok(copyStep.includes('\n        run: |\n          set -f\n          test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1\n          test "$FUSION_MEMBERS_LAYER_LIVE_SERVE" = 1\n'));
   for (const name of LIVE_DISPLAY_SWITCHES.slice(2)) assert.ok(copyStep.includes(`"${name}=$${name}"`), `the copy also asks ${name}`);
   assert.doesNotMatch(copyStep, /python|data\/|\.py\b|::error::|set -x|--s3-no-check-bucket (?:purge|sync|copy|delete|move|moveto)\s|live-display\//, 'rclone and jq only; one name written or removed; nothing copied but the index');
@@ -281,7 +281,7 @@ function validateLiveMemberDisplay(membersJob, serveJob) {
   assert.ok(order.every((i, k) => k === 0 || i > order[k - 1]), `the live display copy is not in its order: ${order}`);
   assert.ok(copyStep.includes('\n            if [[ "$code" =~ ^(0|3|4)$ ]] && cmp -s "$ld/copy.json" "$ld/source.json" && jq -e -s --slurpfile allowed "$allowed" "length == 1 and (.[0] | $within)" "$ld/copy.json" >/dev/null 2>&1; then continue; fi\n'), 'a live copy that is not its run\'s display index byte for byte goes');
   // the withdrawal: in both jobs, with any of the six switches off, never a failure, only live-display-index.json
-  for (const [job, prefix, base, rest] of [[membersJob, "steps.start.outcome == 'success' && ", '$SERVED_RUNS', '        continue-on-error: true\n'], [serveJob, '', '$SERVED/runs', '']]) {
+  for (const [job, prefix, base, rest] of [[membersJob, "steps.start.outcome == 'success' && ", '$SERVED_RUNS', '        continue-on-error: true\n        timeout-minutes: 4\n'], [serveJob, '', '$SERVED/runs', '']]) {
     const step = stepsOf(job).find(text => text.startsWith(withdraw));
     assert.ok(step, 'the live display withdrawal is in both jobs');
     assert.ok(step.includes(`\n        if: \${{ !cancelled() && ${prefix}(${LIVE_DISPLAY_SWITCHES.map(name => `vars.${name} != '1'`).join(' || ')}) }}\n${rest}        env:\n`), 'the withdrawal asks all six switches and never fails the job');
@@ -347,9 +347,9 @@ function validateMemberDisplay(job) {
   const served = steps[names.findIndex(name => name.startsWith("name: Does staging already have this run's layer"))];
   assert.deepEqual(served.match(/^.*display=missing.*$/gm), ['            echo "display=missing" >> "$GITHUB_OUTPUT"'], 'display=missing is written in one place');
   assert.ok(served.indexOf('\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" != 1 ] || [ ! -s "$published" ] ') > served.indexOf('            : > "$published"; echo "has=true"'), 'the display index is read only after the layer index, and only with the switch on');
-  // the caps: 128 minutes of capped steps inside the job's 130
-  assert.match(job, /^    timeout-minutes: 130$/m);
-  assert.equal([...job.matchAll(/^        timeout-minutes: (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 128);
+  // the caps: 138 minutes of capped steps inside the job's 140
+  assert.match(job, /^    timeout-minutes: 140$/m);
+  assert.equal([...job.matchAll(/^        timeout-minutes: (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 138);
   for (const i of [exported, check, upload]) assert.match(steps[i], /^        continue-on-error: true$/m);
 }
 {
@@ -363,7 +363,7 @@ function validateMemberDisplay(job) {
     ['        id: display_upload\n        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == \'1\' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == \'1\' && steps.display_check.outcome == \'success\' }}\n        continue-on-error: true\n', '        id: display_upload\n        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == \'1\' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == \'1\' && steps.display_check.outcome == \'success\' }}\n', /not as pinned: Upload/],
     ['        if: ${{ always() }}\n', '        if: ${{ success() }}\n', /Remove the samples|deepStrictEqual|strictEqual/],
     ['; else rm -rf "$RUNNER_TEMP/members/work"; fi\n', '; fi\n', /DISPLAY|rm -rf|two places/],
-    ['    timeout-minutes: 130\n', '    timeout-minutes: 125\n', /130/],
+    ['    timeout-minutes: 140\n', '    timeout-minutes: 135\n', /140/],
     ['        timeout-minutes: 3\n', '        timeout-minutes: 13\n', /not as pinned: Check/],
     ['          git cat-file blob HEAD:ops', '          cat ops/fusion/members-display-staging.v1.json > /dev/null; git cat-file blob HEAD:ops', /git cat-file|ok/],
     ["          DISPLAY_MISSING: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1' && ", '          DISPLAY_MISSING: ${{ ', /built again for the display only/],
@@ -379,19 +379,83 @@ function validateMemberDisplay(job) {
   const learned = await readWorkflow('fusion-learned.yml');
   const jobOf = (workflow, name) => workflow.split(new RegExp(`^  ${name}:\\n`, 'm'))[1].split(/^  [a-z-]+:\n/m)[0];
   validateLiveMemberDisplay(jobOf(learned, 'members'), jobOf(learned, 'serve'));
-  const copyIf = "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}\n        continue-on-error: true\n        env:\n";
+  const copyIf = "        if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}\n        continue-on-error: true\n        timeout-minutes: 5\n        env:\n";
   for (const [from, to, why] of [
     [copyIf, copyIf.replace("        continue-on-error: true\n", ''), /live display copy/],
     [copyIf, copyIf.replace(" && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1'", ''), /live display copy/],
     ['copyto "$index" "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || code=$?', 'copyto "$index" "$SERVED_RUNS/$RUN_ID/members/live-members-index.json" || code=$?', /live-members-index|no index but its own|order/],
     ['          if ! jq -e --slurpfile allowed "$allowed" "$within" "$index" >/dev/null 2>&1; then\n', '          if false; then\n', /\$within/],
     ["          now=\"$(date -u +%s)\"\n          jq -n -e --arg r \"$RUN_ID\" --argjson now \"$now\" '$now - (\"\\($r[0:4])-\\($r[4:6])-\\($r[6:8])T00:00:00Z\" | fromdateiso8601) <= 172800' >/dev/null || { echo \"::notice::Run $RUN_ID is more than 48 h old; no live display index is written.\"; exit 0; }\n", '', /172800/],
-    ["vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}\n        continue-on-error: true\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}\n        run: |\n          set -f\n          test \"$FUSION_MEMBERS_DISPLAY_LIVE_SERVE\"", "vars.FUSION_MEMBERS_LAYER != '1') }}\n        continue-on-error: true\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}\n        run: |\n          set -f\n          test \"$FUSION_MEMBERS_DISPLAY_LIVE_SERVE\"", /six switches/],
+    ["vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}\n        continue-on-error: true\n        timeout-minutes: 4\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}\n        run: |\n          set -f\n          test \"$FUSION_MEMBERS_DISPLAY_LIVE_SERVE\"", "vars.FUSION_MEMBERS_LAYER != '1') }}\n        continue-on-error: true\n        timeout-minutes: 4\n        env:\n          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}\n          HAVE_STAGING_KEY: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' }}\n        run: |\n          set -f\n          test \"$FUSION_MEMBERS_DISPLAY_LIVE_SERVE\"", /six switches/],
     ['            if [[ "$code" =~ ^(0|3|4)$ ]] && cmp -s "$ld/copy.json" "$ld/source.json" && jq', '            if [[ "$code" =~ ^(0|3|4)$ ]] && jq', /byte for byte/],
   ]) {
     assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from.slice(0, 80)}`);
     const changed = learned.replace(from, () => to);
     assert.throws(() => validateLiveMemberDisplay(jobOf(changed, 'members'), jobOf(changed, 'serve')), why, `fault not caught: ${from.slice(0, 80)}`);
+  }
+}
+// fusion-learned.yml, the live copy first (atmos docs/FUSION_MEMBERS_DISPLAY.md, "Contract for the live step"): the live
+// Worker keeps a display body up to 48 h while a run's live copy lists it, so deleting the file does not withdraw it.
+// Every step that deletes display files removes that run's live-display-index.json first, alone, and deletes no file of
+// the run when that removal fails: the members layer withdrawals and the display withdrawals of both jobs, the members
+// job's retention (in the layer serve step), and the display upload's removal of older files.
+function validateLiveDisplayFirst(membersJob, serveJob) {
+  const stepsOf = job => job.replace(/^\s*#.*\n/gm, '').split(/^    steps:\n/m)[1].split(/^      - /m).slice(1);
+  const removesFiles = /\brclone --s3-no-check-bucket (?:purge "[^"]*\/members"|delete "[^"]*\/members\/display"|deletefile "[^"]*\/members\/display\/\$name")/;
+  const liveFirst = /^( *)(code|lc)=0; (?:timeout -k 10 60 )?rclone --s3-no-check-bucket deletefile "\$(?:SERVED\/runs|SERVED_RUNS)\/\$(run|old)\/members\/display\/live-display-index\.json" 2>\/dev\/null \|\| \2=\$\?$/;
+  const deleting = [[serveJob, 'Withdraw every members layer from staging (members publish switch off)'], [serveJob, 'Withdraw every member display from staging (display switch off)'],
+    [membersJob, 'Withdraw every members layer from staging (publish switch off)'], [membersJob, 'Withdraw every member display from staging (display switch off, or a record that names no member)'],
+    [membersJob, "Serve the members layer to staging (owner's publish switch only)"]];
+  for (const [job, name] of deleting) {
+    const step = stepsOf(job).find(text => text.startsWith(`name: ${name}\n`));
+    assert.ok(step, name);
+    const lines = step.split('\n'), removals = lines.map((line, i) => removesFiles.test(line) ? i : -1).filter(i => i >= 0);
+    assert.ok(removals.length > 0, `${name}: removes display files`);
+    for (const i of removals) {
+      // inside the same loop, before the removal: the live copy's removal, then a stop of this run when it failed
+      const j = lines.slice(0, i).findLastIndex(line => /\blive-display-index\.json\b/.test(line) || /^\s*for \w+ in /.test(line));
+      const first = liveFirst.exec(lines[j] ?? '');
+      assert.ok(first, `${name}: the live copy is not removed first: ${lines[i].trim()}`);
+      const kept = /display"/.test(lines[i]) ? 'member display' : 'members folder', again = first[2] === 'code' ? '; the next serve or members run tries again' : '';
+      assert.equal(lines[j + 1], `${first[1]}if ! [[ "$${first[2]}" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $${first[3]} could not be removed (rclone exit $${first[2]}), so its ${kept} stays this time (the live copy goes first)${again}."; continue; fi`,
+        `${name}: a live copy that is not removed keeps the run's files`);
+    }
+  }
+  // the upload: a live copy of this run that names a build other than the new or the replaced one goes before step (g);
+  // a copy that cannot be read or removed means no file goes
+  const upload = stepsOf(membersJob).find(text => text.startsWith('name: Upload the member display to staging (display switch only; the approved files, then the index, read back)\n'));
+  const at = text => { const i = upload.indexOf(text); assert.ok(i >= 0, `upload: ${text}`); return i; };
+  const order = [at('\n          clear=true; lc=0; lcopy="$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null)" || lc=$?\n'),
+    at('\n          if ! [[ "$lc" =~ ^(0|3|4)$ ]]; then clear=false\n'),
+    at(`\n          elif [ -n "$lcopy" ] && ! jq -e -s --arg b "$build" --arg w "$was" 'length == 1 and (.[0].buildId == $b or ($w != "" and .[0].buildId == $w))' <<<"$lcopy" >/dev/null 2>&1; then\n            lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || lc=$?\n`),
+    at('; else clear=false; fi\n'),
+    at('\n          if [ "$clear" != true ]; then\n            echo "::warning::'),
+    at('\n          elif [ "$code" != 0 ]; then\n            echo "::warning::the display folder of run $RUN_ID could not be listed'),
+    at('rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/$name"')];
+  assert.ok(order.every((i, k) => k === 0 || i > order[k - 1]), `upload: the live copy is not handled before step (g): ${order}`);
+  assert.equal(upload.split('clear=').length - 1, 3, 'upload: clear is set in three places only');
+}
+{
+  const learned = await readWorkflow('fusion-learned.yml');
+  const jobOf = (workflow, name) => workflow.split(new RegExp(`^  ${name}:\\n`, 'm'))[1].split(/^  [a-z-]+:\n/m)[0];
+  validateLiveDisplayFirst(jobOf(learned, 'members'), jobOf(learned, 'serve'));
+  const serveFirst = '            code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?\n';
+  const serveStop = '            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi\n';
+  const servePurge = '            rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true\n';
+  const retainFirst = '              lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$old/members/display/live-display-index.json" 2>/dev/null || lc=$?\n';
+  const displayFirst = '            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?\n';
+  for (const [from, to, why] of [
+    [serveFirst + serveStop, '', /live copy is not removed first/],
+    [serveFirst + serveStop + servePurge, servePurge + serveFirst + serveStop, /live copy is not removed first/],
+    [serveFirst + serveStop, serveFirst + serveStop.replace('; continue; fi', '; fi'), /keeps the run's files/],
+    [retainFirst, '', /live copy is not removed first/],
+    [displayFirst, displayFirst.replace('/live-display-index.json', '/live-members-index.json'), /live copy is not removed first/],
+    ['\n          if [ "$clear" != true ]; then\n', '\n          if false; then\n', /upload/],
+    ['; else clear=false; fi\n', '; fi\n', /upload/],
+  ]) {
+    assert.equal(learned.split(from).length - 1, 1, `fault not applicable: ${from.slice(0, 80)}`);
+    const changed = learned.replace(from, () => to);
+    assert.throws(() => validateLiveDisplayFirst(jobOf(changed, 'members'), jobOf(changed, 'serve')), why, `fault not caught: ${from.slice(0, 80)}`);
   }
 }
 for (const workflowName of workflowNames) {
@@ -550,6 +614,8 @@ for (const workflowName of workflowNames) {
         "            if [ $((SECONDS - began)) -ge 120 ]; then echo \"::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on.\"; break; fi",
         "            code=0; held=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED_RUNS/$run/members/display/\" 2>/dev/null)\" || code=$?",
         "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
+        "            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/display/live-display-index.json\" 2>/dev/null || code=$?",
+        "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again.\"; continue; fi",
         "            code=0",
         "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include /display-index.json || code=$?",
         "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
@@ -565,18 +631,24 @@ for (const workflowName of workflowNames) {
       assert.doesNotMatch(workflow, /secrets\[|toJSON\(secrets\)/);
       // every rclone call of these steps is a read (cat, lsf) or one of these exact writes and removals, in this order;
       // live-index.json is only read; live-members-index.json is written once, from the bytes the step checked
+      // (every removal of display files is preceded by the removal of that run's live display copy, alone: atmos
+      // docs/FUSION_MEMBERS_DISPLAY.md, the live step's contract; validateLiveDisplayFirst pins how)
       const membersWrites = [
+        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
+        'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
         'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
         'if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi',
         'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
+        'lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$old/members/display/live-display-index.json" 2>/dev/null || lc=$?',
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true',
         'rclone --s3-no-check-bucket copyto "$out/$name" "$SERVED_RUNS/$RUN_ID/members/display/$name" || rclone --s3-no-check-bucket copyto "$out/$name" "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::error::$name could not be uploaded; the published display stays as it is."; exit 1; }',
         'rclone --s3-no-check-bucket copyto "$ok/display-index.json" "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::warning::the display index write of run $RUN_ID reported an error; it is read back."',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::error::the display index of run $RUN_ID could not be removed."',
+        'lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || lc=$?',
         'rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/$name" || { echo "::warning::$name could not be removed; a later upload tries again."; continue; }',
         'if rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/live-members-index.json"; then echo "::notice::removed: the live members index of run $run, because $why"; else left="$left $run"; fi',
         "code=0; gone=\"the run had none\"; if grep -qx \"$RUN_ID/members/live-members-index.json\" <<<\"$found\"; then gone=\"the run's earlier one is removed\"; rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/live-members-index.json\" || code=$?; fi",
@@ -590,7 +662,7 @@ for (const workflowName of workflowNames) {
         "timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json\" || echo \"::warning::the live display index of run $RUN_ID could not be removed.\"",
         "if timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/display/live-display-index.json\"; then echo \"::notice::withdrawn: the live display index of run $run\"; else echo \"::warning::the live display index of run $run could not be removed; the next serve or members run tries again.\"; fi"];
       // a step without its comment lines and without the words "(rclone exit $code)" of its messages
-      const commands = step => step.replace(/^\s*#.*\n/gm, '').replaceAll('(rclone exit $code)', '');
+      const commands = step => step.replace(/^\s*#.*\n/gm, '').replace(/\(rclone exit \$(?:code|lc)\)/g, '');
       const membersWritesSeen = [];
       for (const step of membersStagingSteps) for (const [line] of commands(step).matchAll(/^.*\brclone\b.*$/gm)) {
         const calls = [...line.matchAll(/\brclone\s+(?:--[\w-]+(?:=\S+)?\s+)*([a-z]+)/g)].map(match => match[1]);
@@ -657,6 +729,8 @@ for (const workflowName of workflowNames) {
           "          if [ \"$named\" = none ] || [[ \"$named\" =~ ^[0-9]{8}00$ ]]; then",
           "            for old in $(rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED_RUNS/\" | tr -d / | grep -E '^[0-9]{10}$' | sort -r | tail -n +3); do",
           "              if [ \"$old\" = \"$named\" ]; then echo \"kept: the members layer of run $old (the live index names it)\"; continue; fi",
+          "              lc=0; rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$old/members/display/live-display-index.json\" 2>/dev/null || lc=$?",
+          "              if ! [[ \"$lc\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $old could not be removed (rclone exit $lc), so its members folder stays this time (the live copy goes first).\"; continue; fi",
           "              rclone --s3-no-check-bucket purge \"$SERVED_RUNS/$old/members\" 2>/dev/null || true",
           "            done",
           "          else",
@@ -836,7 +910,9 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED/runs/$RUN" --include \'/tile-*.bin.gz\' --checksum --transfers 8',
         'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude \'/runs/**\' --checksum --transfers 8',
         'rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"',
+        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
+        'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"',
@@ -858,7 +934,7 @@ for (const workflowName of workflowNames) {
         writesSeen.push(line.trim());
       }
       assert.deepEqual(writesSeen, stagingWrites, 'each pinned staging write once, in this order');
-      assert.equal(workflow.split(stagingWrites[6]).length - 1, 1, 'live-index.json is written once, in the live step');
+      assert.equal(workflow.split(stagingWrites[8]).length - 1, 1, 'live-index.json is written once, in the live step');
       assert.doesNotMatch(serveJob.split(/^    steps:\n/m)[0], /secrets\./);
       assert.doesNotMatch(serveSteps.slice(1).filter(step => !stagingSteps.includes(step)).join(''), /\$SERVED|weatherx:|secrets\.R2_|RCLONE_CONFIG_WEATHERX_/);
       // the bare root is only ever listed; every removal ends in a 10-digit run folder; the only object names
@@ -920,7 +996,7 @@ for (const workflowName of workflowNames) {
       assert.match(liveStep, /^          ISSUED: \$\{\{ steps\.issued\.outputs\.exists \}\}$/m);
       const liveRun = liveStep.split(/^        run: \|\n/m)[1];
       const at = text => { const i = liveRun.indexOf(text); assert.ok(i >= 0, text); return i; };
-      const liveWrite = at(stagingWrites[6]);
+      const liveWrite = at(stagingWrites[8]);
       for (const check of [
         'test "$ISSUED" = true || { ',                                                              // check 2
         'rclone --s3-no-check-bucket cat "$SERVED/index.json" > "$live/index.json"',                // the staging index, once
@@ -1015,6 +1091,8 @@ for (const workflowName of workflowNames) {
           "          test \"$FUSION_MEMBERS_LAYER_STAGING_SERVE\" != 1",
           "          test \"$SERVED\" = weatherx:weatherx-data-staging/fusion-learned-staging/v1",
           "          for run in $(rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do",
+          "            code=0; rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/display/live-display-index.json\" 2>/dev/null || code=$?",
+          "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the live copy goes first); the next serve or members run tries again.\"; continue; fi",
           "            rclone --s3-no-check-bucket purge \"$SERVED/runs/$run/members\" 2>/dev/null && echo \"withdrawn: members layer of run $run\" || true",
           "          done",],
         "Withdraw every member display from staging (display switch off)": [
@@ -1033,6 +1111,8 @@ for (const workflowName of workflowNames) {
           "            if [ $((SECONDS - began)) -ge 120 ]; then echo \"::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on.\"; break; fi",
           "            code=0; held=\"$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only \"$SERVED/runs/$run/members/display/\" 2>/dev/null)\" || code=$?",
           "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
+          "            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/display/live-display-index.json\" 2>/dev/null || code=$?",
+          "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again.\"; continue; fi",
           "            code=0",
           "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include /display-index.json || code=$?",
           "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",

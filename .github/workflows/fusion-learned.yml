@@ -105,6 +105,10 @@
 # or names an id outside the record, is removed; an empty record removes every one. The steps never fail the job and
 # never touch live-index.json, a live members index, a members index, a layer or a display file. Off (or any switch it
 # needs off): the next serve or members run removes every live-display-index.json (bounded, warnings only).
+# Order (the atmos live step's contract): the live Worker keeps display bodies up to 48 h while a live copy lists them, so
+# every step that deletes display files (both members layer withdrawals, both display withdrawals, the members job's
+# retention, the display upload's removal of older files) removes the run's live-display-index.json first, alone, and
+# keeps that run's files when the copy cannot be removed.
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -820,7 +824,10 @@ jobs:
           test "$(rclone --s3-no-check-bucket cat "$SERVED/index.json" | jq -r .id)" = "$(jq -r .indexId "$RUNNER_TEMP/learned/served.json")"
           echo "::notice::Staging now has the tables of run $(jq -r .run "$RUNNER_TEMP/learned/served.json") ($(jq -r .tiles "$RUNNER_TEMP/learned/served.json") tiles; opened: $(jq -c .opened "$RUNNER_TEMP/learned/served.json"))."
       # Extra models at the pin: with FUSION_MEMBERS_LAYER_STAGING_SERVE off, every members layer leaves staging at
-      # each serve run (so one task=serve withdraws it), whether or not the tables copy changed.
+      # each serve run (so one task=serve withdraws it), whether or not the tables copy changed. The live display copy
+      # of a run goes first, alone, and the folder only after it (atmos docs/FUSION_MEMBERS_DISPLAY.md, the live step's
+      # contract: the live Worker keeps display bodies up to 48 h while a live copy lists them, so a withdrawal removes the
+      # live copy before any file); a copy that cannot be removed keeps its run's folder until the next serve or members run.
       - name: Withdraw every members layer from staging (members publish switch off)
         if: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' }}
         env:
@@ -830,14 +837,18 @@ jobs:
           test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1
           test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1
           for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED/runs/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?
+            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi
             rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
           done
       # The member display (atmos docs/FUSION_MEMBERS_DISPLAY.md): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off, every
       # runs/<run>/members/display/ leaves staging at each serve run. Only below display/, and only names of the display's
-      # own kinds (anchored, not recursive): the index first, then its files. A failed removal is a warning; the next serve
-      # or members run tries again. Bounded in the script (each call 60 s, killed 10 s later if it ignores TERM; no new run started after 120 s, so a run
-      # already started can still take its three calls): this job has no step caps and must
-      # not fail. An empty staging record is withdrawn by the members job, which reads the record.
+      # own kinds (anchored, not recursive): the run's live display copy first (the live step's contract: it goes before
+      # any file, and a run whose copy cannot be removed keeps its files this time), then the index, then its files. A
+      # failed removal is a warning; the next serve or members run tries again. Bounded in the script (each call 60 s,
+      # killed 10 s later if it ignores TERM; no new run started after 120 s, so a run already started can still take its
+      # four calls): this job has no step caps and must not fail. An empty staging record is withdrawn by the members job,
+      # which reads the record.
       - name: Withdraw every member display from staging (display switch off)
         if: ${{ vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' }}
         env:
@@ -854,6 +865,8 @@ jobs:
             if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
             code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED/runs/$run/members/display/" 2>/dev/null)" || code=$?
             if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
+            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?
+            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi
             code=0
             timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?
             timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
@@ -1062,18 +1075,20 @@ jobs:
   # starts. The layer is built on the runner and leaves it only to staging, only with the publish switch on; it
   # never sits in the private store. With the publish switch off, every members folder on staging is removed.
   # The live site has a switch of its own, FUSION_MEMBERS_LAYER_LIVE_SERVE: see the three steps before the regional watch.
-  # The member display on the live site (FUSION_MEMBERS_DISPLAY_LIVE_SERVE) adds three uncapped steps after the live members
-  # steps, bounded in their scripts (each rclone call has its own timeout; no new run is checked after 120 s).
+  # The member display on the live site (FUSION_MEMBERS_DISPLAY_LIVE_SERVE) adds three steps after the live members
+  # steps, bounded in their scripts (each rclone call has its own timeout; no new run is checked after 120 s) and capped
+  # (record 1, copy 5, withdrawal 4); the job's limit grew by those 10 minutes, from 130 to 140.
   # The member display (FUSION_MEMBERS_DISPLAY_STAGING_SERVE, staging only) adds three steps after the layer's serve
-  # step. The capped steps sum to 128 minutes (pull 20, members pull 10, daily 40, store 20, layer serve 10, display
-  # export 8, check 3 and upload 5, live 5, regional watch 2 and 5), inside the job's 130, so the !cancelled() steps at the
-  # end still run. The regional watch comes last of all: whatever it does, everything before it is done.
+  # step. The capped steps sum to 138 minutes (pull 20, members pull 10, daily 40, store 20, layer serve 10, display
+  # export 8, check 3 and upload 5, live 5, live display 1, 5 and 4, regional watch 2 and 5), inside the job's 140, so the
+  # !cancelled() steps at the end still run. The regional watch comes last of all: whatever it does, everything before it
+  # is done.
   members:
     name: extra models at the pin (members layer)
     needs: [run, serve]
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && vars.FUSION_MEMBERS_LAYER == '1' && !cancelled() && (needs.run.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.task == 'members')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    timeout-minutes: 140
     continue-on-error: true
     env:
       FUSION_LEARNED_ACCOUNT_OTHER_BYTES: ${{ vars.FUSION_LEARNED_ACCOUNT_OTHER_BYTES }}
@@ -1120,7 +1135,8 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP"
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
-      # Withdrawal: with the publish switch off, no members folder stays on staging (also done by the serve job).
+      # Withdrawal: with the publish switch off, no members folder stays on staging (also done by the serve job). The live
+      # display copy of a run goes first, alone, and the folder only after it (as in the serve job).
       - name: Withdraw every members layer from staging (publish switch off)
         if: ${{ vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' }}
         env:
@@ -1131,6 +1147,8 @@ jobs:
           if [ "$HAVE_STAGING_KEY" != true ]; then echo "::warning::no staging key: members folders on staging not checked"; exit 0; fi
           test "$SERVED_RUNS" = weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs
           for run in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do
+            code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?
+            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi
             rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true
           done
       - name: Checkout atmos (private, read-only deploy key)
@@ -1155,9 +1173,11 @@ jobs:
       # names no member, which means no model may be shown at all (atmos docs/FUSION_MEMBERS_DISPLAY.md section 1a). It
       # reads the record of the checked-out atmos commit, so it sits after the checkout; it needs the first step's checks.
       # Every runs/<run>/members/display/ goes (also done by the serve job when the switch is off). Only below display/,
-      # only names of the display's own kinds (anchored, not recursive): the index first, then its files. Never a failure
-      # of the job: continue-on-error, a removal that fails is a warning, bounded in the script (each call 60 s, killed 10 s
-      # later if it ignores TERM; no new run started after 120 s, so a run already started can still take its three calls).
+      # only names of the display's own kinds (anchored, not recursive): the run's live display copy first (the live step's
+      # contract; a run whose copy cannot be removed keeps its files this time), then the index, then its files. Never a
+      # failure of the job: continue-on-error, a removal that fails is a warning, bounded in the script (each call 60 s,
+      # killed 10 s later if it ignores TERM; no new run started after 120 s, so a run already started can still take its
+      # four calls).
       - name: Withdraw every member display from staging (display switch off, or a record that names no member)
         if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE == '1') }}
         continue-on-error: true
@@ -1182,6 +1202,8 @@ jobs:
             if [ $((SECONDS - began)) -ge 120 ]; then echo "::warning::the member display withdrawal stopped after 120 s, before run $run; the next serve or members run goes on."; break; fi
             code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$run/members/display/" 2>/dev/null)" || code=$?
             if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
+            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?
+            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi
             code=0
             timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
             timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
@@ -1466,6 +1488,9 @@ jobs:
           if [ "$named" = none ] || [[ "$named" =~ ^[0-9]{8}00$ ]]; then
             for old in $(rclone --s3-no-check-bucket lsf --dirs-only "$SERVED_RUNS/" | tr -d / | grep -E '^[0-9]{10}$' | sort -r | tail -n +3); do
               if [ "$old" = "$named" ]; then echo "kept: the members layer of run $old (the live index names it)"; continue; fi
+              # the run's live display copy first, alone (the live step's contract); one that cannot be removed keeps the folder
+              lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$old/members/display/live-display-index.json" 2>/dev/null || lc=$?
+              if ! [[ "$lc" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $old could not be removed (rclone exit $lc), so its members folder stays this time (the live copy goes first)."; continue; fi
               rclone --s3-no-check-bucket purge "$SERVED_RUNS/$old/members" 2>/dev/null || true
             done
           else
@@ -1675,10 +1700,21 @@ jobs:
             rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/display-index.json" || echo "::error::the display index of run $RUN_ID could not be removed."
             exit 1
           fi
-          # (g) only now: the files that neither index names (nor their manifests), and never one of the replaced build
+          # (g) only now: the files that neither index names (nor their manifests), and never one of the replaced build.
+          # The run's live display copy first (atmos docs/FUSION_MEMBERS_DISPLAY.md, the live step's contract): one that names
+          # a build other than the new or the replaced one goes before any file (the live step below writes the new one when
+          # it may); a copy that cannot be read or removed means no file goes this time.
           cat "$ok/approved.txt" >> "$pub/keep.txt"
+          clear=true; lc=0; lcopy="$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null)" || lc=$?
+          if ! [[ "$lc" =~ ^(0|3|4)$ ]]; then clear=false
+          elif [ -n "$lcopy" ] && ! jq -e -s --arg b "$build" --arg w "$was" 'length == 1 and (.[0].buildId == $b or ($w != "" and .[0].buildId == $w))' <<<"$lcopy" >/dev/null 2>&1; then
+            lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || lc=$?
+            if [[ "$lc" =~ ^(0|3|4)$ ]]; then echo "::notice::removed: the live display index of run $RUN_ID, which named a build whose files may go now (the live step below writes the new one when it may)."; else clear=false; fi
+          fi
           removed=0; code=0; there="$(rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/")" || code=$?
-          if [ "$code" != 0 ]; then
+          if [ "$clear" != true ]; then
+            echo "::warning::the live display index of run $RUN_ID could not be read or removed (rclone exit $lc); no older display file is removed this time (the live copy goes first), a later upload tries again."
+          elif [ "$code" != 0 ]; then
             echo "::warning::the display folder of run $RUN_ID could not be listed (rclone exit $code); no older display file is removed this time."
           else
             for name in $(grep -E '^(series|manifest|mask|frame)-' <<<"$there" || true); do
@@ -1843,6 +1879,7 @@ jobs:
       - name: Check the live display record (live display switch only; no key here)
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
         continue-on-error: true
+        timeout-minutes: 1
         run: |
           test "$FUSION_MEMBERS_DISPLAY_LIVE_SERVE" = 1
           record=ops/fusion/members-display-live.v1.json allowed="$RUNNER_TEMP/members-display-live.json"
@@ -1861,6 +1898,7 @@ jobs:
       - name: Live display index (live display switch only; checks, then a byte copy of the staging display index)
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
         continue-on-error: true
+        timeout-minutes: 5
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -1937,6 +1975,7 @@ jobs:
       - name: Withdraw every live display index (the live display switch or a switch it needs is off)
         if: ${{ !cancelled() && steps.start.outcome == 'success' && (vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_LIVE_SERVE != '1' || vars.FUSION_MEMBERS_DISPLAY_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER_STAGING_SERVE != '1' || vars.FUSION_MEMBERS_LAYER != '1' || vars.FUSION_LEARNED_LIVE_SERVE != '1') }}
         continue-on-error: true
+        timeout-minutes: 4
         env:
           RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
