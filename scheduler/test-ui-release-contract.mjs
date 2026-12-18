@@ -276,6 +276,9 @@ function validateLiveMemberDisplay(membersJob, serveJob) {
   const at = text => { const i = copyStep.indexOf(text); assert.ok(i > 0, text); return i; };
   const order = [at("within='$allowed[0].members != [] and (.members | type == \"array\") and ((.absent // []) | type == \"array\") and ([.members[].id, (.absent // [])[].id] - $allowed[0].members == [])'"),
     at('<= 172800'), at('if ! jq -e --slurpfile allowed "$allowed" "$within" "$index" >/dev/null 2>&1; then'),
+    // (review 2026-12-18 A1) one listing of the run's display folder: no copy of an index whose files are not all there
+    at('held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/")" || code=$?'),
+    at('[.members[] | .series.key, .map.manifest.key, .map.mask.key]'), at('\n          if [ -n "$lacking" ]; then\n'),
     at('rclone --s3-no-check-bucket copyto "$index" "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json"'),
     at('if ! timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null | cmp -s - "$index"; then')];
   assert.ok(order.every((i, k) => k === 0 || i > order[k - 1]), `the live display copy is not in its order: ${order}`);
@@ -419,6 +422,15 @@ function validateLiveDisplayFirst(membersJob, serveJob) {
       const kept = /display"/.test(lines[i]) ? 'member display' : 'members folder', again = first[2] === 'code' ? '; the next serve or members run tries again' : '';
       assert.equal(lines[j + 1], `${first[1]}if ! [[ "$${first[2]}" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $${first[3]} could not be removed (rclone exit $${first[2]}), so its ${kept} stays this time (the live copy goes first)${again}."; continue; fi`,
         `${name}: a live copy that is not removed keeps the run's files`);
+      // a display withdrawal then removes the run's display-index.json, alone, and keeps the run's files when it cannot
+      // (review 2026-12-18 A1: a left-over index naming deleted files would be copied by the live step)
+      if (/display"/.test(lines[i])) {
+        const base = /"\$SERVED\/runs\//.test(lines[j]) ? '$SERVED/runs' : '$SERVED_RUNS';
+        assert.deepEqual(lines.slice(j + 2, j + 4), [
+          `${first[1]}code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "${base}/$run/members/display/display-index.json" 2>/dev/null || code=$?`,
+          `${first[1]}if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the display index of run $run could not be removed (rclone exit $code), so its member display files stay this time (the index goes before them); the next serve or members run tries again."; continue; fi`],
+          `${name}: the index is not removed before the files, or a failed removal does not keep them`);
+      }
     }
   }
   // the upload: a live copy of this run that names a build other than the new or the replaced one goes before step (g);
@@ -449,6 +461,7 @@ function validateLiveDisplayFirst(membersJob, serveJob) {
     [serveFirst + serveStop + servePurge, servePurge + serveFirst + serveStop, /live copy is not removed first/],
     [serveFirst + serveStop, serveFirst + serveStop.replace('; continue; fi', '; fi'), /keeps the run's files/],
     [retainFirst, '', /live copy is not removed first/],
+    ['so its member display files stay this time (the index goes before them); the next serve or members run tries again."; continue; fi\n            code=0\n            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/', 'so its member display files stay this time (the index goes before them); the next serve or members run tries again."; fi\n            code=0\n            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/', /index is not removed before the files/],
     [displayFirst, displayFirst.replace('/live-display-index.json', '/live-members-index.json'), /live copy is not removed first/],
     ['\n          if [ "$clear" != true ]; then\n', '\n          if false; then\n', /upload/],
     ['; else clear=false; fi\n', '; fi\n', /upload/],
@@ -557,7 +570,7 @@ for (const workflowName of workflowNames) {
       assert.ok(membersStagingSteps[1].includes(`\n        run: |\n          set -f\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1 ]; then\n            test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n`));
       assert.ok(membersStagingSteps[1].includes("\n            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0\n"));
       assert.ok(membersJob.indexOf('\n      - name: Verify a clean atmos checkout that carries the members job\n') < membersJob.indexOf('\n      - name: Withdraw every member display from staging ('), 'it reads the checked-out record');
-      assert.equal(membersJob.split('--include /display-index.json').length - 1, 1, 'one purge (every run), nothing else removes a whole display');
+      assert.equal(membersJob.split('deletefile "$SERVED_RUNS/$run/members/display/display-index.json"').length - 1, 1, 'one purge (every run), nothing else removes a whole display');
       assert.ok(membersStagingSteps[1].includes('\n        continue-on-error: true\n'), 'the withdrawal never costs the ingest');
       assert.match(membersStagingSteps[2], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
       assert.match(membersStagingSteps[3], /^        if: \$\{\{ steps\.served\.outputs\.publish == 'true' && /m);
@@ -616,8 +629,9 @@ for (const workflowName of workflowNames) {
         "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
         "            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/display/live-display-index.json\" 2>/dev/null || code=$?",
         "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again.\"; continue; fi",
+        "            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/display/display-index.json\" 2>/dev/null || code=$?",
+        "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the display index of run $run could not be removed (rclone exit $code), so its member display files stay this time (the index goes before them); the next serve or members run tries again.\"; continue; fi",
         "            code=0",
-        "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include /display-index.json || code=$?",
         "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED_RUNS/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
         "            if [ \"$code\" = 0 ]; then echo \"withdrawn: member display of run $run\"; else echo \"::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again.\"; fi",
         "          done"];
@@ -637,7 +651,7 @@ for (const workflowName of workflowNames) {
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
-        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?',
+        'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/display-index.json" 2>/dev/null || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
         'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
@@ -658,6 +672,7 @@ for (const workflowName of workflowNames) {
         // the member display on the live site: runs/<run>/members/display/live-display-index.json only (a byte copy, read back)
         "if timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/display/live-display-index.json\"; then echo \"::notice::removed: the live display index of run $run, because $why\"; else left=\"$left $run\"; fi",
         "code=0; gone=\"the run had none\"; if grep -qx \"$RUN_ID/members/display/live-display-index.json\" <<<\"$found\"; then gone=\"the run's earlier one is removed\"; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json\" || code=$?; fi",
+        "code=0; gone=\"the run had none\"; if grep -qx \"$RUN_ID/members/display/live-display-index.json\" <<<\"$found\"; then gone=\"the run's earlier one is removed\"; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json\" || code=$?; fi",  // (3b) files the index names are missing
         "code=0; timeout -k 10 60 rclone --s3-no-check-bucket copyto \"$index\" \"$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json\" || code=$?",
         "timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json\" || echo \"::warning::the live display index of run $RUN_ID could not be removed.\"",
         "if timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$run/members/display/live-display-index.json\"; then echo \"::notice::withdrawn: the live display index of run $run\"; else echo \"::warning::the live display index of run $run could not be removed; the next serve or members run tries again.\"; fi"];
@@ -913,7 +928,7 @@ for (const workflowName of workflowNames) {
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
-        'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?',
+        'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/display-index.json" 2>/dev/null || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
         'rclone --s3-no-check-bucket copyto "$made" "$SERVED/live-index.json"',
         'rclone --s3-no-check-bucket deletefile "$SERVED/live-index.json"',
@@ -943,7 +958,7 @@ for (const workflowName of workflowNames) {
         assert.ok(line.trim() === 'test "$SERVED" = weatherx:weatherx-data-staging/fusion-learned-staging/v1' || line.trim() === stagingWrites[1] || /\brclone --s3-no-check-bucket lsf --files-only --include \/(?:live-)?index\.json (?:--include \/live-index\.json )?"\$SERVED\/"\)"$/.test(line), line);
       }
       for (const [, target] of serveJob.matchAll(/\b(?:purge|delete|deletefile|rmdirs?)\s+(?:--[\w-]+\s+)*("[^"]*")/g)) {
-        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|runs\/\$run\/members\/display(?:\/live-display-index\.json)?|runs\/\$run\/members\/live-members-index\.json|live-index\.json)"$/, target);
+        assert.match(target, /^"\$SERVED\/(?:runs\/\$(?:run|old)(?:\/members)?|runs\/\$run\/members\/display(?:\/(?:live-)?display-index\.json)?|runs\/\$run\/members\/live-members-index\.json|live-index\.json)"$/, target);
       }
       assert.deepEqual([...new Set([...serveJob.matchAll(/"\$SERVED\/(?!runs\/)([^"$]+)"/g)].map(match => match[1]))].sort(),
         ['index.json', 'live-index.json']);
@@ -1113,8 +1128,9 @@ for (const workflowName of workflowNames) {
           "            if [ \"$code\" = 3 ] || { [ \"$code\" = 0 ] && [ -z \"$held\" ]; }; then continue; fi",
           "            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/display/live-display-index.json\" 2>/dev/null || code=$?",
           "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again.\"; continue; fi",
+          "            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/display/display-index.json\" 2>/dev/null || code=$?",
+          "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the display index of run $run could not be removed (rclone exit $code), so its member display files stay this time (the index goes before them); the next serve or members run tries again.\"; continue; fi",
           "            code=0",
-          "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include /display-index.json || code=$?",
           "            timeout -k 10 60 rclone --s3-no-check-bucket delete \"$SERVED/runs/$run/members/display\" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?",
           "            if [ \"$code\" = 0 ]; then echo \"withdrawn: member display of run $run\"; else echo \"::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again.\"; fi",
           "          done",],

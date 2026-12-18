@@ -108,7 +108,9 @@
 # Order (the atmos live step's contract): the live Worker keeps display bodies up to 48 h while a live copy lists them, so
 # every step that deletes display files (both members layer withdrawals, both display withdrawals, the members job's
 # retention, the display upload's removal of older files) removes the run's live-display-index.json first, alone, and
-# keeps that run's files when the copy cannot be removed.
+# keeps that run's files when the copy cannot be removed; both display withdrawals then remove the run's display-index.json
+# and keep its files when that fails. The live copy step also lists the run's display folder once and writes no copy (and
+# removes the run's copy) unless every series, manifest and mask the index names is there.
 name: fusion learned
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
@@ -844,7 +846,8 @@ jobs:
       # The member display (atmos docs/FUSION_MEMBERS_DISPLAY.md): with FUSION_MEMBERS_DISPLAY_STAGING_SERVE off, every
       # runs/<run>/members/display/ leaves staging at each serve run. Only below display/, and only names of the display's
       # own kinds (anchored, not recursive): the run's live display copy first (the live step's contract: it goes before
-      # any file, and a run whose copy cannot be removed keeps its files this time), then the index, then its files. A
+      # any file, and a run whose copy cannot be removed keeps its files this time), then the index (a run whose index
+      # cannot be removed keeps its files this time, so no live copy can name files that are gone), then its files. A
       # failed removal is a warning; the next serve or members run tries again. Bounded in the script (each call 60 s,
       # killed 10 s later if it ignores TERM; no new run started after 120 s, so a run already started can still take its
       # four calls): this job has no step caps and must not fail. An empty staging record is withdrawn by the members job,
@@ -867,8 +870,9 @@ jobs:
             if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
             code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?
             if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi
+            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/display-index.json" 2>/dev/null || code=$?
+            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the display index of run $run could not be removed (rclone exit $code), so its member display files stay this time (the index goes before them); the next serve or members run tries again."; continue; fi
             code=0
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include /display-index.json || code=$?
             timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
             if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
           done
@@ -1174,8 +1178,9 @@ jobs:
       # reads the record of the checked-out atmos commit, so it sits after the checkout; it needs the first step's checks.
       # Every runs/<run>/members/display/ goes (also done by the serve job when the switch is off). Only below display/,
       # only names of the display's own kinds (anchored, not recursive): the run's live display copy first (the live step's
-      # contract; a run whose copy cannot be removed keeps its files this time), then the index, then its files. Never a
-      # failure of the job: continue-on-error, a removal that fails is a warning, bounded in the script (each call 60 s,
+      # contract; a run whose copy cannot be removed keeps its files this time), then the index (likewise: a run whose
+      # index cannot be removed keeps its files, so the live step cannot copy an index whose files are gone), then its
+      # files. Never a failure of the job: continue-on-error, a removal that fails is a warning, bounded in the script (each call 60 s,
       # killed 10 s later if it ignores TERM; no new run started after 120 s, so a run already started can still take its
       # four calls).
       - name: Withdraw every member display from staging (display switch off, or a record that names no member)
@@ -1204,8 +1209,9 @@ jobs:
             if [ "$code" = 3 ] || { [ "$code" = 0 ] && [ -z "$held" ]; }; then continue; fi
             code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?
             if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $run could not be removed (rclone exit $code), so its member display stays this time (the live copy goes first); the next serve or members run tries again."; continue; fi
+            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/display-index.json" 2>/dev/null || code=$?
+            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the display index of run $run could not be removed (rclone exit $code), so its member display files stay this time (the index goes before them); the next serve or members run tries again."; continue; fi
             code=0
-            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include /display-index.json || code=$?
             timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include '/series-*.bin' --include '/manifest-*.json' --include '/mask-*.png' --include '/frame-*.png' || code=$?
             if [ "$code" = 0 ]; then echo "withdrawn: member display of run $run"; else echo "::warning::the member display of run $run was not withdrawn whole (rclone exit $code); the next serve or members run tries again."; fi
           done
@@ -1893,8 +1899,9 @@ jobs:
       # that run's display-index.json and name only ids the record names; any other goes now (all of them while the
       # record names none). (1) live-index.json must name this run, at most 48 h old. (2) This run's display-index.json
       # as published: one display index of this run. (3) The keyless name check: every id of its members and absent
-      # entries is in the record, else the run's live copy goes. (4) The byte copy, then its read-back; a copy that
-      # differs is removed again. Bounded: every rclone call has its own timeout, and no new run is checked after 120 s.
+      # entries is in the record, else the run's live copy goes. (3b) One listing of the run's display folder: every
+      # series, manifest and mask the index names is there, else the run's live copy goes. (4) The byte copy, then its
+      # read-back; a copy that differs is removed again. Bounded: every rclone call has its own timeout, and no new run is checked after 120 s.
       - name: Live display index (live display switch only; checks, then a byte copy of the staging display index)
         if: ${{ !cancelled() && vars.FUSION_MEMBERS_DISPLAY_LIVE_SERVE == '1' && vars.FUSION_MEMBERS_LAYER_LIVE_SERVE == '1' }}
         continue-on-error: true
@@ -1958,6 +1965,16 @@ jobs:
             code=0; gone="the run had none"; if grep -qx "$RUN_ID/members/display/live-display-index.json" <<<"$found"; then gone="the run's earlier one is removed"; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || code=$?; fi
             [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::warning::the display index of run $RUN_ID names a model the live display record does not, and the run's live display index could not be removed (rclone exit $code)."; exit 1; }
             echo "::notice::The display index of run $RUN_ID names a model the live display record does not (${outside:-an entry without an id}), so no live display index is written for it and $gone."; exit 0
+          fi
+          # 3b. Every file the index names (series, manifest and mask of each member) is in the run's display folder (one
+          # listing): an index whose files are gone (a partial withdrawal) gets no live copy, and the run's copy goes.
+          code=0; held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/")" || code=$?
+          [[ "$code" =~ ^(0|3)$ ]] || { echo "::warning::the display folder of run $RUN_ID could not be listed (rclone exit $code); no live display index is written."; exit 1; }
+          lacking="$(jq -r --arg held "$held" '($held | split("\n")) as $h | [.members[] | .series.key, .map.manifest.key, .map.mask.key] | map(select(. as $k | (type != "string") or ($h | any(. == $k) | not))) | map(tostring) | unique | join(" ")' "$index" 2>/dev/null)" || lacking="(the index could not be read)"
+          if [ -n "$lacking" ]; then
+            code=0; gone="the run had none"; if grep -qx "$RUN_ID/members/display/live-display-index.json" <<<"$found"; then gone="the run's earlier one is removed"; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" || code=$?; fi
+            [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::warning::the display index of run $RUN_ID names files that are not on staging, and the run's live display index could not be removed (rclone exit $code)."; exit 1; }
+            echo "::warning::the display index of run $RUN_ID names files that are not on staging ($lacking), so no live display index is written for it and $gone."; exit 0
           fi
           # 4. The copy: the bytes checked above, then the read-back. A copy that does not read back the same is removed again.
           if timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null | cmp -s - "$index"; then
