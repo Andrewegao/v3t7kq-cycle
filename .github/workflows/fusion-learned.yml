@@ -74,7 +74,9 @@
 # only while that object exists; without it the live card shows the learned value alone. With any of these four
 # switches off, every serve run and every members run removes those copies from every run folder. The copies share the
 # run folders with staging (accepted for now): FUSION_MEMBERS_LAYER_STAGING_SERVE off takes the extra models off the
-# live site too, and on again with this switch still '1' it puts the next build on the live site.
+# live site too, and on again with this switch still '1' it puts the next build on the live site. A members index with
+# rh entries (schema version 2) goes live with its temperature entries alone, as the schema version 1 index atmos
+# writes for them; no rh entry or rh layer is named in the live copy.
 #
 # Regional models on their own, for the staging site only (atmos docs/FUSION_MEMBERS_DISPLAY.md, the "member
 # display"): a switch of its own, FUSION_MEMBERS_DISPLAY_STAGING_SERVE (unset: off). Only with it exactly '1' and
@@ -1727,6 +1729,23 @@ jobs:
           test "$code" = 0 || { echo "::error::the staging members index could not be read (rclone exit $code); no live members index is written."; exit 1; }
           test "$(wc -c < "$live/members-index.json")" -le 8192 || { echo "::error::the staging members index is over the 8192 bytes the live Worker serves; no live members index is written."; exit 1; }
           jq -e -s 'length == 1' "$live/members-index.json" >/dev/null 2>&1 || { echo "::error::the staging members index is not exactly one JSON document; no live members index is written."; exit 1; }
+          #    An index with entries of another element (atmos docs/FUSION_MEMBERS_LAYER.md, "Format v2: element":
+          #    `<region>-rh`, an `element` other than temperature_2m, schema version 2) keeps its temperature entries alone:
+          #    the live card reads schema version 1 only and the live Worker serves no rh layer. That is the index atmos
+          #    writes for those entries: schema version 1, the index build id over the entries left, every other byte as
+          #    read. jq writes it (indent 1, ASCII only, as atmos does), so jq must first give the staging bytes back
+          #    unchanged. The layers of the entries left out are left out of check 3. An index without such an entry is
+          #    copied byte for byte, as before.
+          dropped="" what="a byte copy of the staging members index"
+          if jq -e '.kind == "weatherx-fusion-members-index" and (.schemaVersion == 1 or .schemaVersion == 2) and (.regions | type == "object") and any(.regions[]; type == "object" and has("element") and .element != "temperature_2m")' "$live/members-index.json" >/dev/null; then
+            jq --indent 1 --ascii-output . "$live/members-index.json" | cmp -s - "$live/members-index.json" || { echo "::error::the staging members index has entries of another element, and jq does not write it back byte for byte, so its temperature entries alone cannot be written in the form atmos writes; no live members index is written."; exit 1; }
+            dropped="$(jq -r '.regions | to_entries[] | select(.value | type == "object" and has("element") and .element != "temperature_2m") | .key' "$live/members-index.json")"
+            echo "::notice::The staging members index of run $RUN_ID also lists $(jq -c '[.regions | to_entries[] | select(.value | type == "object" and has("element") and .element != "temperature_2m") | .key]' "$live/members-index.json") (another element); the live copy holds its temperature entries alone, as schema version 1."
+            jq --indent 1 --ascii-output '.schemaVersion = 1 | .regions |= with_entries(select(.value | type != "object" or (has("element") | not) or .element == "temperature_2m"))' "$live/members-index.json" > "$live/temperature.json"
+            bid="$(jq -r '.regions | keys[] as $r | "\($r):\(.[$r] | objects | .buildId)"' "$live/temperature.json" | sha256sum | cut -c1-32)"
+            jq --indent 1 --ascii-output --arg bid "$bid" '.buildId = $bid' "$live/temperature.json" > "$live/members-index.json"
+            what="the temperature entries alone of the staging members index, as schema version 1"
+          fi
           jq -e '.schemaVersion == 1 and .kind == "weatherx-fusion-members-index"' "$live/members-index.json" >/dev/null || { echo "::error::the staging members index is not a members index of schema version 1; no live members index is written."; exit 1; }
           test "$(jq -r .runId "$live/members-index.json")" = "$RUN_ID" || { echo "::error::the staging members index does not name run $RUN_ID; no live members index is written."; exit 1; }
           jq -e '(.regions | length) > 0 and (.regions | to_entries | all((.key | test("\\A[a-z0-9]{1,8}\\z")) and .value.key == "layer-\(.key).bin" and (.value.buildId | tostring | test("\\A[0-9a-f]{32}\\z"))))' "$live/members-index.json" >/dev/null || { echo "::error::the staging members index lists no region, or a layer without its own name or build id; no live members index is written."; exit 1; }
@@ -1737,10 +1756,12 @@ jobs:
             [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::error::the staging members index of run $RUN_ID names a model the live record does not allow, and the run's live members index could not be removed (rclone exit $code)."; exit 1; }
             echo "::error::the staging members index of run $RUN_ID names a model the live record does not allow (${outside:-a region without a list of models}), so no live members index is written for it and $gone."; exit 1
           fi
-          # 3. The layers beside it are exactly the listed ones, each with the listed size. Each header (its first 80 bytes)
-          #    opens as a version 1 layer with 80 header bytes, of this region and this run, and carries the listed build.
+          # 3. The layers beside it are exactly the listed ones (those of the entries left out above aside), each with the
+          #    listed size. Each header (its first 80 bytes) opens as a version 1 layer with 80 header bytes, of this region
+          #    and this run, and carries the listed build.
           want="$(jq -r '.regions[] | "\(.bytes);\(.key)"' "$live/members-index.json" | sort)"
           have="$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/" | sort)"
+          if [ -n "$dropped" ]; then have="$(GONE="$dropped" awk -F';' 'BEGIN { n = split(ENVIRON["GONE"], gone, "\n"); for (i = 1; i <= n; i++) skip["layer-" gone[i] ".bin"] } !($2 in skip)' <<<"$have")"; fi
           test "$have" = "$want" || { echo "::error::the layers of run $RUN_ID (bytes;name: $(tr '\n' ' ' <<<"$have")) are not the index's ($(tr '\n' ' ' <<<"$want")); no live members index is written."; exit 1; }
           for region in $(jq -r '.regions | keys[]' "$live/members-index.json"); do
             rclone --s3-no-check-bucket cat --count 80 "$SERVED_RUNS/$RUN_ID/members/layer-$region.bin" > "$live/header.bin"
@@ -1764,7 +1785,7 @@ jobs:
             rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/live-members-index.json"
             exit 1
           fi
-          echo "::notice::The live site can now read the extra models of run $RUN_ID (a byte copy of the staging members index, sha256 $(sha256sum "$live/members-index.json" | cut -c1-64))."
+          echo "::notice::The live site can now read the extra models of run $RUN_ID ($what, sha256 $(sha256sum "$live/members-index.json" | cut -c1-64))."
       # Withdrawal (also done by the serve job): at the end, so that a listing that fails here never costs the day's
       # ingest, and after the step above, so that a copy never outlives a switch it needs. Newest run first; a copy that
       # cannot be deleted is named, the others still go, and the step fails at the end.
