@@ -277,11 +277,13 @@ function validateLiveMemberDisplay(membersJob, serveJob) {
   const order = [at("within='$allowed[0].members != [] and (.members | type == \"array\") and ((.absent // []) | type == \"array\") and ([.members[].id, (.absent // [])[].id] - $allowed[0].members == [])'"),
     at('<= 172800'), at('if ! jq -e --slurpfile allowed "$allowed" "$within" "$index" >/dev/null 2>&1; then'),
     // (review 2026-12-18 A1) one listing of the run's display folder: no copy of an index whose files are not all there
-    at('held="$(timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/")" || code=$?'),
-    at('[.members[] | .series.key, .map.manifest.key, .map.mask.key]'), at('\n          if [ -n "$lacking" ]; then\n'),
+    // (review 2026-12-18 N2) the listing goes to a file and jq reads it with --rawfile: no argument limit applies
+    at('code=0; timeout -k 10 60 rclone --s3-no-check-bucket lsf --files-only "$SERVED_RUNS/$RUN_ID/members/display/" > "$ld/held.txt" || code=$?'),
+    at('lacking="$(jq -r --rawfile held "$ld/held.txt" \'($held | split("\\n")) as $h | [.members[] | .series.key, .map.manifest.key, .map.mask.key]'), at('\n          if [ -n "$lacking" ]; then\n'),
     at('rclone --s3-no-check-bucket copyto "$index" "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json"'),
     at('if ! timeout -k 10 60 rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/display/live-display-index.json" 2>/dev/null | cmp -s - "$index"; then')];
   assert.ok(order.every((i, k) => k === 0 || i > order[k - 1]), `the live display copy is not in its order: ${order}`);
+  assert.doesNotMatch(copyStep, /--arg held\b|held="\$\(/, 'the folder listing is never one argument');
   assert.ok(copyStep.includes('\n            if [[ "$code" =~ ^(0|3|4)$ ]] && cmp -s "$ld/copy.json" "$ld/source.json" && jq -e -s --slurpfile allowed "$allowed" "length == 1 and (.[0] | $within)" "$ld/copy.json" >/dev/null 2>&1; then continue; fi\n'), 'a live copy that is not its run\'s display index byte for byte goes');
   // the withdrawal: in both jobs, with any of the six switches off, never a failure, only live-display-index.json
   for (const [job, prefix, base, rest] of [[membersJob, "steps.start.outcome == 'success' && ", '$SERVED_RUNS', '        continue-on-error: true\n        timeout-minutes: 4\n'], [serveJob, '', '$SERVED/runs', '']]) {
@@ -422,14 +424,16 @@ function validateLiveDisplayFirst(membersJob, serveJob) {
       const kept = /display"/.test(lines[i]) ? 'member display' : 'members folder', again = first[2] === 'code' ? '; the next serve or members run tries again' : '';
       assert.equal(lines[j + 1], `${first[1]}if ! [[ "$${first[2]}" =~ ^(0|3|4)$ ]]; then echo "::warning::the live display index of run $${first[3]} could not be removed (rclone exit $${first[2]}), so its ${kept} stays this time (the live copy goes first)${again}."; continue; fi`,
         `${name}: a live copy that is not removed keeps the run's files`);
-      // a display withdrawal then removes the run's display-index.json, alone, and keeps the run's files when it cannot
-      // (review 2026-12-18 A1: a left-over index naming deleted files would be copied by the live step)
-      if (/display"/.test(lines[i])) {
-        const base = /"\$SERVED\/runs\//.test(lines[j]) ? '$SERVED/runs' : '$SERVED_RUNS';
+      // a display withdrawal, and a members layer withdrawal before its purge, then removes the run's display-index.json,
+      // alone, and keeps the run's files when it cannot (review 2026-12-18 A1 and N1: a left-over index naming deleted
+      // files, or frames a partial purge removed, would be copied by the live step)
+      if (first[2] === 'code') {
+        const base = /"\$SERVED\/runs\//.test(lines[j]) ? '$SERVED/runs' : '$SERVED_RUNS', display = /display"/.test(lines[i]);
         assert.deepEqual(lines.slice(j + 2, j + 4), [
-          `${first[1]}code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "${base}/$run/members/display/display-index.json" 2>/dev/null || code=$?`,
-          `${first[1]}if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the display index of run $run could not be removed (rclone exit $code), so its member display files stay this time (the index goes before them); the next serve or members run tries again."; continue; fi`],
+          `${first[1]}code=0; ${display ? 'timeout -k 10 60 ' : ''}rclone --s3-no-check-bucket deletefile "${base}/$run/members/display/display-index.json" 2>/dev/null || code=$?`,
+          `${first[1]}if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the display index of run $run could not be removed (rclone exit $code), so its ${display ? 'member display files stay this time (the index goes before them)' : 'members folder stays this time (the index goes before the folder)'}; the next serve or members run tries again."; continue; fi`],
           `${name}: the index is not removed before the files, or a failed removal does not keep them`);
+        assert.equal(i, j + (display ? 5 : 4), `${name}: the files go right after the index`);
       }
     }
   }
@@ -456,13 +460,19 @@ function validateLiveDisplayFirst(membersJob, serveJob) {
   const servePurge = '            rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true\n';
   const retainFirst = '              lc=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$old/members/display/live-display-index.json" 2>/dev/null || lc=$?\n';
   const displayFirst = '            code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?\n';
+  const layerStop = '            if ! [[ "$code" =~ ^(0|3|4)$ ]]; then echo "::warning::the display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the index goes before the folder); the next serve or members run tries again."; continue; fi\n';
+  const serveLayerIndex = '            code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/display-index.json" 2>/dev/null || code=$?\n', serveLayerStop = layerStop;
+  const membersLayerStop = '            code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/display-index.json" 2>/dev/null || code=$?\n' + layerStop;
   for (const [from, to, why] of [
     [serveFirst + serveStop, '', /live copy is not removed first/],
-    [serveFirst + serveStop + servePurge, servePurge + serveFirst + serveStop, /live copy is not removed first/],
+    [serveFirst + serveStop + serveLayerIndex + serveLayerStop + servePurge, servePurge + serveFirst + serveStop + serveLayerIndex + serveLayerStop, /live copy is not removed first/],
     [serveFirst + serveStop, serveFirst + serveStop.replace('; continue; fi', '; fi'), /keeps the run's files/],
     [retainFirst, '', /live copy is not removed first/],
     ['so its member display files stay this time (the index goes before them); the next serve or members run tries again."; continue; fi\n            code=0\n            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/', 'so its member display files stay this time (the index goes before them); the next serve or members run tries again."; fi\n            code=0\n            timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED/runs/', /index is not removed before the files/],
     [displayFirst, displayFirst.replace('/live-display-index.json', '/live-members-index.json'), /live copy is not removed first/],
+    [serveLayerIndex + serveLayerStop, '', /index is not removed before the files/],
+    [serveLayerIndex + serveLayerStop + servePurge, servePurge + serveLayerIndex + serveLayerStop, /index is not removed before the files/],
+    [membersLayerStop, membersLayerStop.replace('; continue; fi', '; fi'), /index is not removed before the files/],
     ['\n          if [ "$clear" != true ]; then\n', '\n          if false; then\n', /upload/],
     ['; else clear=false; fi\n', '; fi\n', /upload/],
   ]) {
@@ -570,7 +580,7 @@ for (const workflowName of workflowNames) {
       assert.ok(membersStagingSteps[1].includes(`\n        run: |\n          set -f\n          if [ "$FUSION_MEMBERS_DISPLAY_STAGING_SERVE" = 1 ]; then\n            test "$FUSION_MEMBERS_LAYER_STAGING_SERVE" = 1\n`));
       assert.ok(membersStagingSteps[1].includes("\n            jq -e '.members == []' ops/fusion/members-display-staging.v1.json >/dev/null || exit 0\n"));
       assert.ok(membersJob.indexOf('\n      - name: Verify a clean atmos checkout that carries the members job\n') < membersJob.indexOf('\n      - name: Withdraw every member display from staging ('), 'it reads the checked-out record');
-      assert.equal(membersJob.split('deletefile "$SERVED_RUNS/$run/members/display/display-index.json"').length - 1, 1, 'one purge (every run), nothing else removes a whole display');
+      assert.equal(membersJob.split('deletefile "$SERVED_RUNS/$run/members/display/display-index.json"').length - 1, 2, 'the display and the layer withdrawals (every run); nothing else removes a whole display');
       assert.ok(membersStagingSteps[1].includes('\n        continue-on-error: true\n'), 'the withdrawal never costs the ingest');
       assert.match(membersStagingSteps[2], /^          if \[ "\$FUSION_MEMBERS_LAYER_STAGING_SERVE" != 1 \]; then echo "publish=false" >> "\$GITHUB_OUTPUT"; echo "has=false" >> "\$GITHUB_OUTPUT"; exit 0; fi$/m);
       assert.match(membersStagingSteps[3], /^        if: \$\{\{ steps\.served\.outputs\.publish == 'true' && /m);
@@ -649,6 +659,7 @@ for (const workflowName of workflowNames) {
       // docs/FUSION_MEMBERS_DISPLAY.md, the live step's contract; validateLiveDisplayFirst pins how)
       const membersWrites = [
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
+        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/display-index.json" 2>/dev/null || code=$?',  // (review 2026-12-18 N1) the index before the purge
         'rclone --s3-no-check-bucket purge "$SERVED_RUNS/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/display-index.json" 2>/dev/null || code=$?',
@@ -926,6 +937,7 @@ for (const workflowName of workflowNames) {
         'rclone --s3-no-check-bucket sync "$RUNNER_TEMP/learned/served" "$SERVED" --exclude index.json --exclude /live-index.json --exclude \'/runs/**\' --checksum --transfers 8',
         'rclone --s3-no-check-bucket copyto "$RUNNER_TEMP/learned/served/index.json" "$SERVED/index.json"',
         'code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
+        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/display-index.json" 2>/dev/null || code=$?',  // (review 2026-12-18 N1) the index before the purge
         'rclone --s3-no-check-bucket purge "$SERVED/runs/$run/members" 2>/dev/null && echo "withdrawn: members layer of run $run" || true',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED/runs/$run/members/display/display-index.json" 2>/dev/null || code=$?',
@@ -949,7 +961,7 @@ for (const workflowName of workflowNames) {
         writesSeen.push(line.trim());
       }
       assert.deepEqual(writesSeen, stagingWrites, 'each pinned staging write once, in this order');
-      assert.equal(workflow.split(stagingWrites[8]).length - 1, 1, 'live-index.json is written once, in the live step');
+      assert.equal(workflow.split(stagingWrites[9]).length - 1, 1, 'live-index.json is written once, in the live step');
       assert.doesNotMatch(serveJob.split(/^    steps:\n/m)[0], /secrets\./);
       assert.doesNotMatch(serveSteps.slice(1).filter(step => !stagingSteps.includes(step)).join(''), /\$SERVED|weatherx:|secrets\.R2_|RCLONE_CONFIG_WEATHERX_/);
       // the bare root is only ever listed; every removal ends in a 10-digit run folder; the only object names
@@ -1011,7 +1023,7 @@ for (const workflowName of workflowNames) {
       assert.match(liveStep, /^          ISSUED: \$\{\{ steps\.issued\.outputs\.exists \}\}$/m);
       const liveRun = liveStep.split(/^        run: \|\n/m)[1];
       const at = text => { const i = liveRun.indexOf(text); assert.ok(i >= 0, text); return i; };
-      const liveWrite = at(stagingWrites[8]);
+      const liveWrite = at(stagingWrites[9]);
       for (const check of [
         'test "$ISSUED" = true || { ',                                                              // check 2
         'rclone --s3-no-check-bucket cat "$SERVED/index.json" > "$live/index.json"',                // the staging index, once
@@ -1108,6 +1120,8 @@ for (const workflowName of workflowNames) {
           "          for run in $(rclone --s3-no-check-bucket lsf --dirs-only \"$SERVED/runs/\" 2>/dev/null | tr -d / | grep -E '^[0-9]{10}$' || true); do",
           "            code=0; rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/display/live-display-index.json\" 2>/dev/null || code=$?",
           "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the live display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the live copy goes first); the next serve or members run tries again.\"; continue; fi",
+          "            code=0; rclone --s3-no-check-bucket deletefile \"$SERVED/runs/$run/members/display/display-index.json\" 2>/dev/null || code=$?",
+          "            if ! [[ \"$code\" =~ ^(0|3|4)$ ]]; then echo \"::warning::the display index of run $run could not be removed (rclone exit $code), so its members folder stays this time (the index goes before the folder); the next serve or members run tries again.\"; continue; fi",
           "            rclone --s3-no-check-bucket purge \"$SERVED/runs/$run/members\" 2>/dev/null && echo \"withdrawn: members layer of run $run\" || true",
           "          done",],
         "Withdraw every member display from staging (display switch off)": [
