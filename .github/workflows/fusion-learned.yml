@@ -527,7 +527,11 @@ jobs:
             --out "$RUNNER_TEMP/learned/tables/$RUN_ID" --source-git-sha "$ATMOS_SHA" "${args[@]}"
       - name: Store the tables
         if: ${{ steps.ready.outputs.ready == 'true' }}
-        timeout-minutes: 15
+        # 30, not 15: before copying, the push lists the whole tables area with hashes, and that listing grows with the
+        # stored runs (about 593 objects a run, 14 days kept): measured 44-165 ms an object, so about 8,900 objects at the
+        # plateau can take up to about 25 min on a slow runner. The copy itself takes under a minute. On 2026-12-18 the
+        # listing passed 15 min and the run failed before copying anything.
+        timeout-minutes: 30
         env:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
