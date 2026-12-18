@@ -585,7 +585,7 @@ function slot(store, regions, {marked = true, vars = ON, env = {}, serve = {}, .
   if (results.built && regions) {
     build(store, RUN, Object.fromEntries(Object.entries(regions).map(([id, {body}]) => [id, body])));
     const file = join(store.temp, 'members/out', RUN, 'members/members-index.json'), index = JSON.parse(readFileSync(file, 'utf8'));
-    for (const [id, {members}] of Object.entries(regions)) index.regions[id].members = members;
+    for (const [id, {members, element}] of Object.entries(regions)) { index.regions[id].members = members; if (element) index.regions[id].element = element; }
     if (marked) index.build = record(regions);
     writeFileSync(file, text(index));
   }
@@ -715,6 +715,44 @@ test('a layer the new index does not list is removed, so a partial build after a
     assert.equal(store.get(`runs/${RUN}/members/layer-na.bin`), null); assert.deepEqual(trusted(store, 'partial'), {index: true, live: ['eu']});
   }
   assert.ok(store.get(`runs/${RUN}/members/layer-na.bin.old`), 'nothing but layer files is removed');
+});
+
+// An rh layer of an earlier build (atmos format v2) that the new build has not: removed with the other unlisted layers, so
+// the live step's layer check never refuses the temperature copy for it. One the new index lists stays.
+const NA_RH = {body: 'north america rh', members: ['cmc_gem_hrdps'], element: 'relative_humidity_2m'};
+const removed = done => done.serve.writes.filter(line => line.startsWith('deletefile ')).map(line => line.replace(/.*\//, '')).sort();
+test('an rh layer the new index does not list is removed with the other unlisted layers; the temperature layers stay', t => {
+  const store = first(t, PART);
+  for (const id of ['na-rh', 'eu-rh']) store.put(`runs/${RUN}/members/layer-${id}.bin`, layer(`stale ${id}`, id).bytes);
+  const stale = store.step('members', LIVE);
+  assert.equal(stale.code, 1); assert.match(stale.log, /the layers of run 2026121200 .* are not the index's/, 'a leftover rh layer stops the copy');
+  const next = slot(store, WHOLE);
+  assert.equal(next.serve.code, 0, next.serve.log); assert.deepEqual(published(store), ['eu', 'na']);
+  assert.deepEqual(removed(next), ['layer-eu-rh.bin', 'layer-na-rh.bin', 'members-index.json']);
+  assert.match(next.serve.log, /removed: layer-na-rh\.bin, which the new index does not list/);
+  assert.deepEqual(store.names(`runs/${RUN}/members`).map(name => name.replace(/.*\//, '')), ['layer-eu.bin', 'layer-na.bin', 'live-members-index.json', 'members-index.json']);
+  for (const id of ['eu', 'na']) assert.ok(readFileSync(store.path(`runs/${RUN}/members/layer-${id}.bin`)).equals(layer(WHOLE[id].body, id).bytes));
+  assert.equal(next.live.code, 0, next.live.log); assert.equal(store.get(copyOf(RUN)), store.get(indexName));
+});
+
+test('an rh layer the new index lists stays; one of another region that it does not list goes', t => {
+  const store = first(t, PART);
+  store.put(`runs/${RUN}/members/layer-eu-rh.bin`, layer('stale eu-rh', 'eu-rh').bytes);
+  const next = slot(store, {...WHOLE, 'na-rh': NA_RH});
+  assert.equal(next.serve.code, 0, next.serve.log); assert.deepEqual(published(store), ['eu', 'na', 'na-rh']);
+  assert.deepEqual(removed(next), ['layer-eu-rh.bin', 'members-index.json']);
+  assert.ok(readFileSync(store.path(`runs/${RUN}/members/layer-na-rh.bin`)).equals(layer(NA_RH.body, 'na-rh').bytes));
+  assert.equal(store.get(`runs/${RUN}/members/layer-eu-rh.bin`), null);
+  // the live copy holds the temperature entries alone
+  assert.equal(next.live.code, 0, next.live.log); assert.deepEqual(Object.keys(JSON.parse(store.get(copyOf(RUN))).regions).sort(), ['eu', 'na']);
+});
+
+test('without rh files the serve step removes and writes what it did before', t => {
+  const store = first(t, PART), next = slot(store, WHOLE);
+  assert.equal(next.serve.code, 0, next.serve.log);
+  assert.deepEqual(next.serve.writes.map(line => line.replace(/ \S*\/temp\/\S*\/(layer-\w+\.bin|members-index\.json) /, ' $1 ').replace(/ weatherx:\S*\//, ' ')),
+    ['deletefile members-index.json', 'copyto layer-eu.bin layer-eu.bin', 'copyto layer-na.bin layer-na.bin', 'copyto members-index.json members-index.json']);
+  assert.doesNotMatch(next.serve.log, /removed: /);
 });
 
 test('killed at any point of the publishing, staging never has an index of layers that are gone, and the next slot repairs it', t => {

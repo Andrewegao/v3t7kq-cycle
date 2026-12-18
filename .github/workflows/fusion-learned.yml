@@ -1409,14 +1409,15 @@ jobs:
           if [ "$same" = true ]; then echo "::notice::Staging already has exactly this members layer of run $RUN_ID (same index, its layers in place); nothing is removed or uploaded."; exit 0; fi
           # The published index goes first and the new one comes last, so an index never describes layers that are gone: a
           # stop anywhere in between leaves none, and the next slot builds the run again with nothing false to compare with.
-          # Layers the new index does not list go too (the live step wants exactly the listed ones). One retry per upload.
+          # Layers the new index does not list go too (the live step wants exactly the listed ones), an rh layer
+          # (layer-<region>-rh.bin) of an earlier build with rh among them. One retry per upload.
           code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?
           [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::error::the published members index of run $RUN_ID could not be removed (rclone exit $code); its layers stay as they are."; exit 1; }
           for f in "$dir"/layer-*.bin; do
             rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"
           done
           there="$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/")"
-          for name in $(grep -E '^layer-[a-z0-9]{1,8}\.bin$' <<<"$there" || true); do
+          for name in $(grep -E '^layer-[a-z0-9]{1,8}(-rh)?\.bin$' <<<"$there" || true); do
             if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi
           done
           rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"

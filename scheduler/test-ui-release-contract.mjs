@@ -560,7 +560,7 @@ for (const workflowName of workflowNames) {
           "            rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\" || rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\"",
           "          done",
           "          there=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\")\"",
-          "          for name in $(grep -E '^layer-[a-z0-9]{1,8}\\.bin$' <<<\"$there\" || true); do",
+          "          for name in $(grep -E '^layer-[a-z0-9]{1,8}(-rh)?\\.bin$' <<<\"$there\" || true); do",
           "            if [ ! -f \"$dir/$name\" ]; then rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/$name\"; echo \"removed: $name, which the new index does not list\"; fi",
           "          done",
           "          rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || rclone --s3-no-check-bucket copyto \"$dir/members-index.json\" \"$SERVED_RUNS/$RUN_ID/members/members-index.json\"",
