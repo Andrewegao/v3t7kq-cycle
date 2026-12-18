@@ -135,16 +135,19 @@ test('the disaster panel and the storm page: each from its own field, droppable 
   assert.equal(all.ATMOS_PUBLIC_RELEASE,'0');assert.equal(all.ATMOS_STAGING_EXPERIMENT_RELEASE,'1');
   assert.equal(Object.hasOwn(built(MEMBER_DISPLAY_PROFILE),'ATMOS_ROAD_PUBLIC_RELEASE'),false);
   assert.equal(Object.hasOwn(publicBuildEnvironment(MEMBER_DISPLAY_PROFILE,null,{ATMOS_ROAD_PUBLIC_RELEASE:'1'},ORIGIN),'ATMOS_ROAD_PUBLIC_RELEASE'),false);
-  // Every other profile never gets either switch, even from the ambient environment, except public-combined-learned-v1:
-  // it gets the storm page from its own row (PUBLIC_PAGE_SWITCHES), the disaster panel as '0', and never the member display.
+  // Every other profile never gets any switch, even from the ambient environment, except public-combined-learned-v1:
+  // it gets the storm page and the member display from its own rows (PUBLIC_PAGE_SWITCHES), the member display as '1'
+  // only, and the disaster panel as '0'.
   for(const name of [...OTHERS,...RELEASE_PROFILES]){
-    let env=null;try{env=publicBuildEnvironment(profileFor(name),null,{VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'v6'},ORIGIN);}catch{continue;}
-    for(const key of ['VITE_DISASTER_PANEL','VITE_STORM_PAGE'])assert.equal(Object.hasOwn(env,key),false,`${name} ${key}`);
+    let env=null;try{env=publicBuildEnvironment(profileFor(name),null,{VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'v6',VITE_MEMBER_DISPLAY:'1'},ORIGIN);}catch{continue;}
+    for(const key of ['VITE_DISASTER_PANEL','VITE_STORM_PAGE','VITE_MEMBER_DISPLAY'])assert.equal(Object.hasOwn(env,key),false,`${name} ${key}`);
   }
-  const live=publicBuildEnvironment(profileFor('public-combined-learned-v1'),null,
-    {VITE_MEMBER_DISPLAY:'1',VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'other'},ORIGIN);
-  assert.equal(live.VITE_STORM_PAGE,'v6');assert.equal(live.VITE_DISASTER_PANEL,'0');
-  assert.equal(Object.hasOwn(live,'VITE_MEMBER_DISPLAY'),false);assert.equal(live.ATMOS_PUBLIC_RELEASE,'1');
+  for(const display of ['1','true','0',undefined]){
+    const live=publicBuildEnvironment(profileFor('public-combined-learned-v1'),null,
+      {...(display===undefined?{}:{VITE_MEMBER_DISPLAY:display}),VITE_DISASTER_PANEL:'1',VITE_STORM_PAGE:'other'},ORIGIN);
+    assert.equal(live.VITE_STORM_PAGE,'v6');assert.equal(live.VITE_DISASTER_PANEL,'0');
+    assert.equal(live.VITE_MEMBER_DISPLAY,'1',`from its row, the shell's ${display} aside`);assert.equal(live.ATMOS_PUBLIC_RELEASE,'1');
+  }
   assert.deepEqual(stagingSwitchesOn(profileFor('public-combined-learned-v1')),[],'none of its switches is a test-site switch');
   // The build step prints one line naming what is on.
   assert.match(release,/console\.log\(`test-site switches on: \$\{switchesOn\.length\?switchesOn\.join\(', '\):'none'\}`\);/);

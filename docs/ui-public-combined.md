@@ -179,7 +179,7 @@ Design: Atmos handoff `2026-12-09-all-models-live` (live-home proposal section 4
 
 What it is. `public-combined-learned-v1` is a second, distinct profile: `production-account-ru-kk-wind100-onboarding-v2` plus one profile key, `fusionLearned: "production-live-v1"` (`PUBLIC_COMBINED_LEARNED_PROFILE` in `tools/ui-staging-models.mjs`). Today's combined profile keeps its exact identity and digest. The learned profile is also a combined profile for every existing check (`publicCombinedProfile` is true for it): the same reviewed Atmos source pin and controller, the same source guard, sidecar digests, guarded transaction, layer guard and public journeys.
 
-What it adds to the build. For this profile only, `receiptVerificationEnvironment` and `publicBuildEnvironment` in `tools/ui-release.mjs` return the combined profile's environment plus exactly four values for the correction (the table) and the page switch ("The storm page v6 on the live site", below):
+What it adds to the build. For this profile only, `receiptVerificationEnvironment` and `publicBuildEnvironment` in `tools/ui-release.mjs` return the combined profile's environment plus exactly four values for the correction (the table) and the page switches ("The storm page v6 on the live site" and "The regional models' own display on the live site", below):
 
 | Name | Value |
 |---|---|
@@ -201,6 +201,7 @@ Asked for by the owner on 2026-12-16, on the condition that it passes its checks
 | Page | Build variable and value | Receipt entry the candidate must carry |
 |---|---|---|
 | storm page v6 | `VITE_STORM_PAGE=v6` | `buildProfile.stormPage = "v6"` |
+| member display | `VITE_MEMBER_DISPLAY=1` | `buildProfile.memberDisplay = "1"` |
 
 What a visitor sees, storm page: a storm opens on the storm page v6 instead of the shipped storm page. Its code is fetched once: as soon as the visitor opens the storm list, a storm's card on the map or a storm itself, on any link, otherwise in the app's background lane after the first load, which a link with data saving on, a 2G link or one under 1 Mbit/s never uses. Until it arrives, a frame with back and close stands in; if it cannot load, the visitor keeps the shipped storm page for that session.
 
@@ -208,7 +209,7 @@ This paragraph was read from the switch in Atmos source at `a3d18df3` (`app/src/
 
 The disaster panel is not turned on here: this profile sets `VITE_DISASTER_PANEL=0`, and a receipt that names the panel is refused.
 
-How the rows are used. `receiptVerificationEnvironment` first removes `VITE_STORM_PAGE`, `VITE_DISASTER_PANEL` and `VITE_MEMBER_DISPLAY` from the job's environment for every profile, then gives this profile both page variables, each with its row's value, or `0` where it has no row. `0` is set rather than left out because Vite prefers the shell's value to a `.env` file's, so no file of the app can turn a page on; the app build, the receipt writer and the deploy guard's `--verify` therefore see the same values. `validateCandidate` requires exactly the rows' receipt entries, and refuses a missing entry, another value or any further entry. The combined profile expects no page entry and refuses each. The regional models' own display has no row: its variable is removed for this profile, Atmos refuses it in every public build, and a receipt that named it would be refused here. The build step prints `public page switches on: ...`.
+How the rows are used. `receiptVerificationEnvironment` first removes `VITE_STORM_PAGE`, `VITE_DISASTER_PANEL` and `VITE_MEMBER_DISPLAY` from the job's environment for every profile, then gives this profile its three page variables, each with its row's value, or `0` where it has no row. `0` is set rather than left out because Vite prefers the shell's value to a `.env` file's, so no file of the app can turn a page on; the app build, the receipt writer and the deploy guard's `--verify` therefore see the same values. `validateCandidate` requires exactly the rows' receipt entries, and refuses a missing entry, another value or any further entry. The combined profile expects no page entry and refuses each. The regional models' own display has a row since 2026-12-18 (next section): `VITE_MEMBER_DISPLAY` is `1` in this profile only, from its row, never from the job's environment; every other public profile builds without it, as before. The build step prints `public page switches on: ...`.
 
 Order. This change merges directly after a combined source pin whose Atmos commit admits each row's variable in this profile and records its entry, never before it and not inside the pin's own pull request, so that a page can be taken off without undoing the pin. At `765fe8b8` the build guard (`app/src/build/publicReleaseGuard.ts`) and the receipt writer (`ops/release/build-release-receipt.mjs`) each refuse `VITE_STORM_PAGE` and `VITE_DISASTER_PANEL` in every public build; at `a3d18df3` both admit each of them in this profile alone. Nothing in this repository stops an early merge: the tests do not read Atmos. Merged too early, every staging run of this profile stops at `npm run build` in the `build` job, before any candidate exists or anything is uploaded; the live site does not change, but this profile cannot be released until the pin moves. The other profiles build as before.
 
@@ -220,9 +221,17 @@ Taking a page off. Remove its row and change the tests that name it, refresh the
 
 Going back to a build from before the pages. A promotion that fails its verification makes the guard restore the previous deployment by its Pages deployment id and run `ui-release.mjs verify production` with `RELEASE_GUARD_PHASE=rollback`. In that phase no release receipt is read, so a live build whose receipt has no page entry is restored and verified as before (`tests/ui-public-combined-learned.mjs` runs that command against the receipt the live site served on 2026-12-16). Such an old build cannot be promoted again as a candidate, with or without this change: its source is not the pinned commit and its pipeline digest is not the current one. By hand it comes back only as a Pages restore ("Going back", below).
 
-After the promotion, `https://weatherx.org/health/release.json` names `stormPage` beside `fusionLearned`.
+After the promotion, `https://weatherx.org/health/release.json` names `stormPage` and `memberDisplay` beside `fusionLearned`.
 
 Not verified: a real build of this profile with the page, and the public journeys and the release layer guard on it. The staging-only display profile turns the page on too, but it runs neither of those two harnesses.
+
+### The regional models' own display on the live site
+
+The member display (Atmos `docs/FUSION_MEMBERS_DISPLAY.md`): the regional models' own forecasts on the live map. This profile, and no other public one, builds with `VITE_MEMBER_DISPLAY=1`, from its own row of `PUBLIC_PAGE_SWITCHES` (table above); the job's environment never sets it, and any other value is never sent. The candidate's receipt must carry `buildProfile.memberDisplay = "1"`; a receipt without it, with another value, or of any other profile that names it, is refused.
+
+The build switch alone shows nothing. The app reads the regional models only from the live learned tables Worker, which serves them only for the models and the build that a run's live display index names; the bake (`FUSION_MEMBERS_DISPLAY_LIVE_SERVE`, `docs/WORKFLOW_OPERATIONS.md`) writes that index, and the live Worker must be deployed from an Atmos commit that carries the live display. Until both, the app finds no index and shows no regional model.
+
+Order. The Atmos build guard and receipt writer admit `VITE_MEMBER_DISPLAY=1` in this profile only from the Atmos commit that carries the member display on the live site; at the pinned commit of this change they refuse it in every public build. Merged before the pin moves to such a commit, every staging run of this profile stops at `npm run build` in the `build` job, before any candidate exists or anything is uploaded; the live site does not change, but this profile cannot be released until the pin moves. The other profiles build as before. The row is taken off as any page ("Taking a page off").
 
 ### What keeps the profile off
 

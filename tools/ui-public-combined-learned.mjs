@@ -1,5 +1,5 @@
-// The combined production Lab profile plus the learned temperature correction on the live site (task M4), and the
-// storm page v6 (PUBLIC_PAGE_SWITCHES below).
+// The combined production Lab profile plus the learned temperature correction on the live site (task M4), the
+// storm page v6 and the regional models' own display (PUBLIC_PAGE_SWITCHES below).
 // Promoted only by hand: ui-staging.yml and ui-release.yml offer it behind UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,
 // it is never the armed auto-promotion profile, and without that approval every run stops before any build.
 import assert from 'node:assert/strict';
@@ -43,10 +43,14 @@ export function fusionLearnedBuildReceipt() {
 // and the expected receipt are read from these rows, so removing a row turns that page off and expects no entry for
 // it. A page without a row is set to '0', not left out: Vite prefers the shell's value to a .env file's, so no file of
 // the app can turn it on. The pinned Atmos commit must admit each row's variable in this profile: 765fe8b8 refuses it
-// in every public build. The regional models' own display (staging-member-display-v1) has no row, and Atmos refuses it.
-export const PUBLIC_PAGE_VARIABLES = Object.freeze(['VITE_STORM_PAGE', 'VITE_DISASTER_PANEL']);
+// in every public build. The regional models' own display (the member display) is a row of its own, '1' only: Atmos
+// admits VITE_MEMBER_DISPLAY='1' in this profile, and in no other public build, only from the commit that carries the
+// member display on the live site; a pinned commit before it refuses the build. Its data reaches the live site only
+// through the bake's own switch (FUSION_MEMBERS_DISPLAY_LIVE_SERVE); without it the app finds no index and shows nothing.
+export const PUBLIC_PAGE_VARIABLES = Object.freeze(['VITE_STORM_PAGE', 'VITE_DISASTER_PANEL', 'VITE_MEMBER_DISPLAY']);
 export const PUBLIC_PAGE_SWITCHES = Object.freeze([
   Object.freeze({name: 'storm page v6', variable: 'VITE_STORM_PAGE', value: 'v6', receipt: 'stormPage'}),
+  Object.freeze({name: 'member display', variable: 'VITE_MEMBER_DISPLAY', value: '1', receipt: 'memberDisplay'}),
 ]);
 export function publicPageBuildEnvironment() {
   const values = {};

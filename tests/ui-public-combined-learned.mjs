@@ -36,8 +36,8 @@ const FOUR={ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE:'1',VITE_FUSION_LEARNED:'1',
   VITE_FUSION_LEARNED_ORIGIN:TEST_ORIGIN};
 // The pages (PUBLIC_PAGE_SWITCHES): what the build gets ('0' for a page without a row), and what the receipt of such a build records. The receipt
 // entries are a fixture here: the Atmos receipt writer that records them is not in this repository.
-const PAGES={VITE_STORM_PAGE:'v6',VITE_DISASTER_PANEL:'0'};
-const PAGE_RECEIPT={stormPage:'v6'};
+const PAGES={VITE_STORM_PAGE:'v6',VITE_DISASTER_PANEL:'0',VITE_MEMBER_DISPLAY:'1'};
+const PAGE_RECEIPT={stormPage:'v6',memberDisplay:'1'};
 const ADDED={...FOUR,...PAGES};
 const FIVE_NAMES=['ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE','VITE_FUSION_LEARNED','VITE_FUSION_AIFS_MEMBER',
   'VITE_FUSION_LEARNED_ORIGIN','ATMOS_FUSION_LEARNED_STAGING_RELEASE'];
@@ -771,40 +771,54 @@ test('a pin that is not a live host opens nothing',async()=>{
 });
 
 // ---- The pages (PUBLIC_PAGE_SWITCHES) ---------------------------------------------------------------------------
-const PAGE_VARIABLES=['VITE_STORM_PAGE','VITE_DISASTER_PANEL'],DISPLAY='VITE_MEMBER_DISPLAY',LIVE_RECEIPT_ENTRY={release:'production-live-v1',origin:TEST_ORIGIN};
-const PAGE_AMBIENT={KEEP:'yes',VITE_STORM_PAGE:'other',VITE_DISASTER_PANEL:'1',[DISPLAY]:'1'};
+const PAGE_VARIABLES=['VITE_STORM_PAGE','VITE_DISASTER_PANEL','VITE_MEMBER_DISPLAY'],DISPLAY='VITE_MEMBER_DISPLAY',LIVE_RECEIPT_ENTRY={release:'production-live-v1',origin:TEST_ORIGIN};
+// Every ambient page value differs from the row's own, so a value that reaches a build can only have come from a row.
+const PAGE_AMBIENT={KEEP:'yes',VITE_STORM_PAGE:'other',VITE_DISASTER_PANEL:'1',[DISPLAY]:'true'};
 
-test('the learned profile turns on exactly the storm page, in the build, in the deploy guard and in the receipt',()=>{
-  assert.deepEqual(PUBLIC_PAGE_SWITCHES,[{name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6',receipt:'stormPage'}]);
+test('the learned profile turns on exactly the storm page and the member display, in the build, in the deploy guard and in the receipt',()=>{
+  assert.deepEqual(PUBLIC_PAGE_SWITCHES,[{name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6',receipt:'stormPage'},
+    {name:'member display',variable:'VITE_MEMBER_DISPLAY',value:'1',receipt:'memberDisplay'}]);
   assert.deepEqual(PUBLIC_PAGE_VARIABLES,PAGE_VARIABLES);
   for(const row of PUBLIC_PAGE_SWITCHES)assert.ok(PAGE_VARIABLES.includes(row.variable),row.variable);
   assert.ok(Object.isFrozen(PUBLIC_PAGE_VARIABLES)&&Object.isFrozen(PUBLIC_PAGE_SWITCHES)&&PUBLIC_PAGE_SWITCHES.every(Object.isFrozen));
   assert.deepEqual(publicPageBuildEnvironment(),PAGES);assert.deepEqual(publicPageBuildReceipt(),PAGE_RECEIPT);
-  // An ambient value never replaces a row's own or stands in for a missing row, and the regional models' display never passes.
+  // An ambient value never replaces a row's own or stands in for a missing row: the member display is '1' from its row.
   for(const env of [receiptVerificationEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,{...PAGE_AMBIENT}),
     publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{...PAGE_AMBIENT}),
     publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{...PAGE_AMBIENT},'https://weatherx-fusion-learned-staging.example.workers.dev')]){
     assert.deepEqual(Object.fromEntries(PAGE_VARIABLES.map(key=>[key,env[key]])),PAGES);
-    assert.equal(Object.hasOwn(env,DISPLAY),false);assert.equal(env.KEEP,'yes');
+    assert.equal(env[DISPLAY],'1');assert.equal(env.KEEP,'yes');
     assert.equal(env.VITE_FUSION_LEARNED_ORIGIN,TEST_ORIGIN);assert.equal(env.ATMOS_PUBLIC_RELEASE,'1');
   }
-  // No other selection gets either, from the environment or from a row.
+  // No other selection gets any, from the environment or from a row; with VITE_MEMBER_DISPLAY set to '1' in the shell or
+  // unset, each builds exactly as before.
   for(const [name,[selection,bytes]] of Object.entries(EXISTING)){
     const profile=profileFor(selection);
     for(const env of [receiptVerificationEnvironment(profile,{...PAGE_AMBIENT}),publicBuildEnvironment(profile,bytes,{...PAGE_AMBIENT})])
-      for(const key of [...PAGE_VARIABLES,DISPLAY])assert.equal(Object.hasOwn(env,key),false,`${name} ${key}`);
+      for(const key of PAGE_VARIABLES)assert.equal(Object.hasOwn(env,key),false,`${name} ${key}`);
+    assert.deepEqual(publicBuildEnvironment(profile,bytes,{KEEP:'yes',[DISPLAY]:'1'}),publicBuildEnvironment(profile,bytes,{KEEP:'yes'}),name);
+    assert.deepEqual(receiptVerificationEnvironment(profile,{KEEP:'yes',[DISPLAY]:'1'}),receiptVerificationEnvironment(profile,{KEEP:'yes'}),name);
+  }
+  // And the learned profile's build is the one before this row plus VITE_MEMBER_DISPLAY='1', whatever the shell says.
+  for(const ambient of [{KEEP:'yes'},{KEEP:'yes',[DISPLAY]:'1'},{KEEP:'yes',[DISPLAY]:'0'},{KEEP:'yes',[DISPLAY]:''}]){
+    const {[DISPLAY]:display,...rest}=publicBuildEnvironment(PUBLIC_COMBINED_LEARNED_PROFILE,null,{...ambient});
+    assert.equal(display,'1',JSON.stringify(ambient));
+    assert.deepEqual(rest,{...publicBuildEnvironment(PUBLIC_COMBINED_PROFILE,null,{KEEP:'yes'}),...FOUR,VITE_STORM_PAGE:'v6',VITE_DISASTER_PANEL:'0'});
   }
   // Candidate validation, which the build, the qualify and the promote jobs all run, expects the rows' entries exactly.
   const of=pages=>candidate(PUBLIC_COMBINED_LEARNED_PROFILE,LIVE_RECEIPT_ENTRY,validateFiles,{pages});
   assert.deepEqual(validateCandidate(of(PAGE_RECEIPT)).buildProfile,{...LANE_B_CONTRACT.buildReceipt,wind100:'production-native-dynamic-v2',
-    localeBeta:'ru-kk-public-beta-v1',fusionLearned:LIVE_RECEIPT_ENTRY,stormPage:'v6'});
-  // A build that carries the disaster panel, with the storm page or alone, is refused.
-  for(const bad of [{stormPage:'v6',disasterPanel:'1'},{disasterPanel:'1'},{},{stormPage:'1'},{stormPage:true},{stormPage:'0'},
-    {...PAGE_RECEIPT,memberDisplay:'1'},{...PAGE_RECEIPT,other:'1'}])
+    localeBeta:'ru-kk-public-beta-v1',fusionLearned:LIVE_RECEIPT_ENTRY,stormPage:'v6',memberDisplay:'1'});
+  // A build that carries the disaster panel, lacks a page, or records another value for one is refused: the member
+  // display only as the string '1'.
+  for(const bad of [{...PAGE_RECEIPT,disasterPanel:'1'},{disasterPanel:'1'},{},{stormPage:'1',memberDisplay:'1'},{stormPage:true,memberDisplay:'1'},
+    {stormPage:'0',memberDisplay:'1'},{stormPage:'v6'},{memberDisplay:'1'},{stormPage:'v6',memberDisplay:'0'},{stormPage:'v6',memberDisplay:''},
+    {stormPage:'v6',memberDisplay:1},{stormPage:'v6',memberDisplay:true},{stormPage:'v6',memberDisplay:'true'},{stormPage:'v6',memberDisplay:' 1'},
+    {stormPage:'v6',memberDisplay:'01'},{...PAGE_RECEIPT,other:'1'}])
     assert.throws(()=>validateCandidate(of(bad)),/combined production Lab build receipt differs/,JSON.stringify(bad));
   // The combined profile, the way back, expects no page entry and refuses each.
   validateCandidate(candidate(PUBLIC_COMBINED_PROFILE,null));
-  for(const pages of [{stormPage:'v6'},{disasterPanel:'1'},{stormPage:'v6',disasterPanel:'1'}])
+  for(const pages of [{stormPage:'v6'},{disasterPanel:'1'},{stormPage:'v6',disasterPanel:'1'},{memberDisplay:'1'},PAGE_RECEIPT])
     assert.throws(()=>validateCandidate(candidate(PUBLIC_COMBINED_PROFILE,null,validateFiles,{pages})),/combined production Lab build receipt differs/);
 });
 
@@ -820,7 +834,7 @@ test('removing one row turns that page off everywhere and leaves any other on',a
     for(const env of [release.receiptVerificationEnvironment(profile,{...PAGE_AMBIENT}),release.publicBuildEnvironment(profile,null,{...PAGE_AMBIENT})]){
       for(const row of kept)assert.equal(env[row.variable],row.value);
       assert.equal(env[dropped.variable],'0',dropped.variable);
-      assert.equal(Object.hasOwn(env,DISPLAY),false);
+      for(const key of PAGE_VARIABLES)if(!kept.some(row=>row.variable===key))assert.equal(env[key],'0',key);
     }
     const of=pages=>candidate(profile,LIVE_RECEIPT_ENTRY,candidates.validateFiles,{pages});
     const left=Object.fromEntries(kept.map(row=>[row.receipt,row.value]));
