@@ -196,19 +196,20 @@ Ambient environment, every profile. Both functions pass the job's whole environm
 
 Where the cleaned environment is used. The build step runs `npm run build` with the cleaned build environment and the Atmos receipt writer `ops/release/build-release-receipt.mjs` with the same object; the deploy guard runs with `environment(c)`, the cleaned receipt-verification environment plus the guard's own names. `tests/ui-public-combined-learned.mjs` checks the deploy guard's environment by calling `environment` and the two build call sites by their exact text. One step in between, `wrangler pages functions build` of the Atmos `app/functions` tree, still inherits the job's whole environment. No file under `app/functions` names `FUSION_LEARNED` or `VITE_FUSION_AIFS_MEMBER`, or reads `process.env` or `import.meta.env`, at the previous combined source pin `43a451df` (60 files) or at the current pin `30eb94b3` (71 files) (`git grep` over that tree at each commit, 2026-12-10). A later re-pin repeats this check; repeated at `d1bf7afe` (71 files, 2026-12-13), at `c1510e13` (71 files, 2026-12-13), at `79c24fa5` (71 files, 2026-12-13), at `08b4eb96` (71 files, 2026-12-13), at `02b913b5` (71 files, 2026-12-13), at `1c38310d` (71 files, 2026-12-14), at `b0580af2` (71 files, 2026-12-14), at `bcdb0622` (71 files, 2026-12-14), at `46eea6f8` (71 files, 2026-12-14), at `772b7e5e` (71 files, 2026-12-14), at `bacafc52` (71 files, 2026-12-14), at `765fe8b8` (71 files, 2026-12-15), at `a3d18df3` (71 files, 2026-12-17), at `ef4599f2` (71 files, 2026-12-18) and at `3816bff2` (71 files, 2026-12-19): still none.
 
-### The storm page v6 on the live site
+### The storm page v6 and the disaster panel on the live site
 
-Asked for by the owner on 2026-12-16, on the condition that it passes its checks. This profile, and no other public one, turns on the storm page v6 of the Atmos app. Each page is one row of `PUBLIC_PAGE_SWITCHES` in `tools/ui-public-combined-learned.mjs`:
+Asked for by the owner on 2026-12-16, on the condition that it passes its checks. This profile, and no other public one, turns on the storm page v6 and the disaster panel of the Atmos app. The owner asked for the disaster panel on the live site on 2026-12-16, on condition that it looks good on staging and works on slow networks; its live release still needs the owner's own approval. Each page is one row of `PUBLIC_PAGE_SWITCHES` in `tools/ui-public-combined-learned.mjs`:
 
 | Page | Build variable and value | Receipt entry the candidate must carry |
 |---|---|---|
 | storm page v6 | `VITE_STORM_PAGE=v6` | `buildProfile.stormPage = "v6"` |
+| disaster panel | `VITE_DISASTER_PANEL=1` | `buildProfile.disasterPanel = "1"` |
 
 What a visitor sees, storm page: a storm opens on the storm page v6 instead of the shipped storm page. Its code is fetched once: as soon as the visitor opens the storm list, a storm's card on the map or a storm itself, on any link, otherwise in the app's background lane after the first load, which a link with data saving on, a 2G link or one under 1 Mbit/s never uses. Until it arrives, a frame with back and close stands in; if it cannot load, the visitor keeps the shipped storm page for that session.
 
 This paragraph was read from the switch in Atmos source at `a3d18df3` (`app/src/hazards/pages/StormPage.tsx`), not seen in a browser.
 
-The disaster panel is not turned on here: this profile sets `VITE_DISASTER_PANEL=0`, and a receipt that names the panel is refused.
+What a visitor sees, disaster panel: the 灾害 button opens the redesigned disaster panel instead of the shipped disaster drawer. The Atmos commit pinned for this profile must admit `VITE_DISASTER_PANEL=1` in it and record `disasterPanel` (Atmos admits and records it from the merge of the panel onward).
 
 How the rows are used. `receiptVerificationEnvironment` first removes `VITE_STORM_PAGE`, `VITE_DISASTER_PANEL` and `VITE_MEMBER_DISPLAY` from the job's environment for every profile, then gives this profile both page variables, each with its row's value, or `0` where it has no row. `0` is set rather than left out because Vite prefers the shell's value to a `.env` file's, so no file of the app can turn a page on; the app build, the receipt writer and the deploy guard's `--verify` therefore see the same values. `validateCandidate` requires exactly the rows' receipt entries, and refuses a missing entry, another value or any further entry. The combined profile expects no page entry and refuses each. The regional models' own display has no row: its variable is removed for this profile, Atmos refuses it in every public build, and a receipt that named it would be refused here. The build step prints `public page switches on: ...`.
 

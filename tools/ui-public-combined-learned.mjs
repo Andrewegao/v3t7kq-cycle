@@ -1,5 +1,5 @@
 // The combined production Lab profile plus the learned temperature correction on the live site (task M4), and the
-// storm page v6 (PUBLIC_PAGE_SWITCHES below).
+// storm page v6 and the disaster panel (PUBLIC_PAGE_SWITCHES below).
 // Promoted only by hand: ui-staging.yml and ui-release.yml offer it behind UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,
 // it is never the armed auto-promotion profile, and without that approval every run stops before any build.
 import assert from 'node:assert/strict';
@@ -47,6 +47,7 @@ export function fusionLearnedBuildReceipt() {
 export const PUBLIC_PAGE_VARIABLES = Object.freeze(['VITE_STORM_PAGE', 'VITE_DISASTER_PANEL']);
 export const PUBLIC_PAGE_SWITCHES = Object.freeze([
   Object.freeze({name: 'storm page v6', variable: 'VITE_STORM_PAGE', value: 'v6', receipt: 'stormPage'}),
+  Object.freeze({name: 'disaster panel', variable: 'VITE_DISASTER_PANEL', value: '1', receipt: 'disasterPanel'}),
 ]);
 export function publicPageBuildEnvironment() {
   const values = {};
