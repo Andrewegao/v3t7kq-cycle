@@ -630,7 +630,7 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   // one for every profile; only public-combined-learned-v1 gets the four values back, with the pinned origin.
   for(const key of FUSION_LEARNED_ENVIRONMENT_NAMES)delete result[key];
   // The ambient test-site switches (member display, disaster panel, storm page) and the staging origin secret never
-  // reach receipt verification, for any profile. Only public-combined-learned-v1 gets both page variables back, on or
+  // reach receipt verification, for any profile. Only public-combined-learned-v1 gets its page variables back, on or
   // '0' by its own rows (PUBLIC_PAGE_SWITCHES): the deploy guard compares the receipt with this environment.
   for(const key of STAGING_SWITCH_VARIABLES)delete result[key];
   delete result[STAGING_ORIGIN_SECRET];

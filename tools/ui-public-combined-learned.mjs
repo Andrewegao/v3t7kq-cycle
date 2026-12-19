@@ -1,5 +1,5 @@
-// The combined production Lab profile plus the learned temperature correction on the live site (task M4), and the
-// storm page v6 and the disaster panel (PUBLIC_PAGE_SWITCHES below).
+// The combined production Lab profile plus the learned temperature correction on the live site (task M4), and three
+// pages: the storm page v6, the disaster panel and the regional models' own display (PUBLIC_PAGE_SWITCHES below).
 // Promoted only by hand: ui-staging.yml and ui-release.yml offer it behind UI_PUBLIC_COMBINED_LEARNED_PROFILE_APPROVED,
 // it is never the armed auto-promotion profile, and without that approval every run stops before any build.
 import assert from 'node:assert/strict';
@@ -42,12 +42,15 @@ export function fusionLearnedBuildReceipt() {
 // and the receipt entry (buildProfile[receipt] === value) the Atmos receipt writer records for it. Both environments
 // and the expected receipt are read from these rows, so removing a row turns that page off and expects no entry for
 // it. A page without a row is set to '0', not left out: Vite prefers the shell's value to a .env file's, so no file of
-// the app can turn it on. The pinned Atmos commit must admit each row's variable in this profile: 765fe8b8 refuses it
-// in every public build. The regional models' own display (staging-member-display-v1) has no row, and Atmos refuses it.
-export const PUBLIC_PAGE_VARIABLES = Object.freeze(['VITE_STORM_PAGE', 'VITE_DISASTER_PANEL']);
+// the app can turn it on. The pinned Atmos commit must admit each row's variable in this profile, or the build stops:
+// the storm page v6 and the disaster panel from atmos #1372, the regional models' own display (the member display,
+// '1' only) from atmos #1444. That display's data reaches the live site only through the bake's own switch
+// (FUSION_MEMBERS_DISPLAY_LIVE_SERVE); without it the app finds no index and shows no regional model.
+export const PUBLIC_PAGE_VARIABLES = Object.freeze(['VITE_STORM_PAGE', 'VITE_DISASTER_PANEL', 'VITE_MEMBER_DISPLAY']);
 export const PUBLIC_PAGE_SWITCHES = Object.freeze([
   Object.freeze({name: 'storm page v6', variable: 'VITE_STORM_PAGE', value: 'v6', receipt: 'stormPage'}),
   Object.freeze({name: 'disaster panel', variable: 'VITE_DISASTER_PANEL', value: '1', receipt: 'disasterPanel'}),
+  Object.freeze({name: 'member display', variable: 'VITE_MEMBER_DISPLAY', value: '1', receipt: 'memberDisplay'}),
 ]);
 export function publicPageBuildEnvironment() {
   const values = {};
