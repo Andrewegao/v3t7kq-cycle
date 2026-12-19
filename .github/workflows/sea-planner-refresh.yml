@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 15
     env:
       EXPECTED_RUN: ${{ needs.collect.outputs.run }}
-      PUBLISHER_ATMOS_SHA: 30a211be7692868f36380b809cd9b2bb01011e6a
+      PUBLISHER_ATMOS_SHA: 6f2752c2afc7cf363b1c61b67011353d03840e6e
       APPROVED_PUBLISHER_SHA: ${{ vars.CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -99,7 +99,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: 30a211be7692868f36380b809cd9b2bb01011e6a
+          ref: 6f2752c2afc7cf363b1c61b67011353d03840e6e
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           path: publisher
           persist-credentials: false
