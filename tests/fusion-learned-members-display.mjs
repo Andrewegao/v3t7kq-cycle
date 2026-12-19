@@ -36,7 +36,8 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 // The fake rclone: the staging bucket is a folder. A missing object reads as exit FAKE_MISSING (S3 reads it as empty
 // with exit 0, other stores exit 3 or 4). After every write it notes which build the display index of RUN names, so a
 // test can see the index at every moment. FAKE_FAIL fails every call it matches; FAKE_SPOIL writes another build id
-// into an index copied to a name ending so (a read-back that differs); FAKE_READBACK fails the read-back.
+// into an index copied to a name ending so (a read-back that differs); FAKE_READBACK fails the read-back; FAKE_PARTIAL
+// makes a purge it matches stop partway: it removes the frames below the folder only, then exits 1.
 const FAKE = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path');
 const argv = process.argv.slice(2), opts = {include: [], exclude: []}, rest = [];
@@ -83,6 +84,10 @@ if (verb === 'cat') {
   fs.rmSync(target);
 } else if (verb === 'purge') {
   if (!fs.existsSync(target)) process.exit(3);
+  if (process.env.FAKE_PARTIAL && new RegExp(process.env.FAKE_PARTIAL).test(argv.join(' '))) {
+    for (const file of walk(target).filter(f => /(?:^|[/])frame-[^/]*$/.test(f))) fs.rmSync(path.join(target, file));
+    console.error('fake partial purge'); process.exit(1);
+  }
   fs.rmSync(target, {recursive: true});
 } else if (verb === 'delete') {
   for (const file of walk(target).filter(admitted)) fs.rmSync(path.join(target, file));
@@ -173,6 +178,13 @@ class Runner {
     mkdirSync(dirname(file), {recursive: true});
     writeFileSync(file, JSON.stringify({schemaVersion: 1, target: 'staging', decided: 'x', source: 'x', members}, null, 1) + '\n');
     if (commit) { git(this.temp, 'add', 'ops'); git(this.temp, 'commit', '-q', '-m', 'record'); }
+  }
+  // the live display record (atmos ops/fusion/members-display-live.v1.json), committed: the live steps read it from the commit
+  liveRecord(members, {target = 'live'} = {}) {
+    const file = join(this.temp, 'ops/fusion/members-display-live.v1.json');
+    mkdirSync(dirname(file), {recursive: true});
+    writeFileSync(file, JSON.stringify({schemaVersion: 1, target, decided: 'x', source: 'x', members}, null, 1) + '\n');
+    git(this.temp, 'add', 'ops'); git(this.temp, 'commit', '-q', '-m', 'live record');
   }
   path(name) { return join(this.bucket, PREFIX, name); }
   put(name, value) { mkdirSync(dirname(this.path(name)), {recursive: true}); writeFileSync(this.path(name), value); }
@@ -652,8 +664,8 @@ test('the purge filters cannot match the layer, its indexes, tiles or the tables
     for (const name of ['layer-eu.bin', 'layer-na.bin', 'members-index.json', 'live-members-index.json']) assert.ok(existsSync(runner.path(`runs/${RUN}/members/${name}`)));
     assert.ok(existsSync(runner.path('index.json'))); assert.ok(existsSync(runner.path(`runs/${RUN}/tile-1-1.bin.gz`)));
     // the index of each run goes before its files
-    const removals = done.writes.filter(line => line.startsWith('delete '));
-    assert.deepEqual(removals.map(line => line.includes('--include /display-index.json')), [true, false, true, false]);
+    const removals = done.writes.filter(line => line.startsWith('delete ') || /^deletefile .*\/display\/display-index\.json$/.test(line));
+    assert.deepEqual(removals.map(line => line.startsWith('deletefile ')), [true, false, true, false]);
     assert.match(done.log, /withdrawn: member display of run 2026121400/);
     // the next run changes nothing more
     const after = runner.snapshot(); assert.equal(purge(runner, job, {vars}).code, 0); assert.deepEqual(runner.snapshot(), after);
@@ -704,7 +716,308 @@ test('the display steps never fail the job or stop the !cancelled() steps after 
     assert.equal(runner.step('members', LIVE, {steps, success: true}).ran, true);
     assert.equal(runner.step('members', WITHDRAW, {vars, steps, success: true}).ran, true);
   }
-  // the caps: 128 minutes of capped steps inside the job's 130 (2 minutes of margin; the last 7 are the regional watch's)
-  assert.equal(jobs.members['timeout-minutes'], 130);
-  assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 128);
+  // the caps: 138 minutes of capped steps inside the job's 140 (2 minutes of margin; the last 7 are the regional watch's,
+  // 10 the live display's three steps: record 1, copy 5, withdrawal 4)
+  assert.equal(jobs.members['timeout-minutes'], 140);
+  assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 138);
+  assert.deepEqual(jobs.members.steps.filter(step => String(step.name).includes('live display')).map(step => step['timeout-minutes']), [1, 5, 4]);
+});
+
+// The member display on the live site (the atmos live Worker's contract): FUSION_MEMBERS_DISPLAY_LIVE_SERVE on top of the
+// live members switches. No display file is copied; the live copy is runs/<run>/members/display/live-display-index.json, a
+// byte copy of that run's display-index.json, only when every id it names is in the live record. The record step (no key),
+// the copy (read back) and the withdrawal in both jobs; none fails the job, none writes any other name.
+const LIVE_RECORD = 'Check the live display record (live display switch only; no key here)';
+const LIVE_COPY = 'Live display index (live display switch only; checks, then a byte copy of the staging display index)';
+const LIVE_WITHDRAW = 'Withdraw every live display index (the live display switch or a switch it needs is off)';
+const LIVE_ON = {...ON, FUSION_MEMBERS_DISPLAY_LIVE_SERVE: '1'};
+const liveCopyOf = (run = RUN) => `runs/${run}/members/display/live-display-index.json`;
+function liveCopy(runner, {vars = LIVE_ON, ...rest} = {}) {
+  const record = runner.step('members', LIVE_RECORD, {vars});
+  assert.equal(record.code, 0, record.log);
+  return runner.step('members', LIVE_COPY, {vars, ...rest});
+}
+const withoutLive = snapshot => Object.fromEntries(Object.entries(snapshot).filter(([name]) => !name.endsWith('/live-display-index.json')));
+function liveSetup(t, {record = ['dwd_icon_d2', 'ncep_rrfs_conus'], live = RUN, made = build({members: TWO, absent: [{id: 'ncep_rrfs_conus', region: 'eu', why: 'empty'}]})} = {}) {
+  const runner = new Runner(t);
+  runner.layer(); runner.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: live}})); runner.publish(made); runner.liveRecord(record);
+  return {runner, made};
+}
+
+test('live display: a byte copy of the run\'s display index when the record names every id; no display file is copied', t => {
+  const {runner, made} = liveSetup(t), before = runner.snapshot();
+  const done = liveCopy(runner);
+  assert.equal(done.code, 0, done.log);
+  assert.match(done.log, /The live site can now read the member display of run 2026121400 \(\["eu\/dwd_icon_d2","na\/ncep_rrfs_conus"\]/);
+  assert.deepEqual(readFileSync(runner.path(liveCopyOf())), made.files['display-index.json'], 'byte for byte');
+  assert.deepEqual(done.writes, [`copyto ${join(runner.temp, 'members/display-live/display-index.json')} ${liveCopyOf()}`], 'one write: the live copy');
+  assert.deepEqual(withoutLive(runner.snapshot()), before, 'nothing else changes');
+  const again = liveCopy(runner); assert.equal(again.code, 0); assert.match(again.log, /already has this live display index/); assert.deepEqual(again.writes, []);
+});
+
+test('live display: an id outside the record (members or absent) writes nothing and removes the run\'s live copy', t => {
+  const {runner, made} = liveSetup(t);
+  assert.equal(liveCopy(runner).code, 0);
+  runner.liveRecord(['dwd_icon_d2']);  // ncep_rrfs_conus is shown and absent: outside
+  const done = liveCopy(runner);
+  assert.equal(done.code, 0, done.log);
+  assert.equal(existsSync(runner.path(liveCopyOf())), false);
+  assert.deepEqual(displayOf(runner).sort(), Object.keys(made.files).sort(), 'the staging display stays');
+  // absent alone outside the record is enough to refuse
+  const only = liveSetup(t, {record: ['dwd_icon_d2'], made: build({members: [TWO[0]], absent: [{id: 'ncep_rrfs_conus', region: 'na', why: 'empty'}]})});
+  const refused = liveCopy(only.runner); assert.equal(refused.code, 0); assert.match(refused.log, /names a model the live display record does not \(ncep_rrfs_conus\)/);
+  assert.equal(existsSync(only.runner.path(liveCopyOf())), false);
+});
+
+test('live display: not ready or not right: nothing written; the record missing or wrong fails the step and changes nothing', t => {
+  { const {runner} = liveSetup(t, {live: YESTERDAY}); const done = liveCopy(runner); assert.equal(done.code, 0); assert.match(done.log, /names run 2026121300, not 2026121400/); assert.deepEqual(done.writes, []); }
+  { const {runner} = liveSetup(t); const done = liveCopy(runner, {now: String(Date.UTC(2026, 11, 16, 1) / 1000)}); assert.equal(done.code, 0); assert.match(done.log, /more than 48 h old/); assert.deepEqual(done.writes, []); }
+  { const {runner} = liveSetup(t); const done = liveCopy(runner, {spoil: 'live-display-index.json'}); assert.equal(done.code, 1);
+    assert.match(done.log, /::warning::the live display index of run 2026121400 does not read back as written; it is removed again/); assert.equal(existsSync(runner.path(liveCopyOf())), false); }
+  { const {runner} = liveSetup(t); const done = liveCopy(runner, {vars: {...LIVE_ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: '0'}}); assert.equal(done.code, 0);
+    assert.match(done.log, /also needs FUSION_MEMBERS_DISPLAY_STAGING_SERVE=1/); assert.deepEqual(done.writes, []); }
+  // a record of another target, or none at all: the record step fails (continue-on-error), the copy writes and removes nothing
+  for (const spoil of [runner => runner.liveRecord(['dwd_icon_d2'], {target: 'staging'}), runner => { rmSync(join(runner.temp, 'ops/fusion/members-display-live.v1.json')); git(runner.temp, 'commit', '-q', '-am', 'no live record'); }]) {
+    const {runner} = liveSetup(t); assert.equal(liveCopy(runner).code, 0); const before = runner.snapshot();
+    spoil(runner);
+    const record = runner.step('members', LIVE_RECORD, {vars: LIVE_ON}); assert.equal(record.code, 1); assert.match(record.log, /::warning::/);
+    const done = runner.step('members', LIVE_COPY, {vars: LIVE_ON}); assert.equal(done.code, 1); assert.match(done.log, /no checked live display record/);
+    assert.deepEqual(done.calls, []); assert.deepEqual(runner.snapshot(), before, 'the live copy stays');
+  }
+  for (const step of jobs.members.steps.filter(entry => [LIVE_RECORD, LIVE_COPY, LIVE_WITHDRAW].includes(entry.name))) assert.equal(step['continue-on-error'], true, step.name);
+});
+
+test('live display: a live copy that is no longer its run\'s display index goes; an empty record leaves none', t => {
+  const {runner, made} = liveSetup(t);
+  assert.equal(liveCopy(runner).code, 0);
+  // yesterday: a live copy whose display index is another build now, and one run whose display is gone
+  const older = build({run: YESTERDAY, members: TWO});
+  runner.publish(older, YESTERDAY); runner.put(liveCopyOf(YESTERDAY), build({run: YESTERDAY, members: TWO, salt: 'x'}).files['display-index.json']);
+  runner.put(liveCopyOf(OLDEST), made.files['display-index.json']);
+  const done = liveCopy(runner);
+  assert.equal(done.code, 0, done.log);
+  assert.equal(existsSync(runner.path(liveCopyOf(YESTERDAY))), false); assert.equal(existsSync(runner.path(liveCopyOf(OLDEST))), false);
+  assert.match(done.log, /no longer the run's display index byte for byte/);
+  assert.equal(existsSync(runner.path(liveCopyOf())), true, 'this run\'s copy stays');
+  runner.liveRecord([]);
+  const none = liveCopy(runner); assert.equal(none.code, 0); assert.match(none.log, /names no model/);
+  assert.equal(existsSync(runner.path(liveCopyOf())), false);
+  assert.deepEqual(displayOf(runner).sort(), Object.keys(made.files).sort(), 'the staging display stays');
+});
+
+test('live display: any switch it needs off: the copy never runs and both jobs remove every live copy, nothing else', t => {
+  const offs = [...OFF_VALUES.map(v => ['FUSION_MEMBERS_DISPLAY_LIVE_SERVE', v]), ['FUSION_MEMBERS_LAYER_LIVE_SERVE', '0'], ['FUSION_LEARNED_LIVE_SERVE', ''],
+    ['FUSION_MEMBERS_LAYER_STAGING_SERVE', '0'], ['FUSION_MEMBERS_DISPLAY_STAGING_SERVE', '0']];
+  for (const [name, value] of offs) {
+    const vars = {...LIVE_ON, [name]: value};
+    for (const job of ['members', 'serve']) {
+      const runner = new Runner(t), made = build({members: TWO});
+      runner.layer(); runner.publish(made); runner.publish(made, YESTERDAY);
+      for (const run of [RUN, YESTERDAY]) runner.put(liveCopyOf(run), made.files['display-index.json']);
+      const before = withoutLive(runner.snapshot());
+      if (['FUSION_MEMBERS_DISPLAY_LIVE_SERVE', 'FUSION_MEMBERS_LAYER_LIVE_SERVE'].includes(name)) assert.equal(runner.step('members', LIVE_COPY, {vars}).ran, false);
+      const done = runner.step(job, LIVE_WITHDRAW, {vars, steps: {start: {outcome: 'success'}}});
+      assert.equal(done.ran, true, `${job} ${name}=${JSON.stringify(value)}`); assert.equal(done.code, 0, done.log);
+      for (const run of [RUN, YESTERDAY]) assert.equal(existsSync(runner.path(liveCopyOf(run))), false);
+      assert.deepEqual(runner.snapshot(), before, 'only the live copies go');
+    }
+  }
+  const runner = new Runner(t);
+  for (const job of ['members', 'serve']) assert.equal(runner.step(job, LIVE_WITHDRAW, {vars: LIVE_ON, steps: {start: {outcome: 'success'}}}).ran, false, `all six on: no withdrawal in ${job}`);
+  const failing = runner.step('members', LIVE_WITHDRAW, {vars: {...LIVE_ON, FUSION_MEMBERS_DISPLAY_LIVE_SERVE: ''}, steps: {start: {outcome: 'success'}}, fail: 'lsf -R'});
+  assert.equal(failing.code, 0); assert.match(failing.log, /::warning::runs\/ could not be listed/);
+});
+
+// The live copy first (atmos docs/FUSION_MEMBERS_DISPLAY.md, "Contract for the live step"): the live Worker keeps a display
+// body up to 48 h while a run's live copy lists it, so deleting the file does not withdraw it. Every step that deletes
+// display files removes that run's live copy first, alone, and deletes no file of the run when it cannot.
+const LAYER_PURGE_OF = {serve: 'Withdraw every members layer from staging (members publish switch off)', members: 'Withdraw every members layer from staging (publish switch off)'};
+const firstFor = (writes, run) => writes.findIndex(line => line.includes(`runs/${run}/`));
+test('the live copy first: each withdrawal removes a run\'s live display copy before any of its display files', t => {
+  const cases = [];
+  for (const job of ['serve', 'members']) {
+    cases.push([job, LAYER_PURGE_OF[job], {...LIVE_ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}, 'members folder']);
+    cases.push([job, PURGE_OF[job], {...LIVE_ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ''}, 'member display']);
+  }
+  cases.push(['members', PURGE_OF.members, LIVE_ON, 'member display', []]);   // switches on, a staging record that names no member
+  for (const [job, name, vars, kept, record] of cases) {
+    const runner = new Runner(t, record ? {record} : {}), made = build({members: TWO}), older = build({run: YESTERDAY, members: TWO});
+    runner.layer(); runner.layer(YESTERDAY); runner.publish(made); runner.publish(older, YESTERDAY);
+    runner.put(liveCopyOf(), made.files['display-index.json']); runner.put(liveCopyOf(YESTERDAY), older.files['display-index.json']);
+    const done = runner.step(job, name, {vars, steps: {start: {outcome: 'success'}}});
+    assert.equal(done.ran, true, `${job}: ${name}`); assert.equal(done.code, 0, done.log);
+    for (const run of [RUN, YESTERDAY]) {
+      const first = firstFor(done.writes, run);
+      assert.equal(done.writes[first], `deletefile ${liveCopyOf(run)}`, `${job}: ${name}: the live copy of ${run} goes first, alone`);
+      assert.equal(existsSync(runner.path(liveCopyOf(run))), false);
+      assert.deepEqual(displayOf(runner, run).filter(file => file in made.files || file in older.files), [], `${job}: ${name}: then the display files of ${run}`);
+    }
+    // a live copy that cannot be removed: that run keeps every display file (and its folder), the others go; never a failure
+    const stuck = new Runner(t, record ? {record} : {});
+    stuck.layer(); stuck.layer(YESTERDAY); stuck.publish(made); stuck.publish(older, YESTERDAY);
+    stuck.put(liveCopyOf(), made.files['display-index.json']); stuck.put(liveCopyOf(YESTERDAY), older.files['display-index.json']);
+    const before = stuck.snapshot(), held = stuck.step(job, name, {vars, steps: {start: {outcome: 'success'}}, fail: `deletefile .*/${RUN}/members/display/live-display-index\\.json`});
+    assert.equal(held.code, 0, held.log);
+    assert.match(held.log, new RegExp(`::warning::the live display index of run ${RUN} could not be removed \\(rclone exit 1\\), so its ${kept} stays this time \\(the live copy goes first\\)`));
+    for (const file of Object.keys(before).filter(file => file.startsWith(`runs/${RUN}/`))) assert.ok(existsSync(stuck.path(file)), `${job}: ${name}: ${file} stays`);
+    assert.equal(held.writes.filter(line => line.includes(`runs/${RUN}/`)).length, 1, 'only the failed removal of the live copy');
+    assert.equal(existsSync(stuck.path(liveCopyOf(YESTERDAY))), false); assert.deepEqual(displayOf(stuck, YESTERDAY).filter(file => file in older.files), []);
+  }
+});
+
+test('the live copy first: the upload removes a live copy of a build whose files it would remove, before them; none it cannot read or remove', t => {
+  const ready = () => {
+    const runner = new Runner(t), first = build({members: TWO, salt: 'first'}), second = build({members: TWO, salt: 'second'}), third = build({members: TWO, salt: 'third'});
+    runner.layer(); runner.publish(first); runner.publish(second);      // the published index is the second build's; the first build's files are left over
+    return {runner, first, second, third};
+  };
+  const upload = (runner, made, options = {}) => {
+    runner.local(made);
+    const check = runner.step('members', CHECK, {steps: {display_export: {outcome: 'success', outputs: {index: 'true'}}}});
+    assert.equal(check.code, 0, check.log);
+    return runner.step('members', UPLOAD, {steps: {display_check: outcome(check)}, ...options});
+  };
+  const oldFiles = made => Object.keys(made.files).filter(name => name !== 'display-index.json');
+  // a live copy of the first build (neither the new nor the replaced one): it goes before the first build's files
+  { const {runner, first, third} = ready(); runner.put(liveCopyOf(), first.files['display-index.json']);
+    const done = upload(runner, third);
+    assert.equal(done.code, 0, done.log);
+    const copyGone = done.writes.indexOf(`deletefile ${liveCopyOf()}`), fileGone = done.writes.findIndex(line => oldFiles(first).some(name => line.endsWith(`/${name}`)));
+    assert.ok(copyGone >= 0 && fileGone > copyGone, `the live copy goes before the first build's files: ${done.writes.join(' | ')}`);
+    assert.equal(existsSync(runner.path(liveCopyOf())), false); assert.match(done.log, /::notice::removed: the live display index of run 2026121400, which named a build whose files may go now/);
+    for (const name of oldFiles(first)) assert.equal(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), false, name); }
+  // a live copy of the replaced build: it stays, and so do that build's files (the live step rewrites it later)
+  { const {runner, second, third} = ready(); runner.put(liveCopyOf(), second.files['display-index.json']);
+    const done = upload(runner, third);
+    assert.equal(done.code, 0, done.log); assert.ok(!done.writes.includes(`deletefile ${liveCopyOf()}`));
+    assert.deepEqual(readFileSync(runner.path(liveCopyOf())), second.files['display-index.json']);
+    for (const name of oldFiles(second)) assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), name); }
+  // no live copy: as before
+  { const {runner, first, third} = ready(); const done = upload(runner, third);
+    assert.equal(done.code, 0, done.log); for (const name of oldFiles(first)) assert.equal(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), false, name); }
+  // a live copy that cannot be read, or that cannot be removed: no older file goes this time
+  for (const fail of [`cat .*/${RUN}/members/display/live-display-index\\.json`, `deletefile .*/${RUN}/members/display/live-display-index\\.json`]) {
+    const {runner, first, third} = ready(); runner.put(liveCopyOf(), first.files['display-index.json']);
+    const done = upload(runner, third, {fail});
+    assert.equal(done.code, 0, done.log);
+    assert.match(done.log, /::warning::the live display index of run 2026121400 could not be read or removed \(rclone exit 1\); no older display file is removed this time/);
+    for (const name of oldFiles(first)) assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), name);
+    assert.ok(existsSync(runner.path(liveCopyOf())));
+  }
+});
+
+// Review 2026-12-18 A1: a display withdrawal whose removal of the run's display-index.json fails keeps every file of that
+// run (the next run tries again), so the live step of the same members run cannot copy an index whose files are gone; and
+// the live step itself writes no copy (and removes the run's copy) unless every file the index names is on staging.
+test('A1: a display index that cannot be removed keeps the run\'s files, in both withdrawals; the live step then copies nothing gone', t => {
+  const cases = [['members', LIVE_ON, []], ['serve', {...LIVE_ON, FUSION_MEMBERS_DISPLAY_STAGING_SERVE: ''}, undefined]];
+  for (const [job, vars, record] of cases) {
+    const runner = new Runner(t, record ? {record} : {}), made = build({members: TWO}), older = build({run: YESTERDAY, members: TWO});
+    runner.layer(); runner.layer(YESTERDAY); runner.publish(made); runner.publish(older, YESTERDAY);
+    runner.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: RUN}})); runner.liveRecord(['dwd_icon_d2', 'ncep_rrfs_conus']);
+    runner.put(liveCopyOf(), made.files['display-index.json']);
+    const w = runner.step(job, PURGE_OF[job], {vars, steps: {start: {outcome: 'success'}}, fail: `deletefile .*/${RUN}/members/display/display-index\\.json`});
+    assert.equal(w.code, 0, w.log);
+    assert.match(w.log, new RegExp(`::warning::the display index of run ${RUN} could not be removed \\(rclone exit 1\\), so its member display files stay this time`));
+    const writes = w.writes.filter(line => line.includes(`runs/${RUN}/`));
+    assert.deepEqual(writes, [`deletefile ${liveCopyOf()}`, `deletefile runs/${RUN}/members/display/display-index.json`], `${job}: the live copy, then the index; no file`);
+    assert.deepEqual(displayOf(runner), Object.keys(made.files).sort(), `${job}: every display file of the run stays`);
+    assert.deepEqual(displayOf(runner, YESTERDAY), [], `${job}: another run is withdrawn whole`);
+    if (job !== 'members') continue;
+    // the reviewer's scenario: switches on, staging record empty; in the same members run the live step may copy the
+    // index again, but only because its files are all still there (the next withdrawal removes the copy first)
+    const c = liveCopy(runner);
+    assert.equal(c.code, 0, c.log);
+    for (const name of made.index.members.flatMap(m => [m.series.key, m.map.manifest.key, m.map.mask.key])) assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), name);
+    const again = runner.step(job, PURGE_OF[job], {vars, steps: {start: {outcome: 'success'}}});
+    assert.equal(again.code, 0, again.log);
+    assert.deepEqual(again.writes.filter(line => line.includes(`runs/${RUN}/`)).slice(0, 2), [`deletefile ${liveCopyOf()}`, `deletefile runs/${RUN}/members/display/display-index.json`]);
+    assert.deepEqual(displayOf(runner), [], 'the next withdrawal takes it all');
+  }
+});
+
+test('A1 (b): an index that names a file not on staging gets no live copy, and the run\'s copy goes', t => {
+  for (const gone of ['series', 'manifest', 'mask']) {
+    const {runner, made} = liveSetup(t);
+    assert.equal(liveCopy(runner).code, 0);
+    assert.ok(existsSync(runner.path(liveCopyOf())));
+    const entry = made.index.members[0], key = {series: entry.series.key, manifest: entry.map.manifest.key, mask: entry.map.mask.key}[gone];
+    rmSync(runner.path(`runs/${RUN}/members/display/${key}`));
+    const done = liveCopy(runner);
+    assert.equal(done.code, 0, done.log);
+    assert.match(done.log, new RegExp(`::warning::the display index of run ${RUN} names files that are not on staging \\(${key.replace(/[.]/g, '\\.')}\\), so no live display index is written for it and the run's earlier one is removed`));
+    assert.equal(existsSync(runner.path(liveCopyOf())), false, `${gone}: the copy goes`);
+    assert.deepEqual(done.writes, [`deletefile ${liveCopyOf()}`], 'only the live copy is removed');
+    assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/display-index.json`)), 'the staging index stays');
+  }
+  // the reviewer's probe: only the index is left (its files deleted): no copy is written
+  { const {runner} = liveSetup(t);
+    for (const name of displayOf(runner)) if (name !== 'display-index.json') rmSync(runner.path(`runs/${RUN}/members/display/${name}`));
+    const done = liveCopy(runner);
+    assert.equal(done.code, 0, done.log); assert.deepEqual(done.writes, []); assert.match(done.log, /names files that are not on staging .*and the run had none/);
+    assert.deepEqual(displayOf(runner), ['display-index.json']); }
+  // the folder cannot be listed: nothing written, the step fails (continue-on-error)
+  { const {runner} = liveSetup(t);
+    const done = liveCopy(runner, {fail: `lsf --files-only .*/${RUN}/members/display/$`});
+    assert.equal(done.code, 1, done.log); assert.match(done.log, /::warning::the display folder of run 2026121400 could not be listed \(rclone exit 1\)/);
+    assert.deepEqual(done.writes, []); }
+});
+
+// Review 2026-12-18 N1: both members layer withdrawals remove the run's display-index.json (after its live copy) before the
+// purge, so a purge that stops partway (here: the frames gone, series, manifests and masks left) leaves no index, and the
+// live step, run again with every switch on, cannot write a live copy that names a missing frame.
+const framesOf = (runner, manifestKey) => { const manifest = JSON.parse(readFileSync(runner.path(`runs/${RUN}/members/display/${manifestKey}`), 'utf8'));
+  return manifest.frames.map(({i}) => manifest.variables.temp.file.replace('{i}', String(i).padStart(3, '0'))); };
+test('N1: a members layer purge that stops partway leaves no index, so no live copy can name a missing frame (both jobs)', t => {
+  const named = runner => {
+    if (!existsSync(runner.path(liveCopyOf()))) return [];
+    const copy = JSON.parse(readFileSync(runner.path(liveCopyOf()), 'utf8'));
+    return copy.members.flatMap(m => [m.series.key, m.map.manifest.key, m.map.mask.key,
+      ...(existsSync(runner.path(`runs/${RUN}/members/display/${m.map.manifest.key}`)) ? framesOf(runner, m.map.manifest.key) : [])]);
+  };
+  for (const job of ['serve', 'members']) {
+    for (const fail of ['', `deletefile .*/${RUN}/members/display/display-index\\.json`]) {
+      const {runner, made} = liveSetup(t);
+      assert.equal(liveCopy(runner).code, 0);
+      assert.ok(existsSync(runner.path(liveCopyOf())), 'a live copy to start with');
+      const w = runner.step(job, LAYER_PURGE_OF[job], {vars: {...LIVE_ON, FUSION_MEMBERS_LAYER_STAGING_SERVE: ''}, steps: {start: {outcome: 'success'}}, fail,
+        env: {FAKE_PARTIAL: `purge .*/${RUN}/members$`}});
+      assert.equal(w.code, 0, w.log);
+      const writes = w.writes.filter(line => line.includes(`runs/${RUN}/`));
+      if (fail) {
+        // the index cannot be removed: the run's folder stays whole this time, no purge
+        assert.match(w.log, new RegExp(`::warning::the display index of run ${RUN} could not be removed \\(rclone exit 1\\), so its members folder stays this time \\(the index goes before the folder\\)`));
+        assert.deepEqual(writes, [`deletefile ${liveCopyOf()}`, `deletefile runs/${RUN}/members/display/display-index.json`], `${job}: the live copy, then the index; no purge`);
+        assert.deepEqual(displayOf(runner), Object.keys(made.files).sort(), `${job}: every display file stays`);
+      } else {
+        assert.deepEqual(writes, [`deletefile ${liveCopyOf()}`, `deletefile runs/${RUN}/members/display/display-index.json`, `purge runs/${RUN}/members`], `${job}: the live copy, the index, then the purge`);
+        assert.doesNotMatch(w.log, /withdrawn: members layer of run 2026121400/, 'the purge stopped partway');
+        const left = displayOf(runner);
+        assert.ok(left.length > 0 && !left.includes('display-index.json') && !left.some(name => name.startsWith('frame-')), `${job}: frames gone, the index gone first: ${left}`);
+      }
+      // the switches come back with the same build: the live step runs again
+      const again = liveCopy(runner);
+      assert.ok([0, 1].includes(again.code), again.log);
+      for (const name of named(runner)) assert.ok(existsSync(runner.path(`runs/${RUN}/members/display/${name}`)), `${job}${fail ? ' (index kept)' : ''}: the live copy names ${name}, which is gone`);
+      if (!fail) { assert.equal(existsSync(runner.path(liveCopyOf())), false, `${job}: no live copy`); assert.match(again.log, /Staging has no member display of run 2026121400/); }
+    }
+  }
+});
+
+// Review 2026-12-18 N2: check 3b reads the folder listing from a file (--rawfile), so a listing far over one argument's
+// limit (Linux 128 KiB per argument, macOS 1 MiB in all) still gives the copy when every named file is there.
+test('N2: check 3b with a listing over 1 MiB (4,500 extra names) still writes the live copy', t => {
+  const {runner, made} = liveSetup(t);
+  const names = Array.from({length: 4500}, (_, n) => `filler-${String(n).padStart(4, '0')}-${'x'.repeat(225)}.bin`);
+  for (const name of names) writeFileSync(join(runner.path(`runs/${RUN}/members/display`), name), '');
+  assert.ok(names.reduce((sum, name) => sum + name.length + 1, 0) > 1048576, 'the listing is over 1 MiB');
+  const done = liveCopy(runner);
+  assert.equal(done.code, 0, done.log);
+  assert.match(done.log, /The live site can now read the member display of run 2026121400/);
+  assert.deepEqual(readFileSync(runner.path(liveCopyOf())), made.files['display-index.json'], 'byte for byte');
+  // and one named file gone among them: no copy, the run's copy goes
+  rmSync(runner.path(`runs/${RUN}/members/display/${made.index.members[1].map.mask.key}`));
+  const gone = liveCopy(runner);
+  assert.equal(gone.code, 0, gone.log); assert.match(gone.log, /names files that are not on staging/);
+  assert.equal(existsSync(runner.path(liveCopyOf())), false);
 });

@@ -325,6 +325,135 @@ test('a staging members index that is missing, unreadable, of another run, or de
   }
 });
 
+// A members index in the bytes atmos writes (data/fusion_members_layer.py update_index and mark_build: indent 1, ASCII,
+// the keys in its order, grid and scale as floats, the index build id over "<id>:<buildId>\n" of every entry, sorted),
+// written by python3 so that its floats are Python's. `entries` {id: {body, members, rh}}; `patch` {id: {field: value,
+// or null to delete}} makes an entry malformed after it was built. An rh entry makes the index schema version 2.
+const ATMOS_INDEX = `
+import hashlib, json, sys
+spec = json.loads(sys.argv[1])
+grid = {"na": [70.75, -152.75, -0.025, 0.025], "eu": [72.0, -25.0, -0.0625, 0.0625]}
+regions = {}
+for eid, e in spec["entries"].items():
+    g = grid[eid.split("-")[0]]
+    entry = {"key": "layer-%s.bin" % eid, "bytes": e["bytes"], "buildId": e["buildId"], "members": e["members"],
+             "lat0": g[0], "lon0": g[1], "dlat": g[2], "dlon": g[3], "nlat": 3, "nlon": 4, "columns": 8, "firstHours": 6,
+             "stepHours": 6, "headerBytes": 80, "bytesPerNode": 24, ("aScalePct" if e["rh"] else "aScaleDegC"): 0.01,
+             "aMissing": -32768, "sScale": 255, "sMissing": 0}
+    if e["rh"]:
+        entry["element"] = "relative_humidity_2m"
+    for field, value in spec["patch"].get(eid, {}).items():
+        if value is None:
+            entry.pop(field, None)
+        else:
+            entry[field] = value
+    regions[eid] = entry
+v2 = any(isinstance(v, dict) and v.get("element", "temperature_2m") != "temperature_2m" for v in regions.values())
+text = "".join("%s:%s\\n" % (r, regions[r].get("buildId")) for r in sorted(regions))
+index = {"schemaVersion": 2 if v2 else 1, "kind": "weatherx-fusion-members-index", "runId": spec["run"],
+         "buildId": hashlib.sha256(text.encode("utf-8")).digest()[:16].hex(), "element": "temperature_2m", "units": "degC",
+         "regions": {r: regions[r] for r in sorted(regions)}}
+index["build"] = spec["build"]
+sys.stdout.write(json.dumps(index, indent=1, sort_keys=False) + "\\n")
+`;
+const RH = {'na-rh': {body: 'north america rh', members: ['cmc_gem_hrdps'], rh: true}, 'eu-rh': {body: 'europe rh', members: ['dwd_icon_eu'], rh: true}};
+const TEMPERATURE = {na: {body: 'north america', members: ['cmc_gem_hrdps']}, eu: {body: 'europe', members: ['dwd_icon_eu', 'metno_nordic_pp']}};
+function atmosIndex(entries, patch = {}) {
+  const spec = {run: RUN, patch, build: {complete: true, members: {cmc_gem_hrdps: 'ok', dwd_icon_eu: 'ok', metno_nordic_pp: 'ok'},
+    samples: {eu: ['dwd_icon_eu', 'metno_nordic_pp'], na: ['cmc_gem_hrdps']}, missing: []}, entries: Object.fromEntries(Object.entries(entries)
+    .map(([id, {body, members, rh = false}]) => { const {build, bytes} = layer(body, id, RUN); return [id, {bytes: bytes.length, buildId: build, members, rh}]; }))};
+  const done = spawnSync('python3', ['-I', '-c', ATMOS_INDEX, JSON.stringify(spec)], {encoding: 'utf8'});
+  assert.equal(done.status, 0, done.stderr);
+  return done.stdout;
+}
+// A store whose run has the temperature layers and, with `rh`, the rh layers beside them (rh headers are version 2,
+// which the step never reads), and the index of `entries` in atmos's bytes.
+function atmosStore(t, entries, patch) {
+  const store = new Store(t); store.liveIndex(RUN);
+  for (const [id, {body, rh}] of Object.entries(entries)) {
+    const {bytes} = layer(body, id, RUN); if (rh) bytes.writeUInt16LE(2, 4);
+    store.put(`runs/${RUN}/members/layer-${id}.bin`, bytes);
+  }
+  store.put(`runs/${RUN}/members/members-index.json`, atmosIndex(entries, patch));
+  return store;
+}
+const rhRead = calls => calls.filter(line => /-rh\.bin/.test(line) && !line.startsWith('lsf'));
+
+test('a staging index of temperature alone (schema version 1, as atmos writes it) is copied byte for byte, as before', t => {
+  const store = atmosStore(t, TEMPERATURE), index = store.get(`runs/${RUN}/members/members-index.json`);
+  assert.equal(JSON.parse(index).schemaVersion, 1); assert.match(index, /"lat0": 72\.0,/);
+  const before = store.snapshot(), done = store.step('members', LIVE);
+  assert.equal(done.code, 0, done.log);
+  assert.ok(readFileSync(store.path(copyOf(RUN))).equals(readFileSync(store.path(`runs/${RUN}/members/members-index.json`))));
+  assert.equal(done.writes.length, 1); assert.match(done.writes[0], /^copyto \S+ weatherx:.*\/runs\/2026121200\/members\/live-members-index\.json$/);
+  assert.match(done.log, /a byte copy of the staging members index, sha256/);
+  assert.doesNotMatch(done.log, /another element/);
+  const after = store.snapshot(); delete after[copyOf(RUN)]; assert.deepEqual(after, before);
+});
+
+test('a staging index with rh entries (schema version 2) goes live as the schema version 1 index of its temperature entries, byte for byte', t => {
+  const store = atmosStore(t, {...TEMPERATURE, ...RH}), staged = JSON.parse(store.get(`runs/${RUN}/members/members-index.json`));
+  assert.equal(staged.schemaVersion, 2); assert.deepEqual(Object.keys(staged.regions), ['eu', 'eu-rh', 'na', 'na-rh']);
+  const before = store.snapshot(), done = store.step('members', LIVE);
+  assert.equal(done.code, 0, done.log);
+  // exactly the bytes atmos writes for the temperature entries alone (schema version 1, its own index build id, `build` kept)
+  assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+  const copy = JSON.parse(store.get(copyOf(RUN)));
+  assert.equal(copy.schemaVersion, 1); assert.deepEqual(Object.keys(copy.regions), ['eu', 'na']); assert.notEqual(copy.buildId, staged.buildId);
+  assert.doesNotMatch(store.get(copyOf(RUN)), /rh|relative_humidity|aScalePct/);
+  assert.match(done.log, /also lists \["eu-rh","na-rh"\] \(another element\); the live copy holds its temperature entries alone, as schema version 1/);
+  assert.match(done.log, /\(the temperature entries alone of the staging members index, as schema version 1, sha256/);
+  // the one write is the live index; no rh layer is read, written or copied, and staging is otherwise as it was
+  assert.equal(done.writes.length, 1); assert.match(done.writes[0], /^copyto \S+ weatherx:.*\/runs\/2026121200\/members\/live-members-index\.json$/);
+  assert.deepEqual(rhRead(done.calls), []);
+  const after = store.snapshot(); delete after[copyOf(RUN)]; assert.deepEqual(after, before);
+  assert.deepEqual(store.names(`runs/${RUN}/members`).filter(name => name.includes('-rh')), [`runs/${RUN}/members/layer-eu-rh.bin`, `runs/${RUN}/members/layer-na-rh.bin`]);
+  // the next slot finds that copy and writes nothing; the copy passes the live record check of step 0
+  const again = store.step('members', LIVE);
+  assert.equal(again.code, 0, again.log); assert.deepEqual(again.writes, []); assert.match(again.log, /already has this live members index; nothing written/);
+  // without its rh layers on staging the temperature copy is the same
+  const bare = atmosStore(t, {...TEMPERATURE, ...RH});
+  for (const id of Object.keys(RH)) rmSync(bare.path(`runs/${RUN}/members/layer-${id}.bin`));
+  assert.equal(bare.step('members', LIVE).code, 0); assert.equal(bare.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+  // one rh entry alone is left out as well
+  const one = atmosStore(t, {...TEMPERATURE, 'na-rh': RH['na-rh']});
+  assert.equal(one.step('members', LIVE).code, 0); assert.equal(one.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+});
+
+test('a malformed rh entry does not stop the temperature copy; an entry that claims temperature is still checked as one', t => {
+  // atmos's readers ignore an entry of another element without touching the others, and the live copy never holds it
+  const fine = [{'na-rh': {buildId: null}}, {'na-rh': {buildId: 'not hex'}, 'eu-rh': {key: 'layer-na.bin'}}, {'na-rh': {members: ['a_model_the_record_does_not_allow']}},
+    {'na-rh': {aScalePct: null, bytes: 1}}, {'na-rh': {element: 'a_new_element'}}, {'eu-rh': {members: null, key: null}}];
+  for (const patch of fine) {
+    const store = atmosStore(t, {...TEMPERATURE, ...RH}, patch), before = store.snapshot(), done = store.step('members', LIVE);
+    assert.equal(done.code, 0, `${JSON.stringify(patch)}: ${done.log}`);
+    assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE), JSON.stringify(patch));
+    assert.deepEqual(rhRead(done.calls), []);
+    const after = store.snapshot(); delete after[copyOf(RUN)]; assert.deepEqual(after, before);
+  }
+  // an entry without `element` is temperature (atmos's rule), so an "rh" id without it is refused as a temperature id
+  const shape = /lists no region, or a layer without its own name or build id/;
+  for (const patch of [{'na-rh': {element: null}}, {'na-rh': {element: 'temperature_2m'}}]) {
+    const store = atmosStore(t, {...TEMPERATURE, ...RH}, patch);
+    unchanged(store, store.step('members', LIVE), store.snapshot(), shape, 1);
+  }
+  // a broken temperature entry beside rh entries is refused as before
+  const broken = atmosStore(t, {...TEMPERATURE, ...RH}, {na: {buildId: ''}});
+  unchanged(broken, broken.step('members', LIVE), broken.snapshot(), shape, 1);
+  // schema version 2 without an entry of another element is not what atmos writes: refused as before
+  const plain = atmosStore(t, TEMPERATURE), name = `runs/${RUN}/members/members-index.json`;
+  plain.put(name, plain.get(name).replace('"schemaVersion": 1', '"schemaVersion": 2'));
+  unchanged(plain, plain.step('members', LIVE), plain.snapshot(), /is not a members index of schema version 1/, 1);
+  // bytes jq would not write back the same (here a number in another notation) are refused, not rewritten
+  const odd = atmosStore(t, {...TEMPERATURE, ...RH});
+  odd.put(name, odd.get(name).replace('"lat0": 72.0,', '"lat0": 7.2e1,'));
+  unchanged(odd, odd.step('members', LIVE), odd.snapshot(), /has entries of another element, and jq does not write it back byte for byte/, 1);
+  // an rh layer on staging that the index does not list still stops the copy (check 3, as before)
+  const stray = atmosStore(t, {...TEMPERATURE, 'na-rh': RH['na-rh']});
+  stray.put(`runs/${RUN}/members/layer-eu-rh.bin`, layer('stray', 'eu-rh').bytes);
+  unchanged(stray, stray.step('members', LIVE), stray.snapshot(), /the layers of run 2026121200 .* are not the index's/, 1);
+});
+
 test('a layer of another size, another build, missing or not in the index gives no copy', t => {
   const name = `runs/${RUN}/members/members-index.json`, bin = region => `runs/${RUN}/members/layer-${region}.bin`, sizes = /the layers of run 2026121200 .* are not the index's/;
   const bad = (change, why) => { const store = ready(t); change(store); unchanged(store, store.step('members', LIVE), store.snapshot(), why, 1); };
@@ -456,7 +585,7 @@ function slot(store, regions, {marked = true, vars = ON, env = {}, serve = {}, .
   if (results.built && regions) {
     build(store, RUN, Object.fromEntries(Object.entries(regions).map(([id, {body}]) => [id, body])));
     const file = join(store.temp, 'members/out', RUN, 'members/members-index.json'), index = JSON.parse(readFileSync(file, 'utf8'));
-    for (const [id, {members}] of Object.entries(regions)) index.regions[id].members = members;
+    for (const [id, {members, element}] of Object.entries(regions)) { index.regions[id].members = members; if (element) index.regions[id].element = element; }
     if (marked) index.build = record(regions);
     writeFileSync(file, text(index));
   }
@@ -586,6 +715,44 @@ test('a layer the new index does not list is removed, so a partial build after a
     assert.equal(store.get(`runs/${RUN}/members/layer-na.bin`), null); assert.deepEqual(trusted(store, 'partial'), {index: true, live: ['eu']});
   }
   assert.ok(store.get(`runs/${RUN}/members/layer-na.bin.old`), 'nothing but layer files is removed');
+});
+
+// An rh layer of an earlier build (atmos format v2) that the new build has not: removed with the other unlisted layers, so
+// the live step's layer check never refuses the temperature copy for it. One the new index lists stays.
+const NA_RH = {body: 'north america rh', members: ['cmc_gem_hrdps'], element: 'relative_humidity_2m'};
+const removed = done => done.serve.writes.filter(line => line.startsWith('deletefile ')).map(line => line.replace(/.*\//, '')).sort();
+test('an rh layer the new index does not list is removed with the other unlisted layers; the temperature layers stay', t => {
+  const store = first(t, PART);
+  for (const id of ['na-rh', 'eu-rh']) store.put(`runs/${RUN}/members/layer-${id}.bin`, layer(`stale ${id}`, id).bytes);
+  const stale = store.step('members', LIVE);
+  assert.equal(stale.code, 1); assert.match(stale.log, /the layers of run 2026121200 .* are not the index's/, 'a leftover rh layer stops the copy');
+  const next = slot(store, WHOLE);
+  assert.equal(next.serve.code, 0, next.serve.log); assert.deepEqual(published(store), ['eu', 'na']);
+  assert.deepEqual(removed(next), ['layer-eu-rh.bin', 'layer-na-rh.bin', 'members-index.json']);
+  assert.match(next.serve.log, /removed: layer-na-rh\.bin, which the new index does not list/);
+  assert.deepEqual(store.names(`runs/${RUN}/members`).map(name => name.replace(/.*\//, '')), ['layer-eu.bin', 'layer-na.bin', 'live-members-index.json', 'members-index.json']);
+  for (const id of ['eu', 'na']) assert.ok(readFileSync(store.path(`runs/${RUN}/members/layer-${id}.bin`)).equals(layer(WHOLE[id].body, id).bytes));
+  assert.equal(next.live.code, 0, next.live.log); assert.equal(store.get(copyOf(RUN)), store.get(indexName));
+});
+
+test('an rh layer the new index lists stays; one of another region that it does not list goes', t => {
+  const store = first(t, PART);
+  store.put(`runs/${RUN}/members/layer-eu-rh.bin`, layer('stale eu-rh', 'eu-rh').bytes);
+  const next = slot(store, {...WHOLE, 'na-rh': NA_RH});
+  assert.equal(next.serve.code, 0, next.serve.log); assert.deepEqual(published(store), ['eu', 'na', 'na-rh']);
+  assert.deepEqual(removed(next), ['layer-eu-rh.bin', 'members-index.json']);
+  assert.ok(readFileSync(store.path(`runs/${RUN}/members/layer-na-rh.bin`)).equals(layer(NA_RH.body, 'na-rh').bytes));
+  assert.equal(store.get(`runs/${RUN}/members/layer-eu-rh.bin`), null);
+  // the live copy holds the temperature entries alone
+  assert.equal(next.live.code, 0, next.live.log); assert.deepEqual(Object.keys(JSON.parse(store.get(copyOf(RUN))).regions).sort(), ['eu', 'na']);
+});
+
+test('without rh files the serve step removes and writes what it did before', t => {
+  const store = first(t, PART), next = slot(store, WHOLE);
+  assert.equal(next.serve.code, 0, next.serve.log);
+  assert.deepEqual(next.serve.writes.map(line => line.replace(/ \S*\/temp\/\S*\/(layer-\w+\.bin|members-index\.json) /, ' $1 ').replace(/ weatherx:\S*\//, ' ')),
+    ['deletefile members-index.json', 'copyto layer-eu.bin layer-eu.bin', 'copyto layer-na.bin layer-na.bin', 'copyto members-index.json members-index.json']);
+  assert.doesNotMatch(next.serve.log, /removed: /);
 });
 
 test('killed at any point of the publishing, staging never has an index of layers that are gone, and the next slot repairs it', t => {
@@ -766,6 +933,34 @@ test('retention keeps the two newest members folders and the one of the run the 
     const unread = day(live, options);
     assert.deepEqual(folders(unread.store), [OLDER, OLD, YESTERDAY, RUN]); assert.match(unread.done.log, /no older members folder is removed this time/);
   }
+});
+
+// The member display's live copy first (atmos docs/FUSION_MEMBERS_DISPLAY.md, "Contract for the live step"): the live Worker
+// keeps a display body up to 48 h while a run's live display copy lists it, so the retention removes that copy, alone,
+// before the run's members folder, and keeps the folder when it cannot.
+test('retention removes a run\'s live display copy before its members folder, and keeps the folder when it cannot', t => {
+  const served = {steps: {served: {outputs: {publish: 'true'}}, todo: {outputs: {layer: 'true'}}, daily: {outcome: 'success'}, fuller: {outputs: {publish: 'true'}}}};
+  const displayCopy = run => `runs/${run}/members/display/live-display-index.json`;
+  const day = (options = {}) => {
+    const store = new Store(t); for (const run of [YESTERDAY, OLD, OLDER]) { store.layers(run); store.put(displayCopy(run), 'a live display copy'); store.put(`runs/${run}/members/display/frame-eu-x-${'a'.repeat(32)}-000.png`, 'frame'); }
+    store.put('live-index.json', JSON.stringify({runs: {ecmwf_ifs: YESTERDAY}}));
+    build(store, RUN, {na: 'north america'});
+    const done = store.step('members', SERVE_LAYER, {...served, ...options});
+    assert.equal(done.code, 0, done.log);
+    return {store, done};
+  };
+  const {store, done} = day();
+  for (const run of [OLD, OLDER]) {
+    const first = done.writes.findIndex(line => line.includes(`runs/${run}/`));
+    assert.deepEqual(done.writes.slice(first, first + 2), [`deletefile weatherx:weatherx-data-staging/fusion-learned-staging/v1/${displayCopy(run)}`, `purge weatherx:weatherx-data-staging/fusion-learned-staging/v1/runs/${run}/members`], `run ${run}: the live display copy, then the folder`);
+    assert.deepEqual(store.names(`runs/${run}`), []);
+  }
+  assert.equal(store.get(displayCopy(YESTERDAY)), 'a live display copy', 'the two newest keep theirs');
+  // the copy of one run cannot be removed: that run keeps its whole members folder this time; the other goes
+  const stuck = day({fail: `deletefile .*/${OLDER}/members/display/live-display-index\\.json`});
+  assert.equal(stuck.store.get(displayCopy(OLDER)), 'a live display copy'); assert.ok(stuck.store.names(`runs/${OLDER}/members`).length > 2);
+  assert.deepEqual(stuck.store.names(`runs/${OLD}`), []);
+  assert.match(stuck.done.log, /::warning::the live display index of run 2026120900 could not be removed \(rclone exit 1\), so its members folder stays this time \(the live copy goes first\)\./);
 });
 
 test('the serve job never overwrites or deletes a live copy: its syncs and its tile retention leave members/ alone', t => {
