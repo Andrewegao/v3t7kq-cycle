@@ -198,7 +198,7 @@ Where the cleaned environment is used. The build step runs `npm run build` with 
 
 ### The storm page v6 and the disaster panel on the live site
 
-Asked for by the owner on 2026-12-16, on the condition that it passes its checks. This profile, and no other public one, turns on the storm page v6 and the disaster panel of the Atmos app. The owner asked for the disaster panel on the live site on 2026-12-16, on condition that it looks good on staging and works on slow networks; its live release still needs the owner's own approval. The profile also turns on the regional models' own display, described under the next heading. Each of the three is one row of `PUBLIC_PAGE_SWITCHES` in `tools/ui-public-combined-learned.mjs`:
+This profile, and no other public one, turns on the storm page v6 and the disaster panel of the Atmos app. A live release with them still needs the owner's own approval. The profile also turns on the regional models' own display, described under the next heading. Each of the three is one row of `PUBLIC_PAGE_SWITCHES` in `tools/ui-public-combined-learned.mjs`:
 
 | Page | Build variable and value | Receipt entry the candidate must carry |
 |---|---|---|
@@ -230,7 +230,7 @@ Not verified: a real build of this profile with the page, and the public journey
 
 ### The regional models' own display on the live site
 
-The member display (Atmos `docs/FUSION_MEMBERS_DISPLAY.md`): the regional models' own forecasts on the live map. This profile, and no other public one, builds with `VITE_MEMBER_DISPLAY=1`, from its own row of `PUBLIC_PAGE_SWITCHES` (table above); the job's environment never sets it, and any other value is never sent. The candidate's receipt must carry `buildProfile.memberDisplay = "1"`; a receipt without it, with another value, or of any other profile that names it, is refused.
+The member display (Atmos `docs/FUSION_MEMBERS_DISPLAY.md`): the regional models' own forecasts on the live map. This profile, and no other public one, builds with `VITE_MEMBER_DISPLAY=1`, from its own row of `PUBLIC_PAGE_SWITCHES` (table above); the job's environment never sets it, and any other value is never sent. The candidate's receipt must carry `buildProfile.memberDisplay = "1"`; a receipt without it, with another value, or of any other combined, beta or account profile that names it, is refused.
 
 The build switch alone shows nothing. The app reads the regional models only from the live learned tables Worker, which serves them only for the models and the build that a run's live display index names; the bake (`FUSION_MEMBERS_DISPLAY_LIVE_SERVE`, `docs/WORKFLOW_OPERATIONS.md`) writes that index, and the live Worker must be deployed from an Atmos commit that carries the live display. Until both, the app finds no index and shows no regional model.
 
