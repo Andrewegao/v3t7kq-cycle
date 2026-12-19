@@ -36,8 +36,8 @@ const FOUR={ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE:'1',VITE_FUSION_LEARNED:'1',
   VITE_FUSION_LEARNED_ORIGIN:TEST_ORIGIN};
 // The pages (PUBLIC_PAGE_SWITCHES): what the build gets ('0' for a page without a row), and what the receipt of such a build records. The receipt
 // entries are a fixture here: the Atmos receipt writer that records them is not in this repository.
-const PAGES={VITE_STORM_PAGE:'v6',VITE_DISASTER_PANEL:'0'};
-const PAGE_RECEIPT={stormPage:'v6'};
+const PAGES={VITE_STORM_PAGE:'v6',VITE_DISASTER_PANEL:'1'};
+const PAGE_RECEIPT={stormPage:'v6',disasterPanel:'1'};
 const ADDED={...FOUR,...PAGES};
 const FIVE_NAMES=['ATMOS_FUSION_LEARNED_PRODUCTION_RELEASE','VITE_FUSION_LEARNED','VITE_FUSION_AIFS_MEMBER',
   'VITE_FUSION_LEARNED_ORIGIN','ATMOS_FUSION_LEARNED_STAGING_RELEASE'];
@@ -774,8 +774,9 @@ test('a pin that is not a live host opens nothing',async()=>{
 const PAGE_VARIABLES=['VITE_STORM_PAGE','VITE_DISASTER_PANEL'],DISPLAY='VITE_MEMBER_DISPLAY',LIVE_RECEIPT_ENTRY={release:'production-live-v1',origin:TEST_ORIGIN};
 const PAGE_AMBIENT={KEEP:'yes',VITE_STORM_PAGE:'other',VITE_DISASTER_PANEL:'1',[DISPLAY]:'1'};
 
-test('the learned profile turns on exactly the storm page, in the build, in the deploy guard and in the receipt',()=>{
-  assert.deepEqual(PUBLIC_PAGE_SWITCHES,[{name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6',receipt:'stormPage'}]);
+test('the learned profile turns on exactly the storm page and the disaster panel, in the build, in the deploy guard and in the receipt',()=>{
+  assert.deepEqual(PUBLIC_PAGE_SWITCHES,[{name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6',receipt:'stormPage'},
+    {name:'disaster panel',variable:'VITE_DISASTER_PANEL',value:'1',receipt:'disasterPanel'}]);
   assert.deepEqual(PUBLIC_PAGE_VARIABLES,PAGE_VARIABLES);
   for(const row of PUBLIC_PAGE_SWITCHES)assert.ok(PAGE_VARIABLES.includes(row.variable),row.variable);
   assert.ok(Object.isFrozen(PUBLIC_PAGE_VARIABLES)&&Object.isFrozen(PUBLIC_PAGE_SWITCHES)&&PUBLIC_PAGE_SWITCHES.every(Object.isFrozen));
@@ -797,9 +798,9 @@ test('the learned profile turns on exactly the storm page, in the build, in the 
   // Candidate validation, which the build, the qualify and the promote jobs all run, expects the rows' entries exactly.
   const of=pages=>candidate(PUBLIC_COMBINED_LEARNED_PROFILE,LIVE_RECEIPT_ENTRY,validateFiles,{pages});
   assert.deepEqual(validateCandidate(of(PAGE_RECEIPT)).buildProfile,{...LANE_B_CONTRACT.buildReceipt,wind100:'production-native-dynamic-v2',
-    localeBeta:'ru-kk-public-beta-v1',fusionLearned:LIVE_RECEIPT_ENTRY,stormPage:'v6'});
-  // A build that carries the disaster panel, with the storm page or alone, is refused.
-  for(const bad of [{stormPage:'v6',disasterPanel:'1'},{disasterPanel:'1'},{},{stormPage:'1'},{stormPage:true},{stormPage:'0'},
+    localeBeta:'ru-kk-public-beta-v1',fusionLearned:LIVE_RECEIPT_ENTRY,stormPage:'v6',disasterPanel:'1'});
+  // A build without either page, with one alone, or with another value, is refused.
+  for(const bad of [{stormPage:'v6'},{disasterPanel:'1'},{},{stormPage:'v6',disasterPanel:'0'},{stormPage:'v6',disasterPanel:true},{stormPage:'1',disasterPanel:'1'},{stormPage:'0'},
     {...PAGE_RECEIPT,memberDisplay:'1'},{...PAGE_RECEIPT,other:'1'}])
     assert.throws(()=>validateCandidate(of(bad)),/combined production Lab build receipt differs/,JSON.stringify(bad));
   // The combined profile, the way back, expects no page entry and refuses each.
