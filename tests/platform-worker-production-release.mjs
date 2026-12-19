@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   admit, assertCodeOnly, assertHealth, assertSchedules, bindingSummary, confirmation, DATA_WORKER, foreignOverlaps, HEALTH,
-  patternsOverlap, POINT_ROUTE, previousSource, recoveryAction, REQUIRED_ROUTES, REVIEWED_OVERLAPS, routeBoundary,
+  patternsOverlap, POINT_ROUTE, predecessorConfig, previousSource, recoveryAction, REQUIRED_ROUTES, REVIEWED_ADDITIONS,
+  REVIEWED_OVERLAPS, routeBoundary,
   validateLiveSelector, validateReleaseConfig, verifierEnvironment, WORKER,
 } from '../tools/platform-worker-production-release.mjs';
 
@@ -86,6 +87,67 @@ test('code-only preflight requires active and latest settings to equal the revie
   const summary = bindingSummary(settings().bindings);
   assert.deepEqual(Object.keys(summary), ['count', 'sha256']);
   assert.ok(!JSON.stringify(summary).includes('AUTH_HASH_KEY'));
+});
+
+test('reviewed additions: the predecessor may lack them, but every other setting and value must still match', () => {
+  const withAdditions = structuredClone(config);
+  for (const { name, text } of REVIEWED_ADDITIONS) withAdditions.env.production.vars[name] = text;
+  const next = validateReleaseConfig(withAdditions);
+  const names = REVIEWED_ADDITIONS.map(({ name }) => name);
+  // Live today: none of the four. Accepted, and the plan names what the release adds.
+  assert.deepEqual(assertCodeOnly(next, settings(), settings()), { active: names, latest: names });
+  // Already live with the exact reviewed values: accepted, nothing to add.
+  assert.deepEqual(assertCodeOnly(next, settings(next.vars), settings(next.vars)), { active: [], latest: [] });
+  // Some live, some not (one at a time): accepted per name.
+  const partial = { ...reviewed.vars, WEEKLY_RECAP_ENABLED: '0' };
+  assert.deepEqual(assertCodeOnly(next, settings(partial), settings()).active, names.slice(1));
+  // A live addition with another value is refused, and the value never appears in the error.
+  for (const { name } of REVIEWED_ADDITIONS) {
+    const changed = settings({ ...next.vars, [name]: 'price_live_surprise' });
+    assert.throws(() => assertCodeOnly(next, changed, settings()), error =>
+      /active Worker settings differ/.test(error.message) && new RegExp(`live ${name} differs`).test(error.cause.message)
+      && !JSON.stringify([error.message, error.cause.message]).includes('price_live_surprise'));
+    const secret = settings(reviewed.vars); secret.bindings.push({ name, type: 'secret_text' });
+    assert.throws(() => assertCodeOnly(next, settings(), secret), /latest Worker settings differ/);
+  }
+  assert.throws(() => predecessorConfig(next, [...settings().bindings, { name: 'WEEKLY_RECAP_ENABLED', type: 'plain_text', text: '0' },
+    { name: 'WEEKLY_RECAP_ENABLED', type: 'plain_text', text: '0' }]), /duplicate live WEEKLY_RECAP_ENABLED/);
+  // The source must declare exactly the reviewed value; any other value is not a reviewed addition.
+  for (const [name, text] of [['WEEKLY_RECAP_ENABLED', '1'], ['STRIPE_MONTHLY_PRICE_ID', 'price_123'],
+    ['STRIPE_FOUNDING_COUPON_ID', 'coupon'], ['STRIPE_PASS_PAYMENT_METHODS', 'card']]) {
+    const source = structuredClone(withAdditions); source.env.production.vars[name] = text;
+    assert.throws(() => assertCodeOnly(validateReleaseConfig(source), settings(), settings()),
+      error => new RegExp(`${name} differs from its reviewed addition`).test(error.cause.message));
+  }
+  // Everything outside the list still has to match exactly, even beside a pending addition.
+  for (const drift of [settings({ ...reviewed.vars, BILLING_PURCHASE_MODE: 'public' }),
+    settings({ ...reviewed.vars, STRIPE_PRICE_ID: 'price_other' }),
+    { ...settings(), compatibility_date: '2026-10-01' }]) {
+    assert.throws(() => assertCodeOnly(next, drift, settings()), /active Worker settings differ/);
+  }
+  const extra = settings(); extra.bindings.push({ name: 'SURPRISE', type: 'plain_text', text: '1' });
+  assert.throws(() => assertCodeOnly(next, settings(), extra), /latest Worker settings differ/);
+  const missingSecret = settings(); missingSecret.bindings = missingSecret.bindings.filter(b => b.type !== 'secret_text');
+  assert.throws(() => assertCodeOnly(next, missingSecret, settings()));
+  // A source without the additions gains no allowance: a live version that has one is drift.
+  assert.deepEqual(assertCodeOnly(reviewed, settings(), settings()), { active: [], latest: [] });
+  assert.throws(() => assertCodeOnly(reviewed, settings(next.vars), settings()), /active Worker settings differ/);
+  // predecessorConfig never changes the reviewed config it was given.
+  const before = JSON.stringify(next); predecessorConfig(next, settings().bindings); assert.equal(JSON.stringify(next), before);
+});
+
+test('the uploaded and the live candidate must still equal the full reviewed configuration', () => {
+  const source = readFileSync(new URL('../tools/platform-worker-production-release.mjs', import.meta.url), 'utf8');
+  // Only the predecessor check may use the reviewed additions; the candidate checks compare the full config.
+  assert.equal(source.match(/predecessorConfig\(/g).length, 2);
+  assert.match(source, /receipt\.candidate = uploadedVersion\(output\);[\s\S]*?assertSettings\(ctx\.config, settingsOf\(version\)\);/);
+  assert.match(source, /assert\.equal\(current\.active, receipt\.candidate, 'candidate is not the active Worker'\);\n\s*assertSettings\(ctx\.config, settingsOf\(current\.version\)\);/);
+  for (const { name, text } of REVIEWED_ADDITIONS) {
+    assert.match(name, /^(?:WEEKLY_RECAP_ENABLED|STRIPE_[A-Z_]+)$/);
+    assert.doesNotMatch(name, /SECRET|KEY|TOKEN|PURCHASE|BILLING_MODE|AUTH_MODE/);
+    assert.doesNotMatch(text, /^(?:sk|rk|whsec)_/);
+  }
+  assert.ok(Object.isFrozen(REVIEWED_ADDITIONS) && REVIEWED_ADDITIONS.every(Object.isFrozen));
 });
 
 test('cron boundary is exact and order independent', () => {
