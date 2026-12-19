@@ -214,10 +214,10 @@ test('listings are parsed strictly: a missing hash, a duplicate or an unsafe pat
 });
 
 test('reviewed constants match the pinned Atmos contract and the declaration file', () => {
-  assert.equal(REVIEWED_ATMOS_SHA, '6f2752c2afc7cf363b1c61b67011353d03840e6e');
+  assert.equal(REVIEWED_ATMOS_SHA, '8708e5f9e88aff4d4f38998fa798253279939efc');
   const declaration = JSON.parse(read('ops/atmos-production-source.json'));
   assert.ok(declaration.otherAtmosCommits.commits[REVIEWED_ATMOS_SHA].includes('tools/current-run-publisher-stand-aside.mjs'));
-  // data/optional_variables.json at 6f2752c2a: the six ECMWF optional layers, all from fetch_upperair.py.
+  // data/optional_variables.json at 8708e5f9e: the six ECMWF optional layers, all from fetch_upperair.py.
   assert.deepEqual(REQUIRED_OPTIONAL, {ecmwf: ['gh500', 'gh850', 'gh925', 'wind500', 'wind850', 'wind925']});
   assert.equal(NATIVE_REPRESENTATION, 'native-rgba128-halo-l2-t2-r3-b3-row-v1');
 });
