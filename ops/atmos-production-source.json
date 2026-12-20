@@ -71,6 +71,9 @@
   "otherAtmosCommits": {
     "note": "Independently qualified Atmos pins that are NOT the ordinary producer source. Each may appear only in its listed files; a new Atmos SHA anywhere in .github/workflows or tools must be added here or declared above.",
     "commits": {
+      "14b714b64c969e071bce9d43f499d6d652990ab5": [
+        ".github/workflows/staging-release-upload-rehearsal.yml"
+      ],
       "0024da5a06925140d9681ef46303f751fda9ef54": [
         "tools/staging-place-renewal-policy.json"
       ],

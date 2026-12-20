@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `6cd3aefd186b3caa0cabded45e213e059138cb2517008b17c332b778c4ba59ff`.
+Source digest (registry and workflow bytes): `072761acfe742c4d5ea4491664a04eab45e8159bd190f8165934e4f9c56cfca1`.
 
-83 workflows. Ordering and output are deterministic; no API request or clock is used.
+85 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -63,6 +63,7 @@ Source digest (registry and workflow bytes): `6cd3aefd186b3caa0cabded45e213e0591
 | [production-wind100-scope-preflight](#production-wind100-scope-preflight) | control-plane / Native wind | diagnostic | Prove dedicated cleanup token permissions with disposable production objects before Wind100 publication. | [guide](../docs/production-wind100-credential-scope.md) |
 | [publish-current-model-production](#publish-current-model-production) | models / Component publication | recurring | Qualify and publish one authenticated collector result independently of sibling models. | [guide](../docs/current-model-artifact-handoff.md) |
 | [qualify-bake-throughput](#qualify-bake-throughput) | models / Bake qualification | diagnostic | Qualify full-grid GFS frame throughput and runner memory without provider or publication access. | [guide](../docs/bake-throughput-qualification.md) |
+| [release-claims-write-check](#release-claims-write-check) | maintenance / Storage boundaries | diagnostic | Check by hand that the whole bake's storage key may write, list and read a release reservation and that a second write is refused. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [resume-model-publication](#resume-model-publication) | models / Publication recovery | manual-supported | Recover publication from the explicitly reviewed retained run without recollecting models. | [guide](../docs/resume-model-publication.md) |
 | [road-production-release](#road-production-release) | releases / Road product | manual-supported | Build, reseal and publish an exact Atmos master SHA to road.weatherx.org through the Atmos release guard. | [guide](../docs/road-production-release.md) |
 | [satellite-archive](#satellite-archive) | archives / Satellite and radar | recurring | Collect hourly archive tails or explicit bounded historical batches. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
@@ -80,6 +81,7 @@ Source digest (registry and workflow bytes): `6cd3aefd186b3caa0cabded45e213e0591
 | [staging-model-selection](#staging-model-selection) | staging / Experimental models | manual-supported | Select the reviewed model components for a staging candidate. | [guide](../docs/STAGING_MODEL_COMPONENTS.md) |
 | [staging-place-renewal](#staging-place-renewal) | staging / Places | recurring | Renew the reviewed staging place data through the existing controller; dispatched by the scheduler Worker on the policy slots. | [guide](../docs/staging-place-renewal-plan.md) |
 | [staging-places](#staging-places) | staging / Places | manual-supported | Prepare and qualify the isolated staging place data. | [guide](../docs/staging-places.md) |
+| [staging-release-upload-rehearsal](#staging-release-upload-rehearsal) | staging / Publication rehearsal | diagnostic | Rehearse the reviewed whole-release publisher with a made-up release in the staging data bucket; nothing is promoted or deleted. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-search-reader](#staging-search-reader) | staging / Search | manual-supported | Activate the guarded staging search reader and verify its boundary. | [guide](../docs/staging-search-reader.md) |
 | [staging-search](#staging-search) | staging / Search | recurring | Prepare isolated search data for staging qualification and renew its lease; the scheduler Worker dispatches the renewal every 6 h. | [guide](../docs/staging-search.md) |
 | [staging-shared-read-pin](#staging-shared-read-pin) | staging / Shared data reading | manual-supported | Pin the reviewed shared-data selection for staging. | [guide](../docs/STAGING_SHARED_READ.md) |
@@ -1465,6 +1467,31 @@ Checkout declarations (not a claim of approval or checkout success):
 Variable references (declared names only; values and activation unknown): none detected.
 
 
+## release-claims-write-check
+
+[.github/workflows/release-claims-write-check.yml](../.github/workflows/release-claims-write-check.yml#L1) · <code>WeatherX release reservation storage check</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/release-claims-write-check.yml#L9).
+
+Workflow permissions: <code>{}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [check](../.github/workflows/release-claims-write-check.yml#L15) ← no needs | <code>ubuntu-latest</code> | <code>production</code> | <code>5</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [check](../.github/workflows/release-claims-write-check.yml#L15): <code>github.event_name == 'workflow_dispatch' &amp;&amp; github.ref == 'refs/heads/main'</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| No direct checkout; inspect linked reusable jobs | — | — |
+
+Variable references (declared names only; values and activation unknown): none detected.
+
+
 ## resume-model-publication
 
 [.github/workflows/resume-model-publication.yml](../.github/workflows/resume-model-publication.yml#L1) · <code>Resume reviewed retained model publication</code>
@@ -1888,6 +1915,31 @@ Checkout declarations (not a claim of approval or checkout success):
 | [places / Checkout reviewed producer and consumer with no retained Git credentials](../.github/workflows/staging-places.yml#L95) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): [STAGING_DATA_ISOLATION_APPROVED](../.github/workflows/staging-places.yml#L66), [STAGING_PLACES_APPROVED_ATMOS_SHA](../.github/workflows/staging-places.yml#L69), [STAGING_PLACES_APPROVED_COMPLETION_SHA256](../.github/workflows/staging-places.yml#L74), [STAGING_PLACES_APPROVED_FAMILY](../.github/workflows/staging-places.yml#L70), [STAGING_PLACES_APPROVED_MANIFEST_SHA256](../.github/workflows/staging-places.yml#L73), [STAGING_PLACES_APPROVED_PLAINTEXT_SHA256](../.github/workflows/staging-places.yml#L72), [STAGING_PLACES_APPROVED_POINTER_SHA256](../.github/workflows/staging-places.yml#L75), [STAGING_PLACES_APPROVED_QUALIFIER_SHA256](../.github/workflows/staging-places.yml#L76), [STAGING_PLACES_APPROVED_SEED_SHA256](../.github/workflows/staging-places.yml#L71), [STAGING_PLACES_APPROVED_WORKFLOW_SHA](../.github/workflows/staging-places.yml#L68), [STAGING_PLACES_ENABLED](../.github/workflows/staging-places.yml#L65), [STAGING_R2_ACCOUNT_ID](../.github/workflows/staging-places.yml#L67).
+
+
+## staging-release-upload-rehearsal
+
+[.github/workflows/staging-release-upload-rehearsal.yml](../.github/workflows/staging-release-upload-rehearsal.yml#L1) · <code>WeatherX whole-release upload rehearsal on staging</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/staging-release-upload-rehearsal.yml#L9).
+
+Workflow permissions: <code>{}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [rehearse](../.github/workflows/staging-release-upload-rehearsal.yml#L15) ← no needs | <code>ubuntu-latest</code> | <code>staging</code> | <code>45</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [rehearse](../.github/workflows/staging-release-upload-rehearsal.yml#L15): <code>github.event_name == 'workflow_dispatch' &amp;&amp; github.ref == 'refs/heads/main'</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [rehearse / Checkout the reviewed publisher without retained credentials](../.github/workflows/staging-release-upload-rehearsal.yml#L20) | <code>weatherx-hq/atmos</code> | <code>14b714b64c969e071bce9d43f499d6d652990ab5</code> |
+
+Variable references (declared names only; values and activation unknown): none detected.
 
 
 ## staging-search-reader
