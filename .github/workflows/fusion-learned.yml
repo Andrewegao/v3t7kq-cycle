@@ -560,10 +560,12 @@ jobs:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
         run: data/.venv/bin/python -I data/fusion_learned_store.py push --area tables --local "$RUNNER_TEMP/learned/tables"
-      # One comparison, one engine: until its first verdict (2027-01-04 at the earliest) the shadow is issued with the two
-      # engine files of the atmos commit below, the ones it used when this was added. They are put in place for the issue
-      # command alone and taken out again, so the tables and every other file stay the checkout's, and an engine change on
-      # atmos master cannot enter the comparison half way. After the verdict, remove this step and the held lines below.
+      # The running comparison keeps two engine files until its first verdict (2027-01-04 at the earliest): the shadow is
+      # issued with fuse.ts and prepare.ts of the atmos commit below, the ones it used when this was added. They are put in
+      # place for the issue command alone and taken out again, so the tables and every other file stay the checkout's.
+      # Only these two are held. The other files that make the shadow's numbers come from the checkout, above all skill.ts,
+      # gate.ts, bias.ts, confidence.ts and anchor.ts beside them: atmos master must not change those until the verdict.
+      # After the verdict, remove this step and the held lines below.
       - name: Fetch the engine files the running comparison uses (two files of one fixed atmos commit)
         if: ${{ steps.ready.outputs.ready == 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
