@@ -560,12 +560,39 @@ jobs:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
         run: data/.venv/bin/python -I data/fusion_learned_store.py push --area tables --local "$RUNNER_TEMP/learned/tables"
+      # The running comparison keeps two engine files until its first verdict (2027-01-04 at the earliest): the shadow is
+      # issued with fuse.ts and prepare.ts of the atmos commit below, the ones it used when this was added. They are put in
+      # place for the issue command alone and taken out again, so the tables and every other file stay the checkout's.
+      # Only these two are held. The other files that make the shadow's numbers come from the checkout, above all skill.ts,
+      # gate.ts, bias.ts, confidence.ts and anchor.ts beside them: atmos master must not change those until the verdict.
+      # After the verdict, remove this step and the held lines below.
+      - name: Fetch the engine files the running comparison uses (two files of one fixed atmos commit)
+        if: ${{ steps.ready.outputs.ready == 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: f02309267b769c3f0e4657dea46b9306be47e698
+          path: held-engine
+          sparse-checkout: |
+            /app/src/fusion/fuse.ts
+            /app/src/fusion/prepare.ts
+          sparse-checkout-cone-mode: false
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
       - name: Issue the shadow for the held-out stations (per-station lines stay on the runner)
         id: issue
         if: ${{ steps.ready.outputs.ready == 'true' }}
         timeout-minutes: 40
         run: |
           logs="$RUNNER_TEMP/learned/logs"; mkdir -p "$logs"
+          engine=app/src/fusion
+          printf "%s  held-engine/$engine/%s\n" \
+            7bb65259de9b9151101c96e35375b5a0f821755c44e2ff5a64aa1f9ac43683a2 fuse.ts \
+            83cb27a8dee24744df9401970b2b3568555dd502e009c79eb4d0ba9593d52265 prepare.ts \
+            | sha256sum --check --strict --status || { echo '::error::the held engine files are not the two the comparison uses; nothing issued'; exit 1; }
+          trap 'git checkout --quiet HEAD -- "$engine/fuse.ts" "$engine/prepare.ts"' EXIT
+          cp "held-engine/$engine/fuse.ts" "held-engine/$engine/prepare.ts" "$engine/"
           app/node_modules/.bin/tsx ops/fusion/learned-shadow.ts issue --tables "$RUNNER_TEMP/learned/tables/$RUN_ID" \
             --out "$RUNNER_TEMP/learned/shadow" > "$logs/issue.jsonl"
           finished="$(jq -cR 'fromjson? | select(.event == "issue_finished")' "$logs/issue.jsonl")"
