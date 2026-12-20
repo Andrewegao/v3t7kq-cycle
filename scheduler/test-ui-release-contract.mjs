@@ -240,6 +240,10 @@ function validateMembersCompleteness(workflow) {
   // the published index goes before any layer changes and the new one comes after every layer is right
   const order = ['deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json"', 'copyto "$f"', 'deletefile "$SERVED_RUNS/$RUN_ID/members/$name"', 'copyto "$dir/members-index.json"'].map(call => steps[serve].indexOf(call));
   assert.ok(order[0] > 0 && order.every((at, k) => k === 0 || at > order[k - 1]), 'the published index goes first, the new one comes last');
+  // a build that only adds entries of another element removes no index, and only after staging's own index, list of layers and headers were compared
+  const adding = steps[serve].indexOf('if [ "$adds" != true ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json"');
+  assert.ok(adding > 0 && steps[serve].slice(0, adding).split('adds=true').length === 2 && steps[serve].slice(0, adding).split('adds=false').length === 4, 'only an adding build keeps the published index, after its comparisons');
+  assert.ok(steps[serve].includes('cmp -s "$now" "$was" || { echo "::error::') && steps[serve].includes('[ "$back" = "$sum" ] || { echo "::error::'), 'an adding build compares the index on staging and reads each new layer back');
   // an equal build is left alone, only after its index, its list of layers and each header were compared
   const skip = steps[serve].indexOf('if [ "$same" = true ]; then echo "::notice::Staging already has exactly this members layer');
   assert.ok(skip > 0 && skip < order[0] && steps[serve].slice(0, skip).split('|| same=false\n').length === 4, 'serve leaves an equal layer alone only after three comparisons');
@@ -253,7 +257,7 @@ function validateMembersCompleteness(workflow) {
 {
   const learned = await readWorkflow('fusion-learned.yml');
   validateMembersCompleteness(learned);
-  const dropIndex = learned.match(/^          code=0; rclone --s3-no-check-bucket deletefile "\$SERVED_RUNS\/\$RUN_ID\/members\/members-index\.json".*\n/m)[0];
+  const dropIndex = learned.match(/^          code=0; if \[ "\$adds" != true \]; then rclone --s3-no-check-bucket deletefile "\$SERVED_RUNS\/\$RUN_ID\/members\/members-index\.json".*\n/m)[0];
   const compare = learned.match(/^      - name: May the new layer replace the published one[^]*?(?=^      # serve: )/m)[0];
   for (const [from, to, why] of [
     [" && steps.fuller.outputs.publish == 'true' }}", ' }}', /served only after the comparison/],
@@ -264,6 +268,9 @@ function validateMembersCompleteness(workflow) {
     ['        id: daily\n', '        id: fuller\n', /one step answers as fuller/],
     [compare, '', /not as pinned: May the new layer/],
     [dropIndex, '', /the published index goes first/],
+    ['if [ "$adds" != true ]; then rclone', 'if false; then rclone', /only an adding build keeps the published index/],
+    ['<<<"$have"; then adds=false; break; fi', '<<<"$have"; then break; fi', /only an adding build keeps the published index/],
+    ['            [ "$back" = "$sum" ] || {', '            true || {', /reads each new layer back/],
     ['  [ "$(sort <<<"$have")" = "$want" ] || same=false\n', '  true\n', /leaves an equal layer alone only after/],
     ['"$RUNNER_TEMP/members-header" || same=false\n', '"$RUNNER_TEMP/members-header" || true\n', /leaves an equal layer alone only after/],
     ['        id: pull\n        continue-on-error: true\n', '        id: pull\n', /goes on without the learned state/],
@@ -709,7 +716,8 @@ for (const workflowName of workflowNames) {
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/live-display-index.json" 2>/dev/null || code=$?',
         'code=0; timeout -k 10 60 rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$run/members/display/display-index.json" 2>/dev/null || code=$?',
         'timeout -k 10 60 rclone --s3-no-check-bucket delete "$SERVED_RUNS/$run/members/display" --include \'/series-*.bin\' --include \'/manifest-*.json\' --include \'/mask-*.png\' --include \'/frame-*.png\' || code=$?',
-        'code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?',
+        'code=0; if [ "$adds" != true ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?; fi',
+        'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/${f##*/}" || continue',  // a build that only adds: a layer no index names yet
         'rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"',
         'if [ ! -f "$dir/$name" ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/$name"; echo "removed: $name, which the new index does not list"; fi',
         'rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json" || rclone --s3-no-check-bucket copyto "$dir/members-index.json" "$SERVED_RUNS/$RUN_ID/members/members-index.json"',
@@ -787,9 +795,40 @@ for (const workflowName of workflowNames) {
           "            done",
           "          fi",
           "          if [ \"$same\" = true ]; then echo \"::notice::Staging already has exactly this members layer of run $RUN_ID (same index, its layers in place); nothing is removed or uploaded.\"; exit 0; fi",
-          "          code=0; rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || code=$?",
+          "          was=\"$RUNNER_TEMP/members-published.json\" now=\"$RUNNER_TEMP/members-index-now.json\" adds=false",
+          "          if jq -e -s 'length == 2 and (.[0] as $was | .[1] as $new | ($was.regions | type) == \"object\" and $was.regions != {} and $was.runId == $new.runId",
+          "            and all($was.regions | to_entries[]; $new.regions[.key] == .value) and all($new.regions | to_entries[]; .value.key == \"layer-\\(.key).bin\")",
+          "            and ((($new.regions | keys) - ($was.regions | keys)) | length > 0 and all(.[]; test(\"\\\\A[a-z0-9]{1,8}-(rh|wind)\\\\z\"))))' \"$was\" \"$dir/members-index.json\" >/dev/null 2>&1; then adds=true; fi",
+          "          if [ \"$adds\" = true ]; then",
+          "            for k in 1 2 3; do",
+          "              [ \"$k\" = 1 ] || sleep \"${READ_PAUSE:-3}\"",
+          "              code=0; rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" > \"$now\" || code=$?",
+          "              if cmp -s \"$now\" \"$was\"; then break; fi",
+          "            done",
+          "            cmp -s \"$now\" \"$was\" || { echo \"::error::the members index of run $RUN_ID on staging does not read as the one this build was compared with (rclone exit $code); nothing is removed or uploaded.\"; exit 1; }",
+          "            have=\"$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\")\" || { echo \"::error::this build only adds to the index of run $RUN_ID, but the list of the layers on staging could not be read; nothing is removed or uploaded.\"; exit 1; }",
+          "            for entry in $(jq -r '.regions[] | \"\\(.bytes);\\(.key)\"' \"$was\"); do",
+          "              if ! grep -qxF \"$entry\" <<<\"$have\"; then adds=false; break; fi",
+          "              rclone --s3-no-check-bucket cat --count 80 \"$SERVED_RUNS/$RUN_ID/members/${entry#*;}\" > \"$RUNNER_TEMP/members-header\" || { echo \"::error::this build only adds to the index of run $RUN_ID, but the header of ${entry#*;} on staging could not be read; nothing is removed or uploaded.\"; exit 1; }",
+          "              head -c 80 \"$dir/${entry#*;}\" | cmp -s - \"$RUNNER_TEMP/members-header\" || adds=false",
+          "            done",
+          "            if [ \"$adds\" = true ]; then echo \"This build only adds to the published index of run $RUN_ID; that index and its layers stay until the new index is written.\"",
+          "            else echo \"::warning::a layer that the published index of run $RUN_ID names is not in place on staging; the run is published as a whole.\"; fi",
+          "          fi",
+          "          code=0; if [ \"$adds\" != true ]; then rclone --s3-no-check-bucket deletefile \"$SERVED_RUNS/$RUN_ID/members/members-index.json\" || code=$?; fi",
           "          [[ \"$code\" =~ ^(0|3|4)$ ]] || { echo \"::error::the published members index of run $RUN_ID could not be removed (rclone exit $code); its layers stay as they are.\"; exit 1; }",
           "          for f in \"$dir\"/layer-*.bin; do",
+          "            if [ \"$adds\" = true ]; then",
+          "              if jq -e --arg key \"${f##*/}\" 'any(.regions[]; .key == $key)' \"$was\" >/dev/null; then continue; fi      # published: never written",
+          "              sum=\"$(sha256sum < \"$f\")\" back=\"\"",
+          "              for try in 1 2; do",
+          "                rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/${f##*/}\" || continue",
+          "                back=\"$(rclone --s3-no-check-bucket cat \"$SERVED_RUNS/$RUN_ID/members/${f##*/}\" | sha256sum)\"",
+          "                if [ \"$back\" = \"$sum\" ]; then break; fi",
+          "              done",
+          "              [ \"$back\" = \"$sum\" ] || { echo \"::error::${f##*/} of run $RUN_ID could not be uploaded and read back, twice; the published index and its layers stay as they are.\"; exit 1; }",
+          "              continue",
+          "            fi",
           "            rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\" || rclone --s3-no-check-bucket copyto \"$f\" \"$SERVED_RUNS/$RUN_ID/members/$(basename \"$f\")\"",
           "          done",
           "          there=\"$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' \"$SERVED_RUNS/$RUN_ID/members/\")\"",
