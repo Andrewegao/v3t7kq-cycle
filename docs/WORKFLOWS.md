@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `d6ab3eae48baf86d302946a0f01112476e3163ca6f1e894dd546b2b445305993`.
+Source digest (registry and workflow bytes): `751dc7318beb2d36a6a620114b3781d50f56bf1c68080c87679133367005e1e7`.
 
 83 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -132,9 +132,9 @@ Workflow permissions: <code>{"contents":"read","actions":"read"}</code>. Workflo
 | [publish-nam-hi](../.github/workflows/bake.yml#L274) ← <code>regional-nam-hi</code> | <code>./.github/workflows/publish-current-model-production.yml</code> | not declared | not declared | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
 | [publish-nam-ak](../.github/workflows/bake.yml#L285) ← <code>regional-nam-ak</code> | <code>./.github/workflows/publish-current-model-production.yml</code> | not declared | not declared | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
 | [component-publish-status](../.github/workflows/bake.yml#L296) ← <code>["publish-ecmwf","publish-gfs","publish-hrrr","publish-aifs","publish-icon","publish-hrdps","publish-arome-antilles","publish-hrrr-ak","publish-nam","publish-nam-hi","publish-nam-ak","fallback-gate"]</code> | <code>ubuntu-latest</code> | not declared | <code>3</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
-| [bake](../.github/workflows/bake.yml#L325) ← <code>["core-ecmwf","core-gfs","core-hrrr","core-aifs","regional-icon","regional-hrdps","regional-arome-antilles","regional-hrrr-ak","regional-nam","regional-nam-hi","regional-nam-ak","fallback-gate"]</code> | <code>ubuntu-latest</code> | <code>production</code> | <code>300</code> | <code>{"group":"weatherx-data-maintenance","cancel-in-progress":false}</code> | not declared | inherits workflow/default policy |
-| [model-status](../.github/workflows/bake.yml#L661) ← <code>["core-ecmwf","core-gfs","core-hrrr","core-aifs","regional-icon","regional-hrdps","regional-arome-antilles","regional-hrrr-ak","regional-nam","regional-nam-hi","regional-nam-ak","bake","fallback-gate"]</code> | <code>ubuntu-latest</code> | not declared | <code>8</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"read"}</code> |
-| [run-summary](../.github/workflows/bake.yml#L688) ← <code>["core-ecmwf","staging-wind100","production-wind100","core-gfs","core-hrrr","core-aifs","regional-icon","regional-hrdps","regional-arome-antilles","regional-hrrr-ak","regional-nam","regional-nam-hi","regional-nam-ak","publish-ecmwf","publish-gfs","publish-hrrr","publish-aifs","publish-icon","publish-hrdps","publish-arome-antilles","publish-hrrr-ak","publish-nam","publish-nam-hi","publish-nam-ak","bake","fallback-gate"]</code> | <code>ubuntu-latest</code> | not declared | <code>3</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"read"}</code> |
+| [bake](../.github/workflows/bake.yml#L325) ← <code>["core-ecmwf","core-gfs","core-hrrr","core-aifs","regional-icon","regional-hrdps","regional-arome-antilles","regional-hrrr-ak","regional-nam","regional-nam-hi","regional-nam-ak","fallback-gate"]</code> | <code>ubuntu-latest</code> | <code>production</code> | <code>350</code> | <code>{"group":"weatherx-data-maintenance","cancel-in-progress":false}</code> | not declared | inherits workflow/default policy |
+| [model-status](../.github/workflows/bake.yml#L662) ← <code>["core-ecmwf","core-gfs","core-hrrr","core-aifs","regional-icon","regional-hrdps","regional-arome-antilles","regional-hrrr-ak","regional-nam","regional-nam-hi","regional-nam-ak","bake","fallback-gate"]</code> | <code>ubuntu-latest</code> | not declared | <code>8</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"read"}</code> |
+| [run-summary](../.github/workflows/bake.yml#L689) ← <code>["core-ecmwf","staging-wind100","production-wind100","core-gfs","core-hrrr","core-aifs","regional-icon","regional-hrdps","regional-arome-antilles","regional-hrrr-ak","regional-nam","regional-nam-hi","regional-nam-ak","publish-ecmwf","publish-gfs","publish-hrrr","publish-aifs","publish-icon","publish-hrdps","publish-arome-antilles","publish-hrrr-ak","publish-nam","publish-nam-hi","publish-nam-ak","bake","fallback-gate"]</code> | <code>ubuntu-latest</code> | not declared | <code>3</code> | no job group; workflow-wide limit still applies if declared | not declared | <code>{"contents":"read","actions":"read"}</code> |
 
 Declared job conditions (additional step/helper checks may apply):
 
@@ -164,21 +164,21 @@ Declared job conditions (additional step/helper checks may apply):
 - [publish-nam-hi](../.github/workflows/bake.yml#L275): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (!cancelled() &amp;&amp; needs.regional-nam-hi.result == 'success' &amp;&amp; vars.CURRENT_RUN_COMPONENT_PUBLISH_ENABLED == 'true') }}</code>
 - [publish-nam-ak](../.github/workflows/bake.yml#L286): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (!cancelled() &amp;&amp; needs.regional-nam-ak.result == 'success' &amp;&amp; vars.CURRENT_RUN_COMPONENT_PUBLISH_ENABLED == 'true') }}</code>
 - [component-publish-status](../.github/workflows/bake.yml#L297): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (always()) &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
-- [bake](../.github/workflows/bake.yml#L339): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (always() &amp;&amp; !cancelled() &amp;&amp; needs.core-ecmwf.result == 'success' &amp;&amp; needs.core-gfs.result == 'success' &amp;&amp; (needs.core-hrrr.result == 'success' &#124;&#124; needs.core-hrrr.result == 'failure') &amp;&amp; (needs.core-aifs.result == 'success' &#124;&#124; needs.core-aifs.result == 'failure') &amp;&amp; (inputs.recovery_run_id == '' &#124;&#124; (needs.core-hrrr.result == 'success' &amp;&amp; needs.core-aifs.result == 'success' &amp;&amp; needs.regional-icon.result == 'success' &amp;&amp; needs.regional-hrdps.result == 'success' &amp;&amp; needs.regional-arome-antilles.result == 'success' &amp;&amp; needs.regional-hrrr-ak.result == 'success' &amp;&amp; needs.regional-nam.result == 'success' &amp;&amp; needs.regional-nam-hi.result == 'success' &amp;&amp; needs.regional-nam-ak.result == 'success'))) &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
-- [model-status](../.github/workflows/bake.yml#L662): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (always()) &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
-- [run-summary](../.github/workflows/bake.yml#L690): <code>${{ always() &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
+- [bake](../.github/workflows/bake.yml#L340): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (always() &amp;&amp; !cancelled() &amp;&amp; needs.core-ecmwf.result == 'success' &amp;&amp; needs.core-gfs.result == 'success' &amp;&amp; (needs.core-hrrr.result == 'success' &#124;&#124; needs.core-hrrr.result == 'failure') &amp;&amp; (needs.core-aifs.result == 'success' &#124;&#124; needs.core-aifs.result == 'failure') &amp;&amp; (inputs.recovery_run_id == '' &#124;&#124; (needs.core-hrrr.result == 'success' &amp;&amp; needs.core-aifs.result == 'success' &amp;&amp; needs.regional-icon.result == 'success' &amp;&amp; needs.regional-hrdps.result == 'success' &amp;&amp; needs.regional-arome-antilles.result == 'success' &amp;&amp; needs.regional-hrrr-ak.result == 'success' &amp;&amp; needs.regional-nam.result == 'success' &amp;&amp; needs.regional-nam-hi.result == 'success' &amp;&amp; needs.regional-nam-ak.result == 'success'))) &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
+- [model-status](../.github/workflows/bake.yml#L663): <code>${{ inputs.staging_wind100_only != true &amp;&amp; (always()) &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
+- [run-summary](../.github/workflows/bake.yml#L691): <code>${{ always() &amp;&amp; needs.fallback-gate.outputs.run != 'false' }}</code>
 
 Checkout declarations (not a claim of approval or checkout success):
 
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
-| [bake / checkout exact public bake diagnostic controller](../.github/workflows/bake.yml#L341) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
-| [bake / checkout atmos (private, read-only deploy key)](../.github/workflows/bake.yml#L355) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
-| [bake / checkout this reviewed recovery transfer checker](../.github/workflows/bake.yml#L471) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
-| [model-status / step 1](../.github/workflows/bake.yml#L669) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [run-summary / step 1](../.github/workflows/bake.yml#L697) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [bake / checkout exact public bake diagnostic controller](../.github/workflows/bake.yml#L342) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
+| [bake / checkout atmos (private, read-only deploy key)](../.github/workflows/bake.yml#L356) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
+| [bake / checkout this reviewed recovery transfer checker](../.github/workflows/bake.yml#L472) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
+| [model-status / step 1](../.github/workflows/bake.yml#L670) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [run-summary / step 1](../.github/workflows/bake.yml#L698) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 
-Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ENABLED](../.github/workflows/bake.yml#L176), [PRODUCTION_WIND100_CALL_ENABLED](../.github/workflows/bake.yml#L99), [R2_FALLBACK_MIRROR_ENABLED](../.github/workflows/bake.yml#L618).
+Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ENABLED](../.github/workflows/bake.yml#L176), [PRODUCTION_WIND100_CALL_ENABLED](../.github/workflows/bake.yml#L99), [R2_FALLBACK_MIRROR_ENABLED](../.github/workflows/bake.yml#L619).
 
 
 ## cams-chain
@@ -229,7 +229,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [ingest / Checkout exact controller](../.github/workflows/cams-ingest.yml#L116) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [ingest / Checkout pinned Atmos producers](../.github/workflows/cams-ingest.yml#L125) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [ingest / Checkout pinned Atmos producers](../.github/workflows/cams-ingest.yml#L125) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/cams-ingest.yml#L98).
 
@@ -261,7 +261,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [plan / step 1](../.github/workflows/catalog-bake.yml#L62) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [model / Checkout WeatherX](../.github/workflows/catalog-bake.yml#L117) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [model / Checkout WeatherX](../.github/workflows/catalog-bake.yml#L117) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 | [model / Checkout the stand-aside check](../.github/workflows/catalog-bake.yml#L131) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [summary / step 1](../.github/workflows/catalog-bake.yml#L341) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 
@@ -411,7 +411,7 @@ Checkout declarations (not a claim of approval or checkout success):
 
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
-| [collector / checkout atmos core collector (same approved commit, read-only deploy key)](../.github/workflows/collect-core-model.yml#L35) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [collector / checkout atmos core collector (same approved commit, read-only deploy key)](../.github/workflows/collect-core-model.yml#L35) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 | [collector / checkout this reviewed recovery controller](../.github/workflows/collect-core-model.yml#L47) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
@@ -433,7 +433,7 @@ Checkout declarations (not a claim of approval or checkout success):
 
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
-| [collector / checkout atmos regional collector (same approved commit, read-only deploy key)](../.github/workflows/collect-regional-model.yml#L35) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [collector / checkout atmos regional collector (same approved commit, read-only deploy key)](../.github/workflows/collect-regional-model.yml#L35) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 | [collector / checkout this reviewed recovery controller](../.github/workflows/collect-regional-model.yml#L47) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
@@ -587,7 +587,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [recover / Checkout exact recovery controller](../.github/workflows/five-feed-recovery.yml#L60) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
-| [recover / Checkout unchanged qualified five-feed producers](../.github/workflows/five-feed-recovery.yml#L67) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [recover / Checkout unchanged qualified five-feed producers](../.github/workflows/five-feed-recovery.yml#L67) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/five-feed-recovery.yml#L30), [CURRENT_RUN_COMPONENT_PUBLISH_ENABLED](../.github/workflows/five-feed-recovery.yml#L37).
 
@@ -878,7 +878,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [ingest / Checkout exact controller](../.github/workflows/glofas-ingest.yml#L109) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [ingest / Checkout pinned Atmos producers](../.github/workflows/glofas-ingest.yml#L118) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [ingest / Checkout pinned Atmos producers](../.github/workflows/glofas-ingest.yml#L118) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/glofas-ingest.yml#L96).
 
@@ -1028,7 +1028,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | --- | --- | --- |
 | [plan / step 1](../.github/workflows/observation-refresh.yml#L51) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [refresh / Checkout exact recovery controller](../.github/workflows/observation-refresh.yml#L110) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
-| [refresh / Checkout unchanged qualified five-feed producers](../.github/workflows/observation-refresh.yml#L117) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [refresh / Checkout unchanged qualified five-feed producers](../.github/workflows/observation-refresh.yml#L117) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/observation-refresh.yml#L80), [CURRENT_RUN_COMPONENT_PUBLISH_ENABLED](../.github/workflows/observation-refresh.yml#L87), [OBSERVATION_REFRESH_ENABLED](../.github/workflows/observation-refresh.yml#L61).
 
@@ -1261,7 +1261,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | --- | --- | --- |
 | [renew / step 1](../.github/workflows/production-place-renewal.yml#L54) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [renew / Checkout exact reviewed producer and consumer without retained credentials](../.github/workflows/production-place-renewal.yml#L61) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_SHA }}</code> |
-| [renew / Checkout the declared production publisher without retained credentials](../.github/workflows/production-place-renewal.yml#L84) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [renew / Checkout the declared production publisher without retained credentials](../.github/workflows/production-place-renewal.yml#L84) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/production-place-renewal.yml#L50), [PRODUCTION_PLACES_RENEWAL_ATMOS_SHA](../.github/workflows/production-place-renewal.yml#L48), [PRODUCTION_PLACES_RENEWAL_CONTROLLER_SHA256](../.github/workflows/production-place-renewal.yml#L52), [PRODUCTION_PLACES_RENEWAL_ENABLED](../.github/workflows/production-place-renewal.yml#L37).
 
@@ -1359,7 +1359,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [wind100 / step 3](../.github/workflows/production-wind100-recurring.yml#L69) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [wind100 / Checkout the exact ordinary core producer](../.github/workflows/production-wind100-recurring.yml#L75) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [wind100 / Checkout the exact ordinary core producer](../.github/workflows/production-wind100-recurring.yml#L75) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 | [wind100 / Checkout the exact reviewed point-only augmenter and publisher](../.github/workflows/production-wind100-recurring.yml#L84) | <code>weatherx-hq/atmos</code> | <code>9174329db6ca8527569e67f14ef70406dedefb69</code> |
 
 Variable references (declared names only; values and activation unknown): [PRODUCTION_WIND100_APPROVED_SOURCE_SHA](../.github/workflows/production-wind100-recurring.yml#L41), [PRODUCTION_WIND100_CONTROLLER_SHA256](../.github/workflows/production-wind100-recurring.yml#L43), [PRODUCTION_WIND100_ENABLED](../.github/workflows/production-wind100-recurring.yml#L42), [PRODUCTION_WIND100_GC_READY_SHA256](../.github/workflows/production-wind100-recurring.yml#L44), [PRODUCTION_WIND100_R2_ACCOUNT_ID](../.github/workflows/production-wind100-recurring.yml#L45).
@@ -1433,7 +1433,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [publisher / checkout authenticated current-run controller](../.github/workflows/publish-current-model-production.yml#L82) | <code>Andrewegao/v3t7kq-cycle</code> | <code>${{ github.sha }}</code> |
-| [publisher / checkout exact qualified Atmos component publisher](../.github/workflows/publish-current-model-production.yml#L89) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [publisher / checkout exact qualified Atmos component publisher](../.github/workflows/publish-current-model-production.yml#L89) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/publish-current-model-production.yml#L53), [CURRENT_RUN_COMPONENT_PUBLISH_ENABLED](../.github/workflows/publish-current-model-production.yml#L52), [CURRENT_RUN_POINT_REUSE_MODEL](../.github/workflows/publish-current-model-production.yml#L73).
 
@@ -1649,7 +1649,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | [collect / step 1](../.github/workflows/sea-planner-refresh.yml#L33) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [collect / Check out the reviewed corridor producer without persisting credentials](../.github/workflows/sea-planner-refresh.yml#L41) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_SHA }}</code> |
 | [publish / step 1](../.github/workflows/sea-planner-refresh.yml#L92) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [publish / Check out only the existing immutable production publisher](../.github/workflows/sea-planner-refresh.yml#L98) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [publish / Check out only the existing immutable production publisher](../.github/workflows/sea-planner-refresh.yml#L98) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 
 Variable references (declared names only; values and activation unknown): [CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L90), [PRODUCTION_SEA_PLANNER_ATMOS_SHA](../.github/workflows/sea-planner-refresh.yml#L19), [PRODUCTION_SEA_PLANNER_BOOTSTRAP_SHA256](../.github/workflows/sea-planner-refresh.yml#L116), [PRODUCTION_SEA_PLANNER_CONTROLLER_SHA256](../.github/workflows/sea-planner-refresh.yml#L20), [PRODUCTION_SEA_PLANNER_ENABLED](../.github/workflows/sea-planner-refresh.yml#L21).
 
@@ -2049,7 +2049,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | Job / checkout step | Repository | Ref |
 | --- | --- | --- |
 | [wind100 / step 3](../.github/workflows/staging-wind100-recurring.yml#L67) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
-| [wind100 / Checkout the exact ordinary core producer](../.github/workflows/staging-wind100-recurring.yml#L73) | <code>weatherx-hq/atmos</code> | <code>30a211be7692868f36380b809cd9b2bb01011e6a</code> |
+| [wind100 / Checkout the exact ordinary core producer](../.github/workflows/staging-wind100-recurring.yml#L73) | <code>weatherx-hq/atmos</code> | <code>5a22c704d3291ca9110e63c35b3ea988d011441d</code> |
 | [wind100 / Checkout the exact reviewed point-only augmenter and publisher](../.github/workflows/staging-wind100-recurring.yml#L82) | <code>weatherx-hq/atmos</code> | <code>9174329db6ca8527569e67f14ef70406dedefb69</code> |
 
 Variable references (declared names only; values and activation unknown): [STAGING_DATA_ISOLATION_APPROVED](../.github/workflows/staging-wind100-recurring.yml#L40), [STAGING_R2_ACCOUNT_ID](../.github/workflows/staging-wind100-recurring.yml#L43), [STAGING_WIND100_CONTROLLER_SHA256](../.github/workflows/staging-wind100-recurring.yml#L42), [STAGING_WIND100_ENABLED](../.github/workflows/staging-wind100-recurring.yml#L41).

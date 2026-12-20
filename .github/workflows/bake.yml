@@ -327,7 +327,8 @@ jobs:
       cancel-in-progress: false
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # 350, GitHub allows 360: on 2026-12-19 a slow runner needed more than 300 and the release was not published.
+    timeout-minutes: 350
     # Join bounded collectors before assembling one release. Missing regional inputs abstain
     # in the roster. Every core collector must have finished (success or failure/timeout, never
     # cancelled or skipped) and ECMWF+GFS must succeed: a failed HRRR or AIFS abstains in
@@ -358,13 +359,13 @@ jobs:
           repository: weatherx-hq/atmos
           # Approved by full Atmos CI. The whole release produced below must pass
           # its own gates before any staging or production consumer can select it.
-          ref: 30a211be7692868f36380b809cd9b2bb01011e6a
+          ref: 5a22c704d3291ca9110e63c35b3ea988d011441d
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 32 # bounded reviewed checkout history
           persist-credentials: false
       - name: Verify approved immutable collector before running source
         run: |
-          test "$(git rev-parse HEAD)" = "30a211be7692868f36380b809cd9b2bb01011e6a"
+          test "$(git rev-parse HEAD)" = "5a22c704d3291ca9110e63c35b3ea988d011441d"
           git diff --exit-code HEAD
       - name: plan conservative no-change fast path
         id: bake_plan
@@ -645,7 +646,7 @@ jobs:
         if: ${{ always() }}
         continue-on-error: true
         env:
-          ATMOS_SHA: 30a211be7692868f36380b809cd9b2bb01011e6a
+          ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d
         run: node "$RUNNER_TEMP/public-diagnostic-controller/tools/bake-public-diagnostic.mjs" retain
       - name: upload encrypted bake diagnostic receipt
         if: ${{ always() }}

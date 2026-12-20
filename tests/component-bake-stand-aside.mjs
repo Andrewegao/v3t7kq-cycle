@@ -177,7 +177,7 @@ test('the upstream probe calls the pinned collector selectors with the bake\'s o
 });
 
 test('collector call strings still match the pinned bake script shape', () => {
-  // The pinned script (Atmos 30a211be7) is not in this repository; these are the reviewed lines.
+  // The pinned script (Atmos 5a22c704d) is not in this repository; these are the reviewed lines.
   assert.equal(COLLECTOR_CALLS.ecmwf, '"$PY" fetch_ecmwf.py --hours 336 --keep 2 ${ecmwf_run_args[@]+"${ecmwf_run_args[@]}"}');
   assert.equal(COLLECTOR_CALLS.gfs, '"$PY" fetch.py --hours 72 --point-hours 336 --keep 2 ');
   assert.equal(COLLECTOR_CALLS.hrrr, '"$PY" fetch_hrrr.py --hours 48 --keep 2 --point-out "$ROOT/data/.hrrr-point" )');
@@ -252,7 +252,7 @@ function hrrrEvidence({manifest = hrrrManifest(), map = {}, point = {}, ...rest}
     point: {EXPECTED_COMPONENT_MANIFEST_SHA256: 'b'.repeat(64), EXPECTED_CATALOG_ROLLBACK_EPOCH: '3',
       ACTIVE_COMPONENT_GENERATION_TIME: HRRR_GENERATION, ...point}, ...rest};
 }
-// The reviewed lines of the pinned bake script (Atmos 30a211be7), in order, as the fixture script.
+// The reviewed lines of the pinned bake script (Atmos 5a22c704d), in order, as the fixture script.
 const hrrrScript = (collector = COLLECTOR_CALLS.hrrr, guards = SAME_RUN_GUARDS, extra = '') =>
   `${guards[0]}  hrrr) ( cd "$ROOT/data" && ${collector} ;;\n${guards[1]}  NATIVE_JSON=x\n${guards[2]}${extra}${guards[3]}  fi\n`;
 
@@ -338,7 +338,7 @@ test('hrrr: a new run, any doubt or a changed pinned bake leaves the bake runnin
   for (const [name, options, reason] of [
     ['new upstream init', {probe: {stdout: '2026101012\n'}}, /2026101012 is not the served hrrr run/],
     ['atmos re-pinned', {head: {stdout: `${'e'.repeat(40)}\n`}}, new RegExp(`atmos checkout e{40} is not the reviewed HRRR pin ${HRRR_REVIEWED_ATMOS_SHA}`)],
-    ['atmos head short sha', {head: {stdout: '30a211be7\n'}}, /atmos checkout unknown is not the reviewed HRRR pin/],
+    ['atmos head short sha', {head: {stdout: '5a22c704d\n'}}, /atmos checkout unknown is not the reviewed HRRR pin/],
     ['atmos head empty', {head: {stdout: ''}}, /atmos checkout unknown is not the reviewed HRRR pin/],
     ['atmos head unreadable', {head: new Error('git failed: not a git repository')}, /check unavailable: git failed/],
     ['probe failed', {probe: new Error('python failed: no init with complete data through +48h')}, /check unavailable: python failed/],
@@ -395,15 +395,15 @@ test('hrrr: the probe asserts hourly leads and calls fetch_hrrr.pick_init(zarr, 
 });
 
 test('hrrr: the reviewed same-run lines are the pinned bake script\'s own', () => {
-  // The pinned script (Atmos 30a211be7) is not in this repository; these are the reviewed lines.
+  // The pinned script (Atmos 5a22c704d) is not in this repository; these are the reviewed lines.
   assert.deepEqual(SAME_RUN_GUARDS, [
     'case "$MODEL" in ecmwf|gfs|aifs|icon|hrrr) HAS_POINT=1 ;; *) HAS_POINT=0 ;; esac\n',
     'NATIVE_CHANGED=0\nif [ "$MODEL" = ecmwf ] || [ "$MODEL" = gfs ]; then\n',
     '  NATIVE_CHANGED="$(node -e \'process.stdout.write(JSON.parse(process.argv[1]).changed ? "1" : "0")\' "$NATIVE_JSON")"\nfi\n',
     '  if [ "$ACTIVE_MODEL_RUN" = "$RUN_ID" ] && [ "$ACTIVE_POINT_RUN" = "$RUN_ID" ] && [ "$NATIVE_CHANGED" = 0 ]; then\n' +
       '    echo "$MODEL and point-$MODEL unchanged ($RUN_ID) — no upload or pointer mutation"\n    exit 0\n']);
-  assert.match(catalog, /ATMOS_SHA: 30a211be7692868f36380b809cd9b2bb01011e6a/);
-  assert.equal(HRRR_REVIEWED_ATMOS_SHA, '30a211be7692868f36380b809cd9b2bb01011e6a');
+  assert.match(catalog, /ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d/);
+  assert.equal(HRRR_REVIEWED_ATMOS_SHA, '5a22c704d3291ca9110e63c35b3ea988d011441d');
 });
 
 test('hrrr: a re-pinned atmos checkout reads nothing else and the bake runs', async () => {
@@ -541,7 +541,7 @@ test('aifs: a new cycle, any doubt or a changed pinned bake leaves the bake runn
   for (const [name, options, reason] of [
     ['new upstream cycle', {probe: {stdout: '2026102006\n'}}, /2026102006 is not the served aifs run/],
     ['atmos re-pinned', {head: {stdout: `${'e'.repeat(40)}\n`}}, new RegExp(`atmos checkout e{40} is not the reviewed AIFS pin ${AIFS_REVIEWED_ATMOS_SHA}`)],
-    ['atmos head short sha', {head: {stdout: '30a211be7\n'}}, /atmos checkout unknown is not the reviewed AIFS pin/],
+    ['atmos head short sha', {head: {stdout: '5a22c704d\n'}}, /atmos checkout unknown is not the reviewed AIFS pin/],
     ['atmos head unreadable', {head: new Error('git failed: not a git repository')}, /check unavailable: git failed/],
     ['no complete run upstream', {probe: new Error('python failed: no complete AIFS-single open-data run found in the last 2 days')}, /check unavailable: python failed/],
     ['empty probe', {probe: {stdout: ''}}, /upstream run unavailable/],
@@ -605,9 +605,9 @@ test('aifs: the probe calls fetch_aifs.latest_run(360) like the bake and prints 
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 
-test('aifs: the reviewed pin, collector call and guard set are the ones reviewed at Atmos 30a211be7', () => {
-  assert.equal(AIFS_REVIEWED_ATMOS_SHA, '30a211be7692868f36380b809cd9b2bb01011e6a');
-  assert.match(catalog, /ATMOS_SHA: 30a211be7692868f36380b809cd9b2bb01011e6a/);
+test('aifs: the reviewed pin, collector call and guard set are the ones reviewed at Atmos 5a22c704d', () => {
+  assert.equal(AIFS_REVIEWED_ATMOS_SHA, '5a22c704d3291ca9110e63c35b3ea988d011441d');
+  assert.match(catalog, /ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d/);
   // HAS_POINT pairs aifs; NATIVE_CHANGED is reset and only set inside the ECMWF/GFS block.
   assert.match(SAME_RUN_GUARDS[0], /ecmwf\|gfs\|aifs\|icon\|hrrr\) HAS_POINT=1/);
   assert.match(SAME_RUN_GUARDS[1], /if \[ "\$MODEL" = ecmwf \] \|\| \[ "\$MODEL" = gfs \]; then/);
