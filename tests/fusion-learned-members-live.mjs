@@ -123,7 +123,8 @@ def canonical_json(value):
 
 // Stand-ins for the private checkout: its Python with the members commands these steps call, and its store module.
 // FAKE_ATMOS is 'before' for a checkout without needs-build and may-publish (argparse exits 2), FAKE_BREAK names one that
-// crashes. With ATMOS_CHECKOUT=<a checkout with data/.venv> the two commands are the real ones.
+// crashes. FAKE_RH: the humidity switch is on, and the two commands add what atmos adds for it (an element switched on during
+// the day: a run without its rh entries is asked for again, and goes out only with the very same temperature entries). With ATMOS_CHECKOUT=<a checkout with data/.venv> the two commands are the real ones.
 const PYTHON = `#!${process.execPath}
 const fs = require('node:fs'), {spawnSync} = require('node:child_process');
 const [, script, command, ...args] = process.argv.slice(2), opt = name => args[args.indexOf(name) + 1];
@@ -152,11 +153,14 @@ if (process.env.ATMOS_CHECKOUT) {
 }
 const read = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const old = read(opt('--published'));
-if (command === 'needs-build') console.log(JSON.stringify({build: !old || (old.build?.complete === false && !process.env.FAKE_LATE)}));
+const plain = index => canon(Object.fromEntries(Object.entries(index.regions).filter(([, entry]) => !entry.element)));
+const lacks = process.env.FAKE_RH && old ? Object.keys(old.regions).filter(id => !old.regions[id].element && !old.regions[id + '-rh']).map(id => id + '-rh') : [];
+if (command === 'needs-build') console.log(JSON.stringify({build: !old || (old.build?.complete === false && !process.env.FAKE_LATE) || lacks.length > 0}));
 else if (command === 'may-publish') {
   const fresh = read(opt('--new')), named = index => Object.fromEntries(Object.entries(index.regions).map(([id, {members}]) => [id, members]));
   const parts = index => !index ? {} : old?.build && fresh.build ? index.build.samples : named(index), now = parts(fresh), had = parts(old);
   const lost = Object.entries(had).flatMap(([region, members]) => members.filter(m => !(now[region] || []).includes(m)).map(m => [region, m]));
+  if (!lost.length && lacks.length && (old.build?.complete !== false || process.env.FAKE_LATE) && (plain(fresh) !== plain(old) || !lacks.some(id => fresh.regions[id]))) lost.push(['rh', 'temperature differs or not built']);
   console.log(JSON.stringify({publish: !lost.length, lost})); process.exit(lost.length ? 3 : 0);
 } else process.exit(2);
 `;
@@ -183,7 +187,8 @@ function layer(body, region = 'na', run = RUN) {
 function membersIndex(run, layers) {
   const regions = Object.fromEntries(Object.entries(layers).map(([id, {build, bytes}]) =>
     [id, {key: `layer-${id}.bin`, bytes: bytes.length, buildId: build, members: ['cmc_gem_hrdps']}]));
-  return {schemaVersion: 1, kind: 'weatherx-fusion-members-index', runId: run, buildId: md(run), regions};
+  const buildId = md(Object.keys(regions).sort().map(id => `${id}:${regions[id].buildId}\n`).join(''));      // as atmos writes it
+  return {schemaVersion: 1, kind: 'weatherx-fusion-members-index', runId: run, buildId, regions};
 }
 const text = value => `${JSON.stringify(value, null, 1)}\n`;
 
@@ -880,7 +885,7 @@ function record(regions) {
   const plan = Object.entries(WHOLE).flatMap(([region, {members}]) => members.map(member => ({region, member})));
   const missing = plan.filter(({region, member}) => !regions[region]?.members.includes(member)).map(entry => ({...entry, why: 'error'}));
   return {complete: !missing.length, members: Object.fromEntries(plan.map(({member}) => [member, 'ok'])),
-    samples: Object.fromEntries(Object.entries(regions).map(([id, {members}]) => [id, members])), missing};
+    samples: Object.fromEntries(Object.entries(regions).filter(([, {element}]) => !element).map(([id, {members}]) => [id, members])), missing};      // the temperature's alone, as atmos
 }
 const indexName = `runs/${RUN}/members/members-index.json`;
 const published = store => Object.keys(JSON.parse(store.get(indexName)).regions).sort();
@@ -1107,6 +1112,146 @@ test('one failed upload is tried once more; an index that cannot be removed stop
   assert.equal(stuck.serve.code, 1); assert.match(stuck.serve.log, /could not be removed \(rclone exit 1\); its layers stay as they are/); assert.deepEqual(store.snapshot(), before);
   const listing = first(t, PART), unlisted = slot(listing, NEWER, {serve: {fail: 'lsf --files-only'}});
   assert.equal(unlisted.serve.code, 1); assert.deepEqual(trusted(listing, 'unlisted'), {index: false, live: []});
+});
+
+// ---- a build that only adds humidity or wind to the published index: the old index stays until the new one replaces it
+const EU_RH = {body: 'europe rh', members: ['dwd_icon_eu'], element: 'relative_humidity_2m'}, BOTH_RH = {...WHOLE, 'na-rh': NA_RH, 'eu-rh': EU_RH};
+const LATE_RH = {env: {FAKE_RH: '1', FAKE_LATE: '1'}}, short = line => line.replace(/ .*\//, ' ');
+const inFolder = (store, run = RUN) => store.names(`runs/${run}/members`).map(name => name.replace(/.*\//, ''));
+// What must hold at any moment: there is an index, and every layer it names is there, whole, and the build it names; the
+// same for the live copy. `spare` are layers that no index names.
+function standing(store, why) {
+  const files = inFolder(store).filter(name => name.startsWith('layer-')), named = new Set();
+  for (const name of [indexName, copyOf(RUN)]) {
+    assert.ok(store.get(name), `${why}: ${name} is there`);
+    for (const {key, bytes, buildId} of Object.values(JSON.parse(store.get(name)).regions)) {
+      assert.ok(files.includes(key), `${why}: ${key} is there`);
+      const body = readFileSync(store.path(`runs/${RUN}/members/${key}`)); named.add(key);
+      assert.deepEqual([body.length, body.subarray(60, 76).toString('hex'), md(body.subarray(80))], [bytes, buildId, buildId], `${why}: ${key}`);
+    }
+  }
+  return {index: published(store), spare: files.filter(name => !named.has(name))};
+}
+const again = (t, from) => { const store = new Store(t); cpSync(from.bucket, store.bucket, {recursive: true}); return store; };
+const onlyAdded = (store, before, names) => { const after = store.snapshot(); for (const name of names) delete after[`runs/${RUN}/members/${name}`]; const was = {...before}; for (const name of names) delete was[`runs/${RUN}/members/${name}`]; assert.deepEqual(after, was); };
+
+test('a build that only adds entries of another element removes nothing: new layers, read back, then the index in one write', t => {
+  for (const missing of [0, 3, 4]) {
+    const store = first(t, WHOLE, {missing}), before = store.snapshot(), old = store.get(indexName), copy = store.get(copyOf(RUN)), done = slot(store, BOTH_RH, LATE_RH);
+    assert.equal(done.built, true); assert.equal(done.serve.code, 0, done.serve.log); assert.match(done.serve.log, /This build only adds to the published index of run 2026121200/);
+    assert.deepEqual(done.serve.writes.map(short), ['copyto layer-eu-rh.bin', 'copyto layer-na-rh.bin', 'copyto members-index.json']);
+    const calls = done.serve.calls.map(short), wrote = calls.indexOf('copyto members-index.json');
+    for (const id of ['eu-rh', 'na-rh']) assert.ok(calls.indexOf(`cat layer-${id}.bin`) > calls.indexOf(`copyto layer-${id}.bin`) && calls.indexOf(`cat layer-${id}.bin`) < wrote, `${id} is read back before the index names it`);
+    assert.deepEqual(standing(store, 'added'), {index: ['eu', 'eu-rh', 'na', 'na-rh'], spare: []}); onlyAdded(store, before, ['layer-eu-rh.bin', 'layer-na-rh.bin', 'members-index.json']);
+    assert.equal(done.live.code, 0, done.live.log); assert.equal(store.get(copyOf(RUN)), copy, 'the temperature on the live site is untouched'); assert.notEqual(store.get(indexName), old);
+    // a later slot: nothing is built, nothing written
+    const last = store.snapshot(), next = slot(store, BOTH_RH, LATE_RH);
+    assert.equal(next.built, false); assert.equal(next.serve.ran, false); assert.deepEqual(next.live.writes, []); assert.deepEqual(store.snapshot(), last);
+  }
+});
+
+// the serve step alone on a build made by hand, with what the first step kept of the published index
+function serveOver(store, regions, {kept = store.get(indexName), change, ...fake} = {}) {
+  rmSync(join(store.temp, 'members'), {recursive: true, force: true});
+  build(store, RUN, Object.fromEntries(Object.entries(regions).map(([id, {body}]) => [id, body])));
+  const file = join(store.temp, 'members/out', RUN, 'members/members-index.json'), index = JSON.parse(readFileSync(file, 'utf8'));
+  for (const [id, {members, element}] of Object.entries(regions)) { index.regions[id].members = members; if (element) index.regions[id].element = element; }
+  change?.(index); writeFileSync(file, text(index));
+  if (kept === null) rmSync(join(store.temp, 'members-published.json'), {force: true}); else writeFileSync(join(store.temp, 'members-published.json'), kept);
+  return store.step('members', SERVE_LAYER, {steps: {served: {outputs: {publish: 'true'}}, todo: {outputs: {layer: 'true'}}, daily: {outcome: 'success'}, fuller: {outputs: {publish: 'true'}}}, ...fake});
+}
+
+test('wind entries are added the same way, also beside humidity that is already published', t => {
+  const store = first(t, WHOLE), wind = {'na-wind': {...NA_RH, element: 'wind_speed_10m'}, 'eu-wind': {...EU_RH, element: 'wind_speed_10m'}};
+  assert.equal(serveOver(store, BOTH_RH).code, 0);
+  const done = serveOver(store, {...BOTH_RH, ...wind});
+  assert.equal(done.code, 0, done.log); assert.deepEqual(done.writes.map(short), ['copyto layer-eu-wind.bin', 'copyto layer-na-wind.bin', 'copyto members-index.json']);
+  assert.deepEqual(standing(store, 'wind'), {index: ['eu', 'eu-rh', 'eu-wind', 'na', 'na-rh', 'na-wind'], spare: []});
+});
+
+test('an added layer that cannot be uploaded or read back, or an index that cannot be written, leaves the old index and its layers', t => {
+  const begin = first(t, WHOLE), old = begin.get(indexName), copy = begin.get(copyOf(RUN));
+  for (const [fake, left] of [[{fail: 'copyto .*layer-eu-rh'}, []], [{fail: 'copyto .*layer-na-rh'}, ['layer-eu-rh.bin']], [{spoil: 'layer-eu-rh.bin'}, ['layer-eu-rh.bin']], [{spoil: 'layer-na-rh.bin'}, ['layer-eu-rh.bin', 'layer-na-rh.bin']],
+    [{fail: ' cat .*layer-eu-rh'}, ['layer-eu-rh.bin']], [{short: ' cat .*layer-na-rh'}, ['layer-eu-rh.bin', 'layer-na-rh.bin']], [{fail: 'copyto .*members-index'}, ['layer-eu-rh.bin', 'layer-na-rh.bin']],
+    [{fail: 'lsf --files-only --include'}, ['layer-eu-rh.bin', 'layer-na-rh.bin']]]) {
+    const why = JSON.stringify(fake), store = again(t, begin), done = slot(store, BOTH_RH, {...LATE_RH, serve: fake});
+    assert.equal(done.serve.code, 1, why); assert.deepEqual([store.get(indexName), store.get(copyOf(RUN))], [old, copy], why);
+    assert.deepEqual(standing(store, why), {index: ['eu', 'na'], spare: left}, why);
+    assert.equal(done.live.code, 0, `${why}: ${done.live.log}`); assert.deepEqual(done.live.writes, [], 'the live copy stays as it is');
+    // a later slot that builds another temperature never replaces it; one that builds the same completes the run
+    const other = again(t, store), before = other.snapshot(), refused = slot(other, {...BOTH_RH, eu: {...WHOLE.eu, body: 'europe, newer'}}, LATE_RH);
+    assert.equal(refused.built, true); assert.equal(refused.fuller.outputs.publish, 'false', why); assert.equal(refused.serve.ran, false); assert.deepEqual(other.snapshot(), before, why);
+    const next = slot(store, BOTH_RH, LATE_RH);
+    assert.equal(next.serve.code, 0, next.serve.log); assert.equal(next.live.code, 0, next.live.log); assert.deepEqual(standing(store, `${why}, next`), {index: ['eu', 'eu-rh', 'na', 'na-rh'], spare: []});
+    assert.equal(store.get(copyOf(RUN)), copy); assert.ok(!next.serve.writes.some(line => line.startsWith('deletefile')), why);
+  }
+  // one failure is tried once more
+  for (const fake of [{once: 'copyto .*layer-eu-rh'}, {once: ' cat .*layer-na-rh'}, {once: 'copyto .*members-index'}, {spoil: 'layer-na-rh.bin', env: {FAKE_RH: '1', FAKE_LATE: '1', FAKE_SPOILS: '1'}}]) {
+    const store = again(t, begin), done = slot(store, BOTH_RH, {...LATE_RH, serve: fake});
+    assert.equal(done.serve.code, 0, done.serve.log); assert.deepEqual(standing(store, JSON.stringify(fake)).spare, []);
+  }
+});
+
+test('killed at any point of an adding build, staging and the live site keep a whole index, and the next slot completes the run', t => {
+  const begin = first(t, WHOLE), old = begin.get(indexName), copy = begin.get(copyOf(RUN)), writes = slot(again(t, begin), BOTH_RH, LATE_RH).serve.writes.length;
+  assert.equal(writes, 3);
+  for (let n = 1; n <= writes; n++) for (const when of ['before', 'after']) {
+    const why = `killed ${when} write ${n}`, store = again(t, begin), done = slot(store, BOTH_RH, {...LATE_RH, serve: {kill: `${n}:${when}`}}), finished = n === writes && when === 'after';
+    assert.equal(done.serve.code, 137, why); assert.equal(store.get(indexName) === old, !finished, why); assert.equal(store.get(copyOf(RUN)), copy, why);
+    assert.deepEqual(standing(store, why).index, finished ? ['eu', 'eu-rh', 'na', 'na-rh'] : ['eu', 'na'], why);
+    const other = again(t, store), kept = other.get(indexName); slot(other, {...BOTH_RH, na: {...WHOLE.na, body: 'north america, newer'}}, LATE_RH);
+    assert.equal(other.get(indexName), kept, `${why}, then another temperature`); assert.equal(other.get(copyOf(RUN)), copy, why);
+    const next = slot(store, BOTH_RH, LATE_RH);
+    assert.equal(next.built, !finished, why); assert.equal(next.live.code, 0, why); assert.deepEqual(standing(store, why), {index: ['eu', 'eu-rh', 'na', 'na-rh'], spare: []}); assert.equal(store.get(copyOf(RUN)), copy, why);
+  }
+});
+
+test('a layer left over by a stopped adding build reaches no site, and goes when the next build does not bring it', t => {
+  const store = elementStore(t, TEMPERATURE), [live] = store.end(), copy = store.get(copyOf(RUN));
+  assert.equal(live.code, 0, live.log); store.put(`runs/${RUN}/members/layer-na-rh.bin`, rhLayer('left over', 'na-rh'));
+  const after = store.end();
+  assert.deepEqual(after.map(step => [step.code, step.writes]), [[0, []], [0, []]], after.map(step => step.log).join()); assert.equal(store.get(copyOf(RUN)), copy);
+  const begin = first(t, WHOLE);
+  assert.equal(slot(begin, BOTH_RH, {...LATE_RH, serve: {fail: 'copyto .*layer-na-rh'}}).serve.code, 1); assert.deepEqual(standing(begin, 'stopped').spare, ['layer-eu-rh.bin']);
+  const next = slot(begin, {...WHOLE, 'na-rh': NA_RH}, LATE_RH);
+  assert.equal(next.serve.code, 0, next.serve.log); assert.deepEqual(next.serve.writes.map(short), ['copyto layer-na-rh.bin', 'deletefile layer-eu-rh.bin', 'copyto members-index.json']);
+  assert.deepEqual(standing(begin, 'next'), {index: ['eu', 'na', 'na-rh'], spare: []});
+});
+
+test('anything but an addition is published in the order of before: the old index first, the new one last', t => {
+  const begin = first(t, WHOLE), {na} = WHOLE, old = JSON.parse(begin.get(indexName));
+  for (const [why, regions, options = {}] of [['another temperature', {...BOTH_RH, eu: {...WHOLE.eu, body: 'europe, newer'}}], ['other models of one region', {...BOTH_RH, eu: {...WHOLE.eu, members: ['metno_nordic_pp']}}],
+    ['a region less', {na, 'na-rh': NA_RH}], ['a new region as well', {...BOTH_RH, as: {body: 'asia', members: ['dwd_icon_eu']}}], ['a new region alone', {...WHOLE, as: {body: 'asia', members: ['dwd_icon_eu']}}],
+    ['no index was published', BOTH_RH, {kept: null}], ['an empty read of it', BOTH_RH, {kept: ''}], ['cut off', BOTH_RH, {kept: begin.get(indexName).slice(0, 60)}], ['of another run', BOTH_RH, {kept: text({...old, runId: YESTERDAY})}],
+    ['an entry without its own file name', BOTH_RH, {change: index => { index.regions['na-rh'].key = 'layer-na.bin'; }}]]) {
+    const store = again(t, begin), done = serveOver(store, regions, options);
+    assert.equal(done.code, 0, `${why}: ${done.log}`); assert.equal(short(done.writes[0]), 'deletefile members-index.json', why); assert.equal(short(done.writes.at(-1)), 'copyto members-index.json', why);
+    assert.doesNotMatch(done.log, /only adds/, why);
+  }
+});
+
+test('an adding build touches nothing unless staging still has exactly the index it was compared with, and can be read', t => {
+  const begin = first(t, WHOLE), old = begin.get(indexName), index = JSON.parse(old);
+  for (const [why, fake, said] of [['unreadable', {fail: 'cat .*members-index'}, /does not read as the one this build was compared with \(rclone exit 1\)/], ['cut off', {short: 'cat .*members-index'}, /does not read as the one/],
+    ['its layers not listed', {fail: 'lsf .*--format sp'}, /the list of the layers on staging could not be read/], ['a header not read', {fail: 'cat --count 80 .*layer-na'}, /the header of layer-na\.bin on staging could not be read/]]) {
+    const store = again(t, begin), done = slot(store, BOTH_RH, {...LATE_RH, serve: fake});
+    unchanged(store, done.serve, begin.snapshot(), said, 1); assert.match(done.serve.log, /::error::.*nothing is removed or uploaded/, why);
+  }
+  for (const there of [null, `${old} `, text({...index, buildId: md('another')})]) {
+    const store = again(t, begin); if (there === null) rmSync(store.path(indexName)); else store.put(indexName, there);
+    const before = store.snapshot(); unchanged(store, serveOver(store, BOTH_RH, {kept: old}), before, /does not read as the one this build was compared with/, 1);
+  }
+  // one bad read is read again
+  const store = again(t, begin), done = serveOver(store, BOTH_RH, {once: 'cat .*members-index'});
+  assert.equal(done.code, 0, done.log); assert.ok(!done.writes.some(line => line.startsWith('deletefile')));
+  // a published layer that is not in place: there is nothing whole to keep, so the run is published as a whole
+  const bin = region => `runs/${RUN}/members/layer-${region}.bin`;
+  for (const spoil of [store => rmSync(store.path(bin('eu'))), store => store.put(bin('eu'), layer('EUROPE', 'eu').bytes), store => store.put(bin('na'), Buffer.concat([readFileSync(store.path(bin('na'))), Buffer.from('x')]))]) {
+    const bad = again(t, begin); spoil(bad);
+    const mended = serveOver(bad, BOTH_RH);
+    assert.equal(mended.code, 0, mended.log); assert.match(mended.log, /::warning::a layer that the published index of run 2026121200 names is not in place/); assert.equal(short(mended.writes[0]), 'deletefile members-index.json');
+    assert.deepEqual(standing(bad, 'mended'), {index: ['eu', 'eu-rh', 'na', 'na-rh'], spare: []});
+  }
 });
 
 test('when the learned state cannot be restored the members are still ingested, without a layer', t => {

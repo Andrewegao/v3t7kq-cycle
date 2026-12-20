@@ -1530,13 +1530,50 @@ jobs:
             done
           fi
           if [ "$same" = true ]; then echo "::notice::Staging already has exactly this members layer of run $RUN_ID (same index, its layers in place); nothing is removed or uploaded."; exit 0; fi
-          # The published index goes first and the new one comes last, so an index never describes layers that are gone: a
+          # A build that only adds entries of another element (<region>-rh, <region>-wind) to the index may-publish compared it
+          # with changes no layer that index names, so nothing goes first: the new layers are uploaded and read back whole, then
+          # the new index replaces the old one in one write. A stop anywhere leaves one of the two, its layers in place. Staging
+          # must still have exactly that index: if it reads otherwise, or not at all, an error, and nothing is touched. A new
+          # layer left behind by a stop is in no index: the live steps pass over it, the next build replaces or removes it.
+          # Only if a layer that index names is not in place is the run published as a whole, as below.
+          was="$RUNNER_TEMP/members-published.json" now="$RUNNER_TEMP/members-index-now.json" adds=false
+          if jq -e -s 'length == 2 and (.[0] as $was | .[1] as $new | ($was.regions | type) == "object" and $was.regions != {} and $was.runId == $new.runId
+            and all($was.regions | to_entries[]; $new.regions[.key] == .value) and all($new.regions | to_entries[]; .value.key == "layer-\(.key).bin")
+            and ((($new.regions | keys) - ($was.regions | keys)) | length > 0 and all(.[]; test("\\A[a-z0-9]{1,8}-(rh|wind)\\z"))))' "$was" "$dir/members-index.json" >/dev/null 2>&1; then adds=true; fi
+          if [ "$adds" = true ]; then
+            for k in 1 2 3; do
+              [ "$k" = 1 ] || sleep "${READ_PAUSE:-3}"
+              code=0; rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/members-index.json" > "$now" || code=$?
+              if cmp -s "$now" "$was"; then break; fi
+            done
+            cmp -s "$now" "$was" || { echo "::error::the members index of run $RUN_ID on staging does not read as the one this build was compared with (rclone exit $code); nothing is removed or uploaded."; exit 1; }
+            have="$(rclone --s3-no-check-bucket lsf --files-only --format sp --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/")" || { echo "::error::this build only adds to the index of run $RUN_ID, but the list of the layers on staging could not be read; nothing is removed or uploaded."; exit 1; }
+            for entry in $(jq -r '.regions[] | "\(.bytes);\(.key)"' "$was"); do
+              if ! grep -qxF "$entry" <<<"$have"; then adds=false; break; fi
+              rclone --s3-no-check-bucket cat --count 80 "$SERVED_RUNS/$RUN_ID/members/${entry#*;}" > "$RUNNER_TEMP/members-header" || { echo "::error::this build only adds to the index of run $RUN_ID, but the header of ${entry#*;} on staging could not be read; nothing is removed or uploaded."; exit 1; }
+              head -c 80 "$dir/${entry#*;}" | cmp -s - "$RUNNER_TEMP/members-header" || adds=false
+            done
+            if [ "$adds" = true ]; then echo "This build only adds to the published index of run $RUN_ID; that index and its layers stay until the new index is written."
+            else echo "::warning::a layer that the published index of run $RUN_ID names is not in place on staging; the run is published as a whole."; fi
+          fi
+          # Otherwise the published index goes first and the new one comes last, so an index never describes layers that are gone: a
           # stop anywhere in between leaves none, and the next slot builds the run again with nothing false to compare with.
           # Layers the new index does not list go too (the live step wants exactly the listed ones), a layer of another element
           # (layer-<region>-rh.bin, layer-<region>-wind.bin) of an earlier build among them. One retry per upload.
-          code=0; rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?
+          code=0; if [ "$adds" != true ]; then rclone --s3-no-check-bucket deletefile "$SERVED_RUNS/$RUN_ID/members/members-index.json" || code=$?; fi
           [[ "$code" =~ ^(0|3|4)$ ]] || { echo "::error::the published members index of run $RUN_ID could not be removed (rclone exit $code); its layers stay as they are."; exit 1; }
           for f in "$dir"/layer-*.bin; do
+            if [ "$adds" = true ]; then
+              if jq -e --arg key "${f##*/}" 'any(.regions[]; .key == $key)' "$was" >/dev/null; then continue; fi      # published: never written
+              sum="$(sha256sum < "$f")" back=""
+              for try in 1 2; do
+                rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/${f##*/}" || continue
+                back="$(rclone --s3-no-check-bucket cat "$SERVED_RUNS/$RUN_ID/members/${f##*/}" | sha256sum)"
+                if [ "$back" = "$sum" ]; then break; fi
+              done
+              [ "$back" = "$sum" ] || { echo "::error::${f##*/} of run $RUN_ID could not be uploaded and read back, twice; the published index and its layers stay as they are."; exit 1; }
+              continue
+            fi
             rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")" || rclone --s3-no-check-bucket copyto "$f" "$SERVED_RUNS/$RUN_ID/members/$(basename "$f")"
           done
           there="$(rclone --s3-no-check-bucket lsf --files-only --include '/layer-*.bin' "$SERVED_RUNS/$RUN_ID/members/")"
