@@ -69,6 +69,50 @@ function validateLearnedOrderAndShell(workflow) {
     assert.throws(() => validateLearnedOrderAndShell(learned.replace(from, () => to)), why, `${JSON.stringify(to)} must not pass`);
   }
 }
+// fusion-learned.yml, the shadow's engine: until the comparison's verdict the issue command runs with two files of one fixed
+// atmos commit, checked by hash, put in place for that command alone and taken out again; nothing else in the file holds them.
+const HELD_ENGINE = [
+  "          ref: f02309267b769c3f0e4657dea46b9306be47e698",
+  "          path: held-engine",
+  "          sparse-checkout: |",
+  "            /app/src/fusion/fuse.ts",
+  "            /app/src/fusion/prepare.ts",
+  "          sparse-checkout-cone-mode: false",
+].join('\n');
+const HELD_ISSUE = [
+  "          engine=app/src/fusion",
+  "          printf \"%s  held-engine/$engine/%s\\n\" \\",
+  "            7bb65259de9b9151101c96e35375b5a0f821755c44e2ff5a64aa1f9ac43683a2 fuse.ts \\",
+  "            83cb27a8dee24744df9401970b2b3568555dd502e009c79eb4d0ba9593d52265 prepare.ts \\",
+  "            | sha256sum --check --strict --status || { echo '::error::the held engine files are not the two the comparison uses; nothing issued'; exit 1; }",
+  "          trap 'git checkout --quiet HEAD -- \"$engine/fuse.ts\" \"$engine/prepare.ts\"' EXIT",
+  "          cp \"held-engine/$engine/fuse.ts\" \"held-engine/$engine/prepare.ts\" \"$engine/\"",
+  "          app/node_modules/.bin/tsx ops/fusion/learned-shadow.ts issue ",
+].join('\n');
+function validateHeldEngine(workflow) {
+  const run = workflow.split(/^  run:\n/m)[1].split(/^  [a-z-]+:\n/m)[0];
+  const steps = run.split(/^ {6}- /m).slice(1);
+  const fetch = steps.findIndex(step => step.includes(HELD_ENGINE)), issue = steps.findIndex(step => step.includes(HELD_ISSUE));
+  assert.ok(fetch > 0 && issue === fetch + 1, 'the held engine files are fetched just before the issue step that checks and uses them');
+  for (const step of [steps[fetch], steps[issue]]) assert.match(step, /^ {8}if: \$\{\{ steps\.ready\.outputs\.ready == 'true' \}\}$/m, 'the held engine files follow the issue condition');
+  assert.equal(workflow.split('learned-shadow.ts issue ').length, 2, 'one issue command');
+  assert.equal(steps.filter((_, i) => i !== fetch && i !== issue).concat(workflow.replace(run, '')).join('').includes('held-engine'), false, 'no other step reads the held engine files');
+}
+{
+  const learned = await readWorkflow('fusion-learned.yml');
+  validateHeldEngine(learned);
+  for (const [from, to] of [
+    ['          ref: f02309267b769c3f0e4657dea46b9306be47e698\n', '          ref: master\n'],
+    ['--strict --status || {', '--strict --status && {'],
+    ['            83cb27a8', '            93cb27a8'],
+    ["          trap 'git checkout", "          # trap 'git checkout"],
+    ['          cp "held-engine/', '          # cp "held-engine/'],
+    ['      - name: Store the shadow issue\n', '      - run: cp held-engine/app/src/fusion/fuse.ts app/src/fusion/\n      - name: Store the shadow issue\n'],
+  ]) {
+    assert.ok(learned.includes(from), from);
+    assert.throws(() => validateHeldEngine(learned.replace(from, () => to)), undefined, `${JSON.stringify(to)} must not pass`);
+  }
+}
 // fusion-learned.yml, the members job: a run whose published index says it is incomplete is built again at a later slot,
 // and a poorer build never replaces a fuller one. The three steps that decide it are pinned whole (comment lines aside);
 // the step that compares runs atmos code, so it holds no key, and the step that publishes asks for its answer.

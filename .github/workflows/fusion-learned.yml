@@ -560,12 +560,39 @@ jobs:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
         run: data/.venv/bin/python -I data/fusion_learned_store.py push --area tables --local "$RUNNER_TEMP/learned/tables"
+      # The running comparison keeps two engine files until its first verdict (2027-01-04 at the earliest): the shadow is
+      # issued with fuse.ts and prepare.ts of the atmos commit below, the ones it used when this was added. They are put in
+      # place for the issue command alone and taken out again, so the tables and every other file stay the checkout's.
+      # Only these two are held. The other files that make the shadow's numbers come from the checkout, above all skill.ts,
+      # gate.ts, bias.ts, confidence.ts and anchor.ts beside them: atmos master must not change those until the verdict.
+      # After the verdict, remove this step and the held lines below.
+      - name: Fetch the engine files the running comparison uses (two files of one fixed atmos commit)
+        if: ${{ steps.ready.outputs.ready == 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: f02309267b769c3f0e4657dea46b9306be47e698
+          path: held-engine
+          sparse-checkout: |
+            /app/src/fusion/fuse.ts
+            /app/src/fusion/prepare.ts
+          sparse-checkout-cone-mode: false
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
       - name: Issue the shadow for the held-out stations (per-station lines stay on the runner)
         id: issue
         if: ${{ steps.ready.outputs.ready == 'true' }}
         timeout-minutes: 40
         run: |
           logs="$RUNNER_TEMP/learned/logs"; mkdir -p "$logs"
+          engine=app/src/fusion
+          printf "%s  held-engine/$engine/%s\n" \
+            7bb65259de9b9151101c96e35375b5a0f821755c44e2ff5a64aa1f9ac43683a2 fuse.ts \
+            83cb27a8dee24744df9401970b2b3568555dd502e009c79eb4d0ba9593d52265 prepare.ts \
+            | sha256sum --check --strict --status || { echo '::error::the held engine files are not the two the comparison uses; nothing issued'; exit 1; }
+          trap 'git checkout --quiet HEAD -- "$engine/fuse.ts" "$engine/prepare.ts"' EXIT
+          cp "held-engine/$engine/fuse.ts" "held-engine/$engine/prepare.ts" "$engine/"
           app/node_modules/.bin/tsx ops/fusion/learned-shadow.ts issue --tables "$RUNNER_TEMP/learned/tables/$RUN_ID" \
             --out "$RUNNER_TEMP/learned/shadow" > "$logs/issue.jsonl"
           finished="$(jq -cR 'fromjson? | select(.event == "issue_finished")' "$logs/issue.jsonl")"
@@ -1431,9 +1458,20 @@ jobs:
         run: |
           test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
           # Station values only: no layer, no samples, no parameters ever sit in the private store.
-          test -z "$(find "$RUNNER_TEMP/members/state" -type f ! -path '*/points/*/run-*.npz' -print -quit)" || { echo '::error::unexpected files in the members state; nothing stored'; exit 1; }
-          find "$RUNNER_TEMP/members/state" -name '*.part.npz' -delete
-          data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$RUNNER_TEMP/members/state"
+          # Temperature's are under points/, relative humidity's under points-rh/. Any other file is set aside first, the
+          # station files are stored, and only then does the step fail: one stray file never costs a day's history (some
+          # sources keep about one day). tests/fusion-learned-members-store.mjs runs this step and its twin in the backfill job.
+          state="$RUNNER_TEMP/members/state" aside="$RUNNER_TEMP/members/unexpected"
+          find "$state" -name '*.part.npz' -delete
+          expected=(-path "$state/points/*/run-*.npz" -o -path "$state/points-rh/*/run-*.npz")
+          odd="$(find "$state" ! -type d ! \( -type f \( "${expected[@]}" \) \) -print | wc -l | tr -d ' ')"
+          if [ "$odd" != 0 ]; then
+            mkdir "$aside"
+            find "$state" ! -type d ! \( -type f \( "${expected[@]}" \) \) -exec mv -f {} "$aside/" \;
+            test -z "$(find "$state" ! -type d ! \( -type f \( "${expected[@]}" \) \) -print -quit)" || { echo '::error::unexpected files in the members state could not be set aside; nothing stored'; exit 1; }
+          fi
+          data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$state"
+          if [ "$odd" != 0 ]; then echo "::error::$odd unexpected file(s) in the members state (set aside, not stored); every station file was stored"; exit 1; fi
       # A partial build is published (better than none), but never over a fuller one: atmos `may-publish` compares the
       # new index with the published one. In its own step, because no step that holds a staging key runs atmos code.
       - name: May the new layer replace the published one (no key here)
@@ -2212,9 +2250,17 @@ jobs:
           RCLONE_CONFIG_LEARNED_SECRET_ACCESS_KEY: ${{ secrets.FUSION_LEARNED_R2_SECRET_ACCESS_KEY }}
         run: |
           test "$FUSION_LEARNED_R2_PREFIX" = "$MEMBERS_PREFIX"
-          test -z "$(find "$RUNNER_TEMP/members/state" -type f ! -path '*/points/*/run-*.npz' -print -quit)" || { echo '::error::unexpected files in the members state; nothing stored'; exit 1; }
-          find "$RUNNER_TEMP/members/state" -name '*.part.npz' -delete
-          data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$RUNNER_TEMP/members/state"
+          state="$RUNNER_TEMP/members/state" aside="$RUNNER_TEMP/members/unexpected"
+          find "$state" -name '*.part.npz' -delete
+          expected=(-path "$state/points/*/run-*.npz" -o -path "$state/points-rh/*/run-*.npz")
+          odd="$(find "$state" ! -type d ! \( -type f \( "${expected[@]}" \) \) -print | wc -l | tr -d ' ')"
+          if [ "$odd" != 0 ]; then
+            mkdir "$aside"
+            find "$state" ! -type d ! \( -type f \( "${expected[@]}" \) \) -exec mv -f {} "$aside/" \;
+            test -z "$(find "$state" ! -type d ! \( -type f \( "${expected[@]}" \) \) -print -quit)" || { echo '::error::unexpected files in the members state could not be set aside; nothing stored'; exit 1; }
+          fi
+          data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$state"
+          if [ "$odd" != 0 ]; then echo "::error::$odd unexpected file(s) in the members state (set aside, not stored); every station file was stored"; exit 1; fi
 
   # Daily shadow truth: the held-out stations' METAR reports (48 h window, so one missed day is covered),
   # stored as a new file, then a join over everything stored as a check that every file still carries

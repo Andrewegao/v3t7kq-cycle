@@ -78,7 +78,7 @@ for its required qualification. No setting change or manual full-bake run is par
 
 ## Cost and qualification bounds
 
-Existing workflow limits remain: whole bake 300 minutes, core collector 70 (collection 60), regional
+Existing workflow limits remain: whole bake 350 minutes (300 until December 2026), core collector 70 (collection 60), regional
 collector 55 (collection 45), paired publisher 90; whole maintenance parallelism 2 and existing
 per-model writer locks. Wind100 retains 50,000 prefix objects, 30-hour freshness and a six-hour
 minimum forecast lease. Source producers retain their byte/page/rate bounds; FIRMS is bounded at

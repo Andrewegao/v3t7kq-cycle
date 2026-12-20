@@ -22,7 +22,7 @@ const OTHER_MODEL = /^bake: (?!icon )[a-z]+(?:-[a-z]+)* only \(whole-data mainte
 export const ELIGIBLE_MINUTES = 3 * 60 + 10;
 export const MAX_ATTEMPTS = 2;
 export const MIN_GAP_MINUTES = 10;
-// A whole bake holds its run for up to 70 min of collection, a lock wait and 300 min of maintenance.
+// A whole bake holds its run for up to 70 min of collection, a lock wait and 350 min of maintenance.
 export const STUCK_MINUTES = 8 * 60;
 // The scheduler Worker dispatches the whole bake at 02:35, 08:35, 14:35 and 20:35 UTC, and skips that
 // bake when ANY bake.yml run created in the ten minutes before the slot is still active (scheduler/src
