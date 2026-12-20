@@ -327,7 +327,8 @@ jobs:
       cancel-in-progress: false
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    # 350, GitHub allows 360: on 2026-12-19 a slow runner needed more than 300 and the release was not published.
+    timeout-minutes: 350
     # Join bounded collectors before assembling one release. Missing regional inputs abstain
     # in the roster. Every core collector must have finished (success or failure/timeout, never
     # cancelled or skipped) and ECMWF+GFS must succeed: a failed HRRR or AIFS abstains in
