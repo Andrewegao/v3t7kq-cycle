@@ -29,6 +29,9 @@ const RECORD_FILE = 'ops/fusion/members-layer-live.v1.json', ALLOWED = 'members-
 const MODELS = ['cmc_gem_hrdps', 'dwd_icon_eu', 'metno_nordic_pp'];
 const liveMembers = members => ({schemaVersion: 1, target: 'live', decided: '2026-12-14', source: 'x', members});
 const WATCH_READ = 'Read what the regional watch compares (read only; no atmos code here)', WATCH = 'Regional watch W1 (forecasts only; no key here; never fails the job)';
+const ELEMENTS_RECORD = 'Check the live records of the other elements (live members switch only; no key here)';
+const ELEMENTS = 'Live entries of the other elements (live members switch only; only what their live records allow)';
+const ELEMENTS_ALLOWED = 'members-layer-live-elements.json';
 const ON = {FUSION_LEARNED_BAKE: '1', FUSION_LEARNED_STAGING_SERVE: '1', FUSION_LEARNED_LIVE_SERVE: '1', FUSION_MEMBERS_LAYER: '1',
   FUSION_MEMBERS_LAYER_STAGING_SERVE: '1', FUSION_MEMBERS_LAYER_LIVE_SERVE: '1'};
 
@@ -46,6 +49,20 @@ for (let i = 0; i < argv.length; i++) {
 }
 const [verb, ...names] = rest;
 const at = name => name.startsWith('weatherx:') ? path.join(process.env.FAKE_STORE, name.slice(9)) : name;
+// FAKE_BACK 'mode:count': once a live copy was written, the next \`count\` reads of it go wrong: fail, short (cut off, exit 0), timeout.
+if (process.env.FAKE_BACK && verb === 'cat' && names[0].endsWith('live-members-index.json')) {
+  const [mode, count] = process.env.FAKE_BACK.split(':'), lines = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n');
+  const wrote = lines.findIndex(line => /copyto .*live-members-index\\.json$/.test(line));
+  if (wrote >= 0 && lines.slice(wrote).filter(line => /cat .*live-members-index\\.json$/.test(line)).length <= Number(count)) {
+    if (mode === 'short') fs.writeSync(1, fs.readFileSync(at(names[0])).subarray(0, 40 + lines.length));
+    process.exit(mode === 'short' ? 0 : mode === 'timeout' ? 124 : 1);
+  }
+}
+// FAKE_LOOK 'mode:count': the first \`count\` reads of yesterday's live copy go wrong in the same ways.
+if (process.env.FAKE_LOOK && verb === 'cat' && names[0].endsWith('/2026121100/members/live-members-index.json')) {
+  const [mode, count] = process.env.FAKE_LOOK.split(':'), seen = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n').filter(line => /cat .*\\/2026121100\\/members\\/live-members-index\\.json$/.test(line)).length;
+  if (seen <= Number(count)) { if (mode === 'empty') process.exit(0); if (mode === 'short') fs.writeSync(1, fs.readFileSync(at(names[0])).subarray(0, 40 + seen)); process.exit(mode === 'short' ? 0 : mode === 'timeout' ? 124 : 1); }
+}
 const missing = () => { console.error('not found'); process.exit(Number(process.env.FAKE_MISSING)); };
 if (process.env.FAKE_FAIL && new RegExp(process.env.FAKE_FAIL).test(argv.join(' '))) { console.error('fake failure'); process.exit(1); }
 // FAKE_ONCE: the first call it matches fails. FAKE_KILL 'n:before' or 'n:after': the step is killed around its n-th write.
@@ -75,7 +92,9 @@ if (verb === 'cat') {
   for (const file of found) console.log(opts.format === 'sp' ? fs.statSync(path.join(target, file)).size + ';' + file : file);
 } else if (verb === 'copyto') {
   put(target, at(names[1]));
-  if (process.env.FAKE_SPOIL && names[1].endsWith(process.env.FAKE_SPOIL)) fs.appendFileSync(at(names[1]), ' ');
+  // FAKE_SPOILS: only the first so many writes of that name are spoiled (unset: every one)
+  const before = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n').filter(line => /copyto /.test(line) && process.env.FAKE_SPOIL && line.endsWith(process.env.FAKE_SPOIL)).length;
+  if (process.env.FAKE_SPOIL && names[1].endsWith(process.env.FAKE_SPOIL) && before <= Number(process.env.FAKE_SPOILS || 1e9)) fs.appendFileSync(at(names[1]), ' ');
 } else if (verb === 'deletefile') {
   if (!isFile(target)) process.exit(4);
   fs.rmSync(target);
@@ -175,6 +194,7 @@ class Store {
     this.temp = join(this.root, 'temp'); this.bucket = join(this.root, 'bucket'); this.bin = join(this.root, 'bin'); this.missing = missing;
     for (const dir of [this.temp, this.bucket, this.bin]) mkdirSync(dir);
     writeFileSync(join(this.bin, 'rclone'), FAKE, {mode: 0o755});
+    writeFileSync(join(this.bin, 'timeout'), '#!/bin/bash\nshift 3\nexec "$@"\n', {mode: 0o755});
     mkdirSync(join(this.temp, 'data/.venv/bin'), {recursive: true});
     writeFileSync(join(this.temp, 'data/.venv/bin/python'), PYTHON, {mode: 0o755}); writeFileSync(join(this.temp, 'data/fusion_learned_store.py'), STORE_MODULE);
     writeFileSync(join(this.temp, 'data/fusion_learned_tables.py'), TABLES_MODULE);
@@ -214,7 +234,7 @@ class Store {
     const filled = Object.fromEntries(Object.entries({...jobs[job].env, ...step.env}).map(([key, value]) => [key, fill(value)]));
     const done = spawnSync('/bin/bash', ['-e', '-c', step.run], {encoding: 'utf8', cwd: this.temp, env: {...filled, RUN_ID: RUN, RUN_DATE: '2026-12-12', GITHUB_WORKSPACE: this.temp, ATMOS_CHECKOUT: process.env.ATMOS_CHECKOUT ?? '', RUNNER_TEMP: this.temp,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(this.root, 'summary'), PATH: `${this.bin}:${process.env.PATH}`, FAKE_STORE: this.bucket, FAKE_LOG: log,
-      FAKE_MISSING: String(this.missing), FAKE_FAIL: fake.fail ?? '', FAKE_SPOIL: fake.spoil ?? '', FAKE_SHORT: fake.short ?? '', FAKE_ONCE: fake.once ?? '', FAKE_KILL: fake.kill ?? '', ...env}});
+      FAKE_MISSING: String(this.missing), FAKE_FAIL: fake.fail ?? '', FAKE_SPOIL: fake.spoil ?? '', FAKE_SHORT: fake.short ?? '', FAKE_ONCE: fake.once ?? '', FAKE_KILL: fake.kill ?? '', READ_PAUSE: '0', ...env}});
     const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => line.replace('--s3-no-check-bucket ', ''));
     return {ran: true, code: done.status ?? 137, calls, writes: calls.filter(line => !/^(?:cat|lsf|atmos) /.test(line)), log: done.stdout + done.stderr,
       outputs: Object.fromEntries(readFileSync(output, 'utf8').split('\n').filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2)))};
@@ -332,16 +352,16 @@ test('a staging members index that is missing, unreadable, of another run, or de
 const ATMOS_INDEX = `
 import hashlib, json, sys
 spec = json.loads(sys.argv[1])
-grid = {"na": [70.75, -152.75, -0.025, 0.025], "eu": [72.0, -25.0, -0.0625, 0.0625]}
+grid = {"nawind": [70.75, -152.75, -0.025, 0.025], "na": [70.75, -152.75, -0.025, 0.025], "eu": [72.0, -25.0, -0.0625, 0.0625]}
 regions = {}
 for eid, e in spec["entries"].items():
     g = grid[eid.split("-")[0]]
     entry = {"key": "layer-%s.bin" % eid, "bytes": e["bytes"], "buildId": e["buildId"], "members": e["members"],
              "lat0": g[0], "lon0": g[1], "dlat": g[2], "dlon": g[3], "nlat": 3, "nlon": 4, "columns": 8, "firstHours": 6,
-             "stepHours": 6, "headerBytes": 80, "bytesPerNode": 24, ("aScalePct" if e["rh"] else "aScaleDegC"): 0.01,
+             "stepHours": 6, "headerBytes": 80, "bytesPerNode": 24, ("aScaleMs" if e["rh"] == "wind" else "aScalePct" if e["rh"] else "aScaleDegC"): 0.01,
              "aMissing": -32768, "sScale": 255, "sMissing": 0}
     if e["rh"]:
-        entry["element"] = "relative_humidity_2m"
+        entry["element"] = "wind_speed_10m" if e["rh"] == "wind" else "relative_humidity_2m"
     for field, value in spec["patch"].get(eid, {}).items():
         if value is None:
             entry.pop(field, None)
@@ -448,10 +468,200 @@ test('a malformed rh entry does not stop the temperature copy; an entry that cla
   const odd = atmosStore(t, {...TEMPERATURE, ...RH});
   odd.put(name, odd.get(name).replace('"lat0": 72.0,', '"lat0": 7.2e1,'));
   unchanged(odd, odd.step('members', LIVE), odd.snapshot(), /has entries of another element, and jq does not write it back byte for byte/, 1);
-  // an rh layer on staging that the index does not list still stops the copy (check 3, as before)
-  const stray = atmosStore(t, {...TEMPERATURE, 'na-rh': RH['na-rh']});
-  stray.put(`runs/${RUN}/members/layer-eu-rh.bin`, layer('stray', 'eu-rh').bytes);
-  unchanged(stray, stray.step('members', LIVE), stray.snapshot(), /the layers of run 2026121200 .* are not the index's/, 1);
+  // a leftover layer of another element that the index does not list costs the temperature nothing (2026-12-20; before, it
+  // stopped the copy); a leftover temperature layer still stops it
+  for (const id of ['eu-rh', 'eu-wind']) {
+    const stray = atmosStore(t, {...TEMPERATURE, 'na-rh': RH['na-rh']});
+    stray.put(`runs/${RUN}/members/layer-${id}.bin`, layer('stray', id).bytes);
+    assert.equal(stray.step('members', LIVE).code, 0, id); assert.equal(stray.get(copyOf(RUN)), atmosIndex(TEMPERATURE), id);
+    // only these two names are known leftovers: anything else unlisted stops the copy
+    for (const other of ['as', 'na-gust', 'na-rh-x', 'na-winds', 'abcdefghi-rh']) {
+      stray.put(`runs/${RUN}/members/layer-${other}.bin`, Buffer.from('a file nobody lists')); rmSync(stray.path(copyOf(RUN)), {force: true});
+      unchanged(stray, stray.step('members', LIVE), stray.snapshot(), /the layers of run 2026121200 .* are not the index's/, 1);
+      rmSync(stray.path(`runs/${RUN}/members/layer-${other}.bin`));
+    }
+  }
+});
+
+// ---- the other elements on the live site: a live record of each, by name, then its entries beside the temperature's
+const HUMIDITY = {relative_humidity_2m: {suffix: '-rh', scale: 'aScalePct', code: 1, members: ['cmc_gem_hrdps', 'dwd_icon_eu']}};
+// atmosStore whose rh layers carry the element code, and the checked records as the record step leaves them
+function elementStore(t, entries = {...TEMPERATURE, ...RH}, allowed = HUMIDITY, patch) {
+  const store = atmosStore(t, entries, patch);
+  for (const [id, {body, rh}] of Object.entries(entries)) if (rh) store.put(`runs/${RUN}/members/layer-${id}.bin`, rhLayer(body, id, {code: rh === 'wind' ? 2 : 1}));
+  store.records = value => writeFileSync(join(store.temp, ELEMENTS_ALLOWED), JSON.stringify(value));
+  store.records(allowed);
+  // what one task=members run does at its end: the temperature's copy, then the other elements
+  store.end = (options = {}) => [LIVE, ELEMENTS].map(name => store.step('members', name, {...options, env: {READ_PAUSE: '0', ...options.env}}));
+  return store;
+}
+function rhLayer(body, id, {code = 1, version = 2, run = RUN} = {}) { const {bytes} = layer(body, id, run); bytes.writeUInt16LE(version, 4); bytes[76] = code; return bytes; }
+const keys = store => Object.keys(JSON.parse(store.get(copyOf(RUN))).regions);
+const schema = store => JSON.parse(store.get(copyOf(RUN))).schemaVersion;
+
+test('with a humidity record the live copy is the staging index byte for byte; the next run writes nothing and reads no body again', t => {
+  const store = elementStore(t), [first, second] = store.end();
+  assert.deepEqual([first.code, second.code], [0, 0], first.log + second.log);
+  assert.equal(store.get(copyOf(RUN)), store.get(`runs/${RUN}/members/members-index.json`));
+  assert.deepEqual([schema(store), keys(store)], [2, ['eu', 'eu-rh', 'na', 'na-rh']]);
+  assert.equal(second.writes.length, 1); assert.match(second.writes[0], /^copyto \S+ weatherx:.*\/runs\/2026121200\/members\/live-members-index\.json$/);
+  const again = store.end();
+  assert.deepEqual(again.map(x => [x.code, x.writes]), [[0, []], [0, []]], again.map(x => x.log).join());
+  assert.deepEqual(again.flatMap(x => x.calls).filter(line => line.startsWith('cat --offset')), [], 'no layer is read whole again');
+});
+
+test('the way back: an emptied humidity record brings the schema version 1 index back with one task=members run, though the switch is still 1', t => {
+  const on = {...ON, FUSION_MEMBERS_LAYER_RH: '1'};
+  for (const gone of [{}, null]) {                                     // the record empty, or no checked records at all
+    const store = elementStore(t); store.end({vars: on});
+    assert.equal(schema(store), 2);
+    if (gone) store.records(gone); else rmSync(join(store.temp, ELEMENTS_ALLOWED));
+    const [first, second] = store.end({vars: on});
+    assert.deepEqual([first.code, second.code], [0, 0], first.log + second.log);
+    assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE), 'exactly the index an older card reads');
+    assert.equal(schema(store), 1);
+    assert.deepEqual(store.end({vars: on}).flatMap(x => x.writes), []);
+  }
+  // the live index still names an older run: that run's copy goes back too, though the day's step writes none
+  const store = elementStore(t); store.end({vars: on});
+  store.put(copyOf(YESTERDAY), store.get(copyOf(RUN)).replaceAll(RUN, YESTERDAY)); store.liveIndex(YESTERDAY); store.records({});
+  const done = store.end({vars: on});
+  assert.deepEqual(done.map(x => x.code), [0, 0], done.map(x => x.log).join());
+  assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+  assert.equal(store.get(copyOf(YESTERDAY)), atmosIndex(TEMPERATURE).replaceAll(RUN, YESTERDAY), 'byte for byte what atmos writes for that run');
+});
+
+test('an entry the record does not name stays out: another model, another element, a wind entry without a wind record, a malformed one', t => {
+  const only = {relative_humidity_2m: {...HUMIDITY.relative_humidity_2m, members: ['cmc_gem_hrdps']}};
+  const store = elementStore(t, undefined, only); assert.deepEqual(store.end().map(x => x.code), [0, 0]);
+  assert.deepEqual(keys(store), ['eu', 'na', 'na-rh']);
+  const copy = JSON.parse(store.get(copyOf(RUN)));
+  assert.equal(copy.buildId, md(Object.keys(copy.regions).map(id => `${id}:${copy.regions[id].buildId}\n`).join('')), 'the build id covers the entries left');
+  for (const patch of [{element: 'wind_speed_10m'}, {element: 'a_new_element'}, {element: 5}, {aScalePct: 0.1}, {aScalePct: null}, {key: 'layer-na.bin'}, {buildId: 'not hex'}, {members: []}, {members: [7]}, {members: null}]) {
+    const odd = elementStore(t, undefined, HUMIDITY, {'na-rh': patch}), done = odd.end();
+    assert.deepEqual(done.map(x => x.code), [0, 0], `${JSON.stringify(patch)} ${done.map(x => x.log).join()}`);
+    assert.deepEqual(keys(odd), ['eu', 'eu-rh', 'na'], JSON.stringify(patch));
+  }
+});
+
+test('a humidity layer that is not the listed one stays out, the step fails, and the temperature and the other entry are live', t => {
+  const name = `runs/${RUN}/members/layer-na-rh.bin`, body = RH['na-rh'].body;
+  const bad = [[store => rmSync(store.path(name)), /not on staging with the listed size/], [store => store.put(name, rhLayer(body, 'na-rh', {code: 2})), /names another element/],
+    [store => store.put(name, rhLayer(body, 'na-rh', {version: 1})), /not one of this entry and run/], [store => store.put(name, rhLayer(body, 'na-rh', {run: YESTERDAY})), /not one of this entry and run/],
+    [store => store.put(name, rhLayer(body.replace('n', 'm'), 'na-rh')), /not of the build the index names/],
+    [store => { const bytes = rhLayer(body, 'na-rh'); bytes[bytes.length - 1] ^= 1; store.put(name, bytes); }, /its body, as read, is not the build/]];
+  for (const [change, why] of bad) {
+    const store = elementStore(t); change(store);
+    const [first, second] = store.end();
+    assert.deepEqual([first.code, second.code], [0, 1], first.log + second.log); assert.match(second.log, why);
+    assert.deepEqual(keys(store), ['eu', 'eu-rh', 'na']);
+  }
+});
+
+test('the way back survives a bad read: one, cut-off or timed-out reads, and reads that never come back leave a good copy, never none', t => {
+  const v1 = atmosIndex(TEMPERATURE), back = (env, fake = {}) => {
+    const store = elementStore(t); store.end(); const v2 = store.get(copyOf(RUN)); store.records({});
+    const done = store.step('members', ELEMENTS, {...fake, env: {READ_PAUSE: '0', ...env}});
+    assert.deepEqual(done.writes.filter(line => line.startsWith('deletefile')), [], 'nothing is removed');
+    return {store, v2, done, now: store.get(copyOf(RUN))};
+  };
+  for (const mode of ['fail', 'short', 'timeout']) for (const count of [1, 2, 3]) {
+    const {done, now} = back({FAKE_BACK: `${mode}:${count}`});
+    assert.deepEqual([done.code, now], [0, v1], `${mode} ${count}: ${done.log}`); assert.equal(done.writes.length, 1);
+  }
+  for (const mode of ['fail', 'timeout', 'short']) {                  // it never reads back: what was written stays, loudly
+    const {store, done, now} = back({FAKE_BACK: `${mode}:99`});
+    assert.deepEqual([done.code, now], [1, v1], done.log); assert.match(done.log, /::error::.*could not be read back in four tries, so nothing is removed/);
+    assert.deepEqual(store.end().map(x => [x.code, x.writes]), [[0, []], [0, []]], 'the next run finds it right');
+  }
+  const {store, v2, done, now} = back({}, {fail: 'copyto '});          // the write itself failed: the copy from before stands
+  assert.deepEqual([done.code, now], [1, v2]); assert.match(done.log, /still the one from before: the new one was not written\. It stays/);
+  assert.deepEqual(store.end().map(x => x.code), [0, 0]); assert.equal(store.get(copyOf(RUN)), v1);
+});
+
+test('bytes proven wrong are replaced by the temperature alone; only if that is wrong as well is the copy removed', t => {
+  const wrong = spoils => { const store = elementStore(t); store.step('members', LIVE); return [store, store.step('members', ELEMENTS, {spoil: 'live-members-index.json', env: {READ_PAUSE: '0', FAKE_SPOILS: spoils}})]; };
+  const [once, first] = wrong('1');
+  assert.equal(first.code, 1); assert.match(first.log, /the temperature alone is written back/); assert.equal(once.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+  assert.deepEqual(first.writes.map(line => line.split(' ')[0]), ['copyto', 'copyto']);
+  assert.deepEqual(once.end().map(x => x.code), [0, 0]); assert.equal(schema(once), 2, 'the next run brings the humidity back');
+  const [twice, second] = wrong('9');
+  assert.equal(second.code, 1); assert.match(second.log, /wrong twice over; it is removed/); assert.equal(twice.get(copyOf(RUN)), null);
+  assert.deepEqual(second.writes.map(line => line.split(' ')[0]), ['copyto', 'copyto', 'deletefile']);
+});
+
+test('a step killed around its write leaves a whole copy; without a copy of the temperature nothing is written', t => {
+  for (const kill of ['1:before', '1:after']) {
+    const store = elementStore(t); store.end(); const v2 = store.get(copyOf(RUN)); store.records({});
+    store.step('members', ELEMENTS, {kill, env: {READ_PAUSE: '0'}});
+    assert.equal(store.get(copyOf(RUN)), kill === '1:before' ? v2 : atmosIndex(TEMPERATURE), kill);
+    assert.deepEqual(store.end().map(x => x.code), [0, 0]); assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+  }
+  const none = elementStore(t), snapshot = none.snapshot();
+  unchanged(none, none.step('members', ELEMENTS), snapshot, /has no live members index, so no other element goes live/, 0);
+  assert.equal(elementStore(t).step('members', ELEMENTS, {vars: {...ON, FUSION_MEMBERS_LAYER_LIVE_SERVE: ''}}).ran, false);
+});
+
+const WIND = {'na-wind': {body: 'north america wind', members: ['cmc_gem_hrdps'], rh: 'wind'}, 'eu-wind': {body: 'europe wind', members: ['metno_nordic_pp'], rh: 'wind'}};
+const WIND_RECORD = {wind_speed_10m: {suffix: '-wind', scale: 'aScaleMs', code: 2, members: ['cmc_gem_hrdps', 'metno_nordic_pp']}};
+test('wind goes live only with a record of wind by name: humidity\'s record alone never lets it in, and each element comes and goes alone', t => {
+  const all = {...TEMPERATURE, ...RH, ...WIND}, store = elementStore(t, all, HUMIDITY);
+  assert.deepEqual(store.end().map(x => x.code), [0, 0]);
+  assert.deepEqual(keys(store), ['eu', 'eu-rh', 'na', 'na-rh']);
+  store.records({...HUMIDITY, ...WIND_RECORD}); assert.deepEqual(store.end().map(x => x.code), [0, 0]);
+  assert.equal(store.get(copyOf(RUN)), store.get(`runs/${RUN}/members/members-index.json`));
+  store.records(WIND_RECORD); assert.deepEqual(store.end().map(x => x.code), [0, 0]);
+  assert.deepEqual(keys(store), ['eu', 'eu-wind', 'na', 'na-wind']);
+  store.records({}); assert.deepEqual(store.end().map(x => x.code), [0, 0]);
+  assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE));
+  // a plain region name hides nothing: the element decides, not the name
+  const hidden = elementStore(t, {...TEMPERATURE, nawind: {...WIND['na-wind']}}, {...HUMIDITY, ...WIND_RECORD});
+  assert.deepEqual(hidden.end().map(x => x.code), [0, 0]); assert.deepEqual(keys(hidden), ['eu', 'na']);
+});
+
+test('the record step: no record, an empty one and a valid one; one that is not valid, names another element or a model outside the temperature record allows nothing and fails', t => {
+  const file = 'ops/fusion/members-layer-live-rh.v1.json', good = {schemaVersion: 1, target: 'live', element: 'relative_humidity_2m', members: ['cmc_gem_hrdps']};
+  const run = record => {
+    const store = new Store(t), git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {cwd: store.temp}).status, 0, args.join(' '));
+    git('init', '-q'); mkdirSync(join(store.temp, 'ops/fusion'), {recursive: true}); writeFileSync(join(store.temp, 'README'), 'x');
+    if (record !== null) writeFileSync(join(store.temp, file), typeof record === 'string' ? record : JSON.stringify(record));
+    git('add', 'README', 'ops'); git('commit', '-qm', 'x');
+    const done = store.step('members', ELEMENTS_RECORD);
+    return [done.code, JSON.parse(readFileSync(join(store.temp, ELEMENTS_ALLOWED), 'utf8'))];
+  };
+  assert.deepEqual(run(null), [0, {}]);
+  assert.deepEqual(run({...good, members: []}), [0, {}]);
+  assert.deepEqual(run(good), [0, {relative_humidity_2m: {suffix: '-rh', scale: 'aScalePct', code: 1, members: ['cmc_gem_hrdps']}}]);
+  for (const bad of ['{', {...good, target: 'staging'}, {...good, element: 'wind_speed_10m'}, {...good, schemaVersion: 2}, {...good, members: ['cmc_gem_hrdps', 'cmc_gem_hrdps']}, {...good, members: ['a_model_only_here']}]) {
+    assert.deepEqual(run(bad), [1, {}], JSON.stringify(bad));
+  }
+});
+
+test('with the committed records empty or missing, every entry of another element is dropped, whatever the switches say', t => {
+  // the real record step on a checkout, then both live steps: the lock the server relies on (it goes by the live index alone)
+  const extra = {...RH, 'na-wind': {body: 'north america wind', members: ['cmc_gem_hrdps'], rh: true}};
+  for (const records of [{}, {rh: 'relative_humidity_2m'}, {rh: 'relative_humidity_2m', wind: 'wind_speed_10m'}]) {
+    const store = elementStore(t, {...TEMPERATURE, ...extra}, HUMIDITY, {'na-wind': {element: 'wind_speed_10m', aScalePct: null, aScaleMs: 0.01}});
+    const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {cwd: store.temp}).status, 0, args.join(' '));
+    git('init', '-q'); mkdirSync(join(store.temp, 'ops/fusion'), {recursive: true}); writeFileSync(join(store.temp, 'ops/README'), 'x');
+    for (const [name, element] of Object.entries(records)) writeFileSync(join(store.temp, `ops/fusion/members-layer-live-${name}.v1.json`), JSON.stringify({schemaVersion: 1, target: 'live', element, members: []}));
+    git('add', 'ops'); git('commit', '-qm', 'x');
+    const vars = {...ON, FUSION_MEMBERS_LAYER_RH: '1', FUSION_MEMBERS_LAYER_WIND: '1'};
+    const done = [LIVE, ELEMENTS_RECORD, ELEMENTS].map(name => store.step('members', name, {vars}));
+    assert.deepEqual(done.map(x => x.code), [0, 0, 0], done.map(x => x.log).join());
+    assert.equal(store.get(copyOf(RUN)), atmosIndex(TEMPERATURE), JSON.stringify(records));
+  }
+});
+
+test('the switch of relative humidity is only ever the repository variable, and its history asks for it', () => {
+  for (const job of ['members', 'members-backfill']) assert.equal(jobs[job].env.FUSION_MEMBERS_LAYER_RH, '${{ vars.FUSION_MEMBERS_LAYER_RH }}');
+  const source = readFileSync(new URL('../.github/workflows/fusion-learned.yml', import.meta.url), 'utf8');
+  assert.equal((source.match(/FUSION_MEMBERS_LAYER_RH\s*[:=]/g) || []).length, 2, 'set nowhere else');
+  const step = jobs['members-backfill'].steps[0], ask = (ELEMENT, rh) => spawnSync('/bin/bash', ['-e', '-c', step.run], {encoding: 'utf8', env: {PATH: process.env.PATH, FUSION_LEARNED_BAKE: '1',
+    FUSION_MEMBERS_LAYER: '1', GITHUB_REF: 'refs/heads/main', MEMBERS_PREFIX: 'a', FUSION_LEARNED_R2_PREFIX: 'b', HAVE_DEPLOY_KEY: 'true', HAVE_R2_KEY: 'true', FUSION_LEARNED_ACCOUNT_PAID: '1',
+    RUNS: '25', ELEMENT, FUSION_MEMBERS_LAYER_RH: rh, GITHUB_ENV: '/dev/null'}}).status;
+  assert.equal(jobs.members.env.FUSION_MEMBERS_LAYER_WIND, '${{ vars.FUSION_MEMBERS_LAYER_WIND }}'); assert.equal(ask('wind', '1'), 1, 'wind asks for its own switch');
+  assert.deepEqual([ask('', ''), ask('temperature', ''), ask('humidity', ''), ask('humidity', '1'), ask('rain', '1')], [0, 0, 1, 0, 1]);
 });
 
 test('a layer of another size, another build, missing or not in the index gives no copy', t => {
@@ -499,11 +709,85 @@ test('a layer whose body is not the build its header and the index name gives no
   unchanged(store, store.step('members', LIVE, {short: 'offset 80 .*layer-na'}), before, why('na'), 1);
 });
 
-test('a copy that does not read back the same is removed again and the step fails', t => {
+test('the temperature\'s live copy survives a bad read: what was written or what stood there stays, never none', t => {
+  // a run with a copy already live (one layer), and a fuller build of it on staging
+  const full = () => { const store = new Store(t); store.liveIndex(RUN); store.layers(RUN, {na: 'north america'}); assert.equal(store.step('members', LIVE).code, 0);
+    const old = store.get(copyOf(RUN)); store.layers(RUN, {na: 'north america', eu: 'europe'}); return [store, old, store.get(`runs/${RUN}/members/members-index.json`)]; };
+  const gone = done => done.writes.filter(line => line.startsWith('deletefile'));
+  for (const mode of ['fail', 'short', 'timeout']) for (const count of [1, 2, 3]) {
+    const [store, , fresh] = full(), done = store.step('members', LIVE, {env: {FAKE_BACK: `${mode}:${count}`}});
+    assert.deepEqual([done.code, store.get(copyOf(RUN)), gone(done)], [0, fresh, []], `${mode} ${count}: ${done.log}`);
+  }
+  for (const mode of ['fail', 'short', 'timeout']) {
+    const [store, , fresh] = full(), done = store.step('members', LIVE, {env: {FAKE_BACK: `${mode}:99`}});
+    assert.deepEqual([done.code, store.get(copyOf(RUN)), gone(done)], [1, fresh, []], done.log); assert.match(done.log, /::error::.*could not be read back in four tries, so nothing is removed/);
+    const next = store.step('members', LIVE); assert.deepEqual([next.code, next.writes], [0, []], next.log);
+  }
+  const [store, old, fresh] = full(), done = store.step('members', LIVE, {fail: 'copyto '});
+  assert.deepEqual([done.code, store.get(copyOf(RUN)), gone(done)], [1, old, []]); assert.match(done.log, /was not written; what stood there before stays/);
+  assert.equal(store.step('members', LIVE).code, 0); assert.equal(store.get(copyOf(RUN)), fresh);
+});
+
+test('a live copy proven wrong is written once more, and removed only if it is wrong again', t => {
+  const once = ready(t), first = once.step('members', LIVE, {spoil: 'live-members-index.json', env: {FAKE_SPOILS: '1'}});
+  assert.equal(first.code, 0, first.log); assert.match(first.log, /::warning::.*is not what was written \(try 1 of 2\)/);
+  assert.equal(once.get(copyOf(RUN)), once.get(`runs/${RUN}/members/members-index.json`));
   const store = ready(t), before = store.snapshot(), done = store.step('members', LIVE, {spoil: 'live-members-index.json'});
-  assert.equal(done.code, 1); assert.match(done.log, /does not read back as written; it is removed again/);
-  assert.deepEqual(done.writes.map(line => line.split(' ')[0]), ['copyto', 'deletefile']);
-  assert.deepEqual(store.snapshot(), before, 'the run has no live members index');
+  assert.equal(done.code, 1); assert.match(done.log, /does not read back as written, twice over; it is removed/);
+  assert.deepEqual(store.snapshot(), before); assert.deepEqual(done.writes.map(line => line.split(' ')[0]), ['copyto', 'copyto', 'deletefile']);
+});
+
+test('a copy with a model that must not be live goes at once, on the first read; a read cut off never removes an allowed one', t => {
+  const reads = done => done.calls.filter(line => /^cat .*live-members-index\.json$/.test(line) && line.includes(YESTERDAY)).length;
+  const at = members => { const store = ready(t), index = JSON.parse(store.get(`runs/${RUN}/members/members-index.json`)); index.regions.na.members = members; store.put(copyOf(YESTERDAY), index); return store; };
+  const bad = at(['a_model_not_allowed']), gone = bad.step('members', LIVE);
+  assert.equal(gone.code, 0, gone.log); assert.equal(bad.get(copyOf(YESTERDAY)), null); assert.equal(reads(gone), 1, 'no second look');
+  assert.match(gone.log, /removed: the live members index of run 2026121100, because it names a model the live record does not allow/);
+  assert.ok(gone.calls.findIndex(line => line.startsWith('deletefile') && line.includes(YESTERDAY)) < gone.calls.findIndex(line => line.startsWith('copyto')), 'before anything is written');
+  // even if the write after it goes wrong, the forbidden copy of the day's own run is gone and never put back
+  const own = ready(t), index = JSON.parse(own.get(`runs/${RUN}/members/members-index.json`)); index.regions.na.members = ['a_model_not_allowed']; own.put(copyOf(RUN), index);
+  const failed = own.step('members', LIVE, {fail: 'copyto '}); assert.equal(failed.code, 1, failed.log); assert.equal(own.get(copyOf(RUN)), null);
+  // an allowed copy whose first reads are cut off, each elsewhere, stays; the same for a read that fails
+  for (const mode of ['short', 'fail', 'timeout']) {
+    const fine = at(['cmc_gem_hrdps']), kept = fine.get(copyOf(YESTERDAY)), done = fine.step('members', LIVE, {env: {FAKE_LOOK: `${mode}:3`}});
+    assert.equal(done.code, 0, done.log); assert.equal(fine.get(copyOf(YESTERDAY)), kept); assert.equal(reads(done), 4);
+    const never = at(['cmc_gem_hrdps']), left = never.step('members', LIVE, {env: {FAKE_LOOK: `${mode}:99`}});
+    assert.equal(left.code, 1); assert.match(left.log, /run 2026121100 could not be checked against the live record or removed/); assert.equal(never.get(copyOf(YESTERDAY)), kept); assert.deepEqual(left.writes, []);
+  }
+  // an emptied record takes every copy at once and unread, so a copy that cannot be read goes as well
+  for (const look of ['', 'fail:99', 'timeout:99', 'empty:99']) {
+    const none = at(['cmc_gem_hrdps']); none.allow([]); none.put(copyOf(OLD), 'not json');
+    const cleared = none.step('members', LIVE, {env: {FAKE_LOOK: look}}); assert.equal(cleared.code, 0, cleared.log);
+    assert.deepEqual(cleared.calls.filter(line => /^cat .*live-members-index/.test(line)), [], 'nothing is read');
+    for (const run of [YESTERDAY, OLD]) assert.equal(none.get(copyOf(run)), null, look);
+  }
+});
+
+test('both live steps look and read back with the same lines', () => {
+  for (const start of ['stands\\(\\) \\{\\n', 'shape=[^\\n]*\\n(?:#[^\\n]*\\n)*look\\(\\) \\{\\n']) {
+    const of = name => new RegExp(`\\n${start}[\\s\\S]*?\\n\\}\\n`).exec(`\n${jobs.members.steps.find(step => step.name === name).run}`)[0];
+    assert.equal(of(LIVE), of(ELEMENTS));
+  }
+});
+
+test('a read cut off or empty that reports success never passes for a copy of the temperature alone: forbidden humidity goes, or the step fails', t => {
+  // yesterday's copy holds humidity that no record allows any more; the live index still names that run
+  const held = () => { const store = elementStore(t); store.end(); const v2 = store.get(copyOf(RUN)).replaceAll(RUN, YESTERDAY);
+    store.put(copyOf(YESTERDAY), v2); store.liveIndex(YESTERDAY); store.records({}); return [store, v2]; };
+  const v1 = atmosIndex(TEMPERATURE).replaceAll(RUN, YESTERDAY), alone = /the live copies hold the temperature alone/;
+  for (const mode of ['short', 'empty', 'fail', 'timeout']) {
+    const [store] = held(), done = store.step('members', ELEMENTS, {env: {FAKE_LOOK: `${mode}:1`}});
+    assert.deepEqual([done.code, store.get(copyOf(YESTERDAY))], [0, v1], `${mode}: ${done.log}`); assert.match(done.log, alone);
+    const [never, v2] = held(), left = never.step('members', ELEMENTS, {env: {FAKE_LOOK: `${mode}:99`}});
+    assert.deepEqual([left.code, never.get(copyOf(YESTERDAY))], [1, v2], `${mode}: ${left.log}`);
+    assert.match(left.log, /::error::the live members index of run 2026121100 could not be read whole .* may still be live there/); assert.doesNotMatch(left.log, alone);
+    assert.equal(never.get(copyOf(RUN)), atmosIndex(TEMPERATURE), 'the other copies are put right all the same');
+    assert.deepEqual(left.writes.filter(line => line.startsWith('deletefile')), [], 'and nothing is removed: its temperature may be live');
+    assert.deepEqual(never.end().map(x => x.code), [0, 0]); assert.equal(never.get(copyOf(YESTERDAY)), v1, 'the next run finishes it');
+  }
+  // a copy that says schema version 1 and still names another element is no copy of the temperature alone either
+  const [odd, v2] = held(); odd.put(copyOf(YESTERDAY), v2.replace('"schemaVersion": 2', '"schemaVersion": 1'));
+  assert.equal(odd.step('members', ELEMENTS).code, 0); assert.equal(odd.get(copyOf(YESTERDAY)), v1);
 });
 
 // The members job from its staging question to its end; what Python would do between them is given as outputs.
@@ -721,15 +1005,15 @@ test('a layer the new index does not list is removed, so a partial build after a
 // the live step's layer check never refuses the temperature copy for it. One the new index lists stays.
 const NA_RH = {body: 'north america rh', members: ['cmc_gem_hrdps'], element: 'relative_humidity_2m'};
 const removed = done => done.serve.writes.filter(line => line.startsWith('deletefile ')).map(line => line.replace(/.*\//, '')).sort();
-test('an rh layer the new index does not list is removed with the other unlisted layers; the temperature layers stay', t => {
+for (const kind of ['rh', 'wind']) test(`a leftover ${kind} layer the new index does not list never costs the temperature, and goes with the other unlisted layers`, t => {
   const store = first(t, PART);
-  for (const id of ['na-rh', 'eu-rh']) store.put(`runs/${RUN}/members/layer-${id}.bin`, layer(`stale ${id}`, id).bytes);
+  for (const id of [`na-${kind}`, `eu-${kind}`]) store.put(`runs/${RUN}/members/layer-${id}.bin`, layer(`stale ${id}`, id).bytes);
   const stale = store.step('members', LIVE);
-  assert.equal(stale.code, 1); assert.match(stale.log, /the layers of run 2026121200 .* are not the index's/, 'a leftover rh layer stops the copy');
+  assert.equal(stale.code, 0, stale.log); assert.equal(store.get(copyOf(RUN)), store.get(indexName), 'the temperature is live beside it');
   const next = slot(store, WHOLE);
   assert.equal(next.serve.code, 0, next.serve.log); assert.deepEqual(published(store), ['eu', 'na']);
-  assert.deepEqual(removed(next), ['layer-eu-rh.bin', 'layer-na-rh.bin', 'members-index.json']);
-  assert.match(next.serve.log, /removed: layer-na-rh\.bin, which the new index does not list/);
+  assert.deepEqual(removed(next), [`layer-eu-${kind}.bin`, `layer-na-${kind}.bin`, 'members-index.json']);
+  assert.match(next.serve.log, new RegExp(`removed: layer-na-${kind}\\.bin, which the new index does not list`));
   assert.deepEqual(store.names(`runs/${RUN}/members`).map(name => name.replace(/.*\//, '')), ['layer-eu.bin', 'layer-na.bin', 'live-members-index.json', 'members-index.json']);
   for (const id of ['eu', 'na']) assert.ok(readFileSync(store.path(`runs/${RUN}/members/layer-${id}.bin`)).equals(layer(WHOLE[id].body, id).bytes));
   assert.equal(next.live.code, 0, next.live.log); assert.equal(store.get(copyOf(RUN)), store.get(indexName));
@@ -1274,7 +1558,7 @@ test('a staging members index or a live copy that is more than one JSON document
 
 test('only these steps name the live copy, and the fake store really holds files', t => {
   const holders = Object.entries(jobs).flatMap(([job, {steps}]) => steps.filter(step => String(step.run).replace(/^\s*#.*$/gm, '').includes('live-members-index')).map(step => `${job}: ${step.name}`));
-  assert.deepEqual(holders, [`serve: ${WITHDRAW}`, `members: ${LIVE}`, `members: ${WITHDRAW}`, `members: ${WATCH_READ}`]);
+  assert.deepEqual(holders, [`serve: ${WITHDRAW}`, `members: ${LIVE}`, `members: ${ELEMENTS}`, `members: ${WITHDRAW}`, `members: ${WATCH_READ}`]);
   const store = ready(t);
   assert.ok(statSync(store.path(`runs/${RUN}/members/layer-na.bin`)).size > 80);
 });

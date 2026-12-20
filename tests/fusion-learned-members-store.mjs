@@ -17,7 +17,7 @@ const STEPS = {
   backfill: jobs['members-backfill'].steps.find(step => step.name === 'Store what was ingested in the members prefix (also after a timeout or failure above)'),
 };
 const TEMP = ['points/dwd_icon_eu/run-2026122000.npz', 'points/cmc_gem_hrdps/run-2026121900.npz'];
-const RH = ['points-rh/cmc_gem_hrdps/run-2026122000.npz'];
+const RH = ['points-rh/cmc_gem_hrdps/run-2026122000.npz', 'points-wind/cmc_gem_hrdps/run-2026122000.npz'];
 // Records every path under --local, as the store module lists them (Path.rglob, files only), and exits as told.
 const PYTHON = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), args = process.argv.slice(2);
@@ -45,7 +45,7 @@ function store(step, files, {pushExit = 0, prefix = PREFIX, links = []} = {}) {
 }
 
 for (const [name, step] of Object.entries(STEPS)) {
-  test(`${name}: temperature and relative humidity station files are stored, parts of a stopped read are not`, () => {
+  test(`${name}: temperature, relative humidity and wind station files are stored, parts of a stopped read are not`, () => {
     const got = store(step, [...TEMP, ...RH, 'points/dwd_icon_eu/run-2026122000.1-2.part.npz', 'points-rh/cmc_gem_hrdps/run-2026122000.part.npz']);
     assert.deepEqual([got.code, got.pushed], [0, [...TEMP, ...RH].sort()], got.said);
     assert.doesNotMatch(got.said, /::error::/);
