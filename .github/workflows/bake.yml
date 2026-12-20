@@ -359,13 +359,13 @@ jobs:
           repository: weatherx-hq/atmos
           # Approved by full Atmos CI. The whole release produced below must pass
           # its own gates before any staging or production consumer can select it.
-          ref: 5a22c704d3291ca9110e63c35b3ea988d011441d
+          ref: 9daaf94ff5f10c0b4b077d9d1480e35202cc2548
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 32 # bounded reviewed checkout history
           persist-credentials: false
       - name: Verify approved immutable collector before running source
         run: |
-          test "$(git rev-parse HEAD)" = "5a22c704d3291ca9110e63c35b3ea988d011441d"
+          test "$(git rev-parse HEAD)" = "9daaf94ff5f10c0b4b077d9d1480e35202cc2548"
           git diff --exit-code HEAD
       - name: plan conservative no-change fast path
         id: bake_plan
@@ -646,7 +646,7 @@ jobs:
         if: ${{ always() }}
         continue-on-error: true
         env:
-          ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d
+          ATMOS_SHA: 9daaf94ff5f10c0b4b077d9d1480e35202cc2548
         run: node "$RUNNER_TEMP/public-diagnostic-controller/tools/bake-public-diagnostic.mjs" retain
       - name: upload encrypted bake diagnostic receipt
         if: ${{ always() }}

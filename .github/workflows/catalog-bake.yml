@@ -91,7 +91,7 @@ jobs:
     timeout-minutes: 210
     env:
       CATALOG_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || vars.CATALOG_DEFAULT_TARGET || 'staging' }}
-      ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d
+      ATMOS_SHA: 9daaf94ff5f10c0b4b077d9d1480e35202cc2548
       MODEL: ${{ matrix.model }}
     steps:
       - name: qualify production source and select schema-1 point reuse before credentials
@@ -119,14 +119,14 @@ jobs:
         with:
           repository: weatherx-hq/atmos
           # Qualified fast-lane source, independent of experimental app master.
-          ref: 5a22c704d3291ca9110e63c35b3ea988d011441d
+          ref: 9daaf94ff5f10c0b4b077d9d1480e35202cc2548
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           path: atmos
           persist-credentials: false
       - name: Verify approved immutable component collector
         working-directory: atmos
         run: |
-          test "$(git rev-parse HEAD)" = "5a22c704d3291ca9110e63c35b3ea988d011441d"
+          test "$(git rev-parse HEAD)" = "9daaf94ff5f10c0b4b077d9d1480e35202cc2548"
           git diff --exit-code HEAD
       - name: Checkout the stand-aside check
         if: ${{ env.CATALOG_TARGET == 'production' && (matrix.model == 'ecmwf' || matrix.model == 'gfs' || matrix.model == 'hrrr' || matrix.model == 'aifs') }}

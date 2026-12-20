@@ -94,7 +94,7 @@ jobs:
     environment: production
     timeout-minutes: 90
     env:
-      ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d
+      ATMOS_SHA: 9daaf94ff5f10c0b4b077d9d1480e35202cc2548
       APPROVED_SHA: ${{ vars.CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
       HAS_KEY: ${{ (secrets.ADS_API_KEY != '' || secrets.CDS_API_KEY != '') && 'true' || 'false' }}
@@ -126,7 +126,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: weatherx-hq/atmos
-          ref: 5a22c704d3291ca9110e63c35b3ea988d011441d
+          ref: 9daaf94ff5f10c0b4b077d9d1480e35202cc2548
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           path: atmos
           persist-credentials: false
