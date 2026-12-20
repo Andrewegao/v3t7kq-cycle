@@ -65,6 +65,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "release-claims-write-check",
+      "path": ".github/workflows/release-claims-write-check.yml",
+      "family": "maintenance",
+      "purpose": "Check by hand that the whole bake's storage key may write, list and read a release reservation and that a second write is refused.",
+      "subsystem": "Storage boundaries",
+      "lifecycle": "diagnostic",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
+    },
+    {
       "id": "catalog-safety-drill",
       "path": ".github/workflows/catalog-safety-drill.yml",
       "family": "models",
@@ -747,6 +756,15 @@
       "subsystem": "Retention credential boundaries",
       "lifecycle": "diagnostic",
       "runbook": "docs/production-components-retention.md"
+    },
+    {
+      "id": "staging-release-upload-rehearsal",
+      "path": ".github/workflows/staging-release-upload-rehearsal.yml",
+      "family": "staging",
+      "purpose": "Rehearse the reviewed whole-release publisher with a made-up release in the staging data bucket; nothing is promoted or deleted.",
+      "subsystem": "Publication rehearsal",
+      "lifecycle": "diagnostic",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
     }
   ]
 }

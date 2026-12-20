@@ -1,0 +1,179 @@
+name: WeatherX whole-release upload rehearsal on staging
+# Started by hand only. Runs the whole-release publisher of one reviewed Atmos commit, unchanged,
+# against the staging data bucket with a made-up release of 300 files, two of them 0.7 and 1.3 GB.
+# The publisher's last step, the promotion request, goes to a small stand-in on this runner, so no
+# pointer or catalog is read or changed. It never names another bucket, deletes no object and stops
+# at the first surprise. What it wrote stays: about 2 GB under releases/upload-rehearsal-<run>-<attempt>/
+# and two small reservations under release-claims/.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rehearse:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the reviewed publisher without retained credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: weatherx-hq/atmos
+          ref: 14b714b64c969e071bce9d43f499d6d652990ab5
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          path: atmos
+          persist-credentials: false
+      - name: Verify the reviewed publisher
+        working-directory: atmos
+        run: |
+          test "$(git rev-parse HEAD)" = 14b714b64c969e071bce9d43f499d6d652990ab5
+          git diff --exit-code HEAD
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - name: Install the pinned S3-compatible transfer client
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+      - name: Make up a release
+        run: |
+          set -euo pipefail
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')" -ge 8000000
+          data="$RUNNER_TEMP/made-up/data/rehearsal" atmos="$RUNNER_TEMP/made-up/data-atmos/rehearsal"
+          mkdir -p "$data" "$atmos" "$RUNNER_TEMP/other"
+          for i in $(seq 1 200); do head -c $((i * 997)) /dev/urandom > "$data/small-$i.bin"; done
+          for i in $(seq 1 98); do head -c $((i * 499)) /dev/urandom > "$atmos/small-$i.bin"; done
+          head -c 700000000 /dev/urandom > "$data/large-1.bin"
+          head -c 1300000000 /dev/urandom > "$data/large-2.bin"
+          # Different bytes for the same name, to ask for a second write onto large-1.bin.
+          head -c 300000000 /dev/urandom > "$RUNNER_TEMP/other/large-1.bin"
+      - name: Publish, then have every second write refused
+        working-directory: atmos
+        env:
+          R2_REMOTE: weatherx:weatherx-data-staging
+          RCLONE_CONFIG_WEATHERX_TYPE: s3
+          RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
+          RCLONE_CONFIG_WEATHERX_REGION: auto
+          RCLONE_S3_NO_HEAD: 'true'
+        run: |
+          set -euo pipefail
+          # Before any request: the one allowed bucket and a release ID of this run alone.
+          [[ "$R2_REMOTE" == weatherx:weatherx-data-staging ]] || { echo 'fail: not the staging data bucket'; exit 1; }
+          export RELEASE_ID="upload-rehearsal-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$RELEASE_ID" =~ ^upload-rehearsal-[0-9]+-[0-9]+$ ]] || { echo 'fail: unexpected release ID'; exit 1; }
+          work="$(mktemp -d "$RUNNER_TEMP/rehearsal.XXXXXX")"
+          catalog=''
+          trap '{ [[ -z "$catalog" ]] || { kill "$catalog"; wait "$catalog"; }; } 2> /dev/null || true; rm -rf "$work"' EXIT
+          step=start
+          # The log shows steps, counts and storage status codes, never a message of the client.
+          fail() { echo "fail: $step"; cat "$work"/*.log 2>/dev/null | grep -oE 'StatusCode: [0-9]{3}' | sort | uniq -c || true; exit 1; }
+          trap fail ERR
+          pass() { echo "pass: $step"; }
+
+          step='stand-in for the catalog'
+          cat > "$work/catalog.mjs" <<'NODE'
+          import { createServer } from 'node:http';
+          import { appendFileSync, writeFileSync } from 'node:fs';
+          const [requests, port] = process.argv.slice(2);
+          const server = createServer(async (request, response) => {
+            const chunks = [];
+            for await (const chunk of request) chunks.push(chunk);
+            appendFileSync(requests, `${request.method} ${Buffer.concat(chunks).toString()}\n`);
+            response.setHeader('content-type', 'application/json');
+            response.end('{"ok":true}');
+          });
+          server.listen(0, '127.0.0.1', () => writeFileSync(port, String(server.address().port)));
+          NODE
+          : > "$work/requests"
+          node "$work/catalog.mjs" "$work/requests" "$work/port" & catalog=$!
+          for _ in $(seq 1 100); do [[ -s "$work/port" ]] && break; sleep 0.1; done
+          CATALOG_ENDPOINT="http://127.0.0.1:$(cat "$work/port")"
+          [[ "$CATALOG_ENDPOINT" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || fail
+          CATALOG_PROMOTION_KEY=rehearsal-only
+          export CATALOG_ENDPOINT CATALOG_PROMOTION_KEY WEATHERX_ALLOW_INSECURE_TEST_ENDPOINT=1
+          export EXPECTED_CURRENT_RELEASE_ID=none POINT_SERIES_REQUIRED=0 WEATHERX_DATA_ROOT="$RUNNER_TEMP/made-up"
+          pass
+
+          step='the publisher reserves, uploads, reads everything back and asks for promotion'
+          started=$SECONDS
+          RCLONE_LOG_LEVEL=INFO bash ops/platform/publish-r2-release.sh > "$work/publish.log" 2>&1
+          grep -Fxq "promoted $RELEASE_ID" "$work/publish.log"
+          grep -Fxq "uploading immutable release $RELEASE_ID (300 objects)" "$work/publish.log"
+          node - "$work/requests" "$RELEASE_ID" <<'NODE'
+          const rows = require('node:fs').readFileSync(process.argv[2], 'utf8').trim().split('\n');
+          const { operation, pointer, expectedCurrentReleaseId } = JSON.parse(rows[0].replace(/^POST /, ''));
+          if (rows.length !== 1 || operation !== 'promote-release' || pointer.releaseId !== process.argv[3] ||
+              pointer.objectCount !== 300 || expectedCurrentReleaseId !== null) process.exit(1);
+          NODE
+          pass
+          echo "seconds: $((SECONDS - started))"
+
+          step='both large files went up in one request each'
+          # Names without data/ in front are the uploads; the read-back reports data/rehearsal/.
+          for name in large-1.bin large-2.bin; do grep -Eq " rehearsal/$name: Copied \(new\)" "$work/publish.log"; done
+          if grep -q ' rehearsal/[^ ]*: Multi-thread Copied' "$work/publish.log"; then fail; fi
+          pass
+
+          claim="$R2_REMOTE/release-claims/$RELEASE_ID"
+          own() { node -e 'const c = require("node:crypto"); console.log(JSON.stringify({ releaseId: process.argv[1], manifestSha256: "0".repeat(64), writerNonce: c.randomBytes(16).toString("hex") }))' "$1" > "$2"; }
+          reserve() { node ops/platform/release-claim.mjs --reserve-s3 "$1" "$2"; }
+
+          step='a second reservation of the same ID is refused'
+          own "$RELEASE_ID" "$work/second.json"
+          if reserve "$work/second.json" "$claim.json" > "$work/second.log" 2>&1; then false; fi
+          grep -q 'release ID already reserved; use a fresh ID' "$work/second.log"
+          grep -Eq 'StatusCode: 412([^0-9]|$)' "$work/second.log"
+          pass
+
+          step='of two reservations at the same moment exactly one wins'
+          own "$RELEASE_ID-race" "$work/a.json"; own "$RELEASE_ID-race" "$work/b.json"
+          reserve "$work/a.json" "$claim-race.json" > "$work/a.log" 2>&1 & a=$!
+          reserve "$work/b.json" "$claim-race.json" > "$work/b.log" 2>&1 & b=$!
+          won=''
+          if wait "$a"; then won="${won}a"; fi
+          if wait "$b"; then won="${won}b"; fi
+          [[ "$won" == a || "$won" == b ]] || fail
+          lost=$([[ "$won" == a ]] && echo b || echo a)
+          grep -q 'release ID already reserved; use a fresh ID' "$work/$lost.log"
+          rclone copyto "$claim-race.json" "$work/winner.json" --s3-no-check-bucket 2> "$work/winner.log"
+          cmp -s "$work/$won.json" "$work/winner.json"
+          pass
+
+          step='a second write onto an existing large object is refused'
+          # The two flag lines come from the publisher itself.
+          flags="$(grep -E '^  (create_only|payload_flags)=\(.*\)$' ops/platform/publish-r2-release.sh)"
+          [[ "$(wc -l <<< "$flags")" -eq 2 ]] || fail
+          eval "$flags"
+          # --immutable only makes the client look first and give up. Leave that one out, so that the
+          # storage itself has to refuse. Every flag that is sent or shapes the upload stays.
+          sent=()
+          for flag in "${payload_flags[@]}"; do [[ "$flag" == --immutable ]] || sent+=("$flag"); done
+          [[ "${#sent[@]}" -eq $((${#payload_flags[@]} - 1)) && " ${sent[*]} " == *' If-None-Match: * '* ]] || fail
+          large="$R2_REMOTE/releases/$RELEASE_ID/data/rehearsal"
+          if rclone copy "$RUNNER_TEMP/other" "$large" --no-check-dest --retries=1 --low-level-retries=1 "${sent[@]}" > "$work/complete.log" 2>&1; then false; fi
+          grep -Eq 'StatusCode: 412([^0-9]|$)' "$work/complete.log"
+          if grep -qi multipart "$work/complete.log"; then fail; fi
+          pass
+
+          step='the large object still has its first bytes'
+          first="$(sha256sum < "$WEATHERX_DATA_ROOT/data/rehearsal/large-1.bin")"
+          rclone cat "$large/large-1.bin" --s3-no-check-bucket 2> "$work/read.log" | sha256sum > "$work/read.sum"
+          [[ "$(cat "$work/read.sum")" == "$first" ]] || fail
+          pass
+
+          step='the same release ID is refused a second time'
+          if bash ops/platform/publish-r2-release.sh > "$work/repeat.log" 2>&1; then false; fi
+          grep -Fxq 'release prefix already occupied; use a fresh ID' "$work/repeat.log"
+          [[ "$(wc -l < "$work/requests")" -eq 1 ]] || fail
+          pass
+          echo "left in place: releases/$RELEASE_ID/ (301 objects, about 2 GB) and 2 reservations"

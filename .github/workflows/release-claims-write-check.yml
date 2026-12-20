@@ -1,0 +1,63 @@
+name: WeatherX release reservation storage check
+# Started by hand only. Asks one question before the whole-release publisher relies on it: may the
+# key of the whole bake's publish step write, list and read under release-claims/, and is a second
+# conditional write to the same name refused? It uses that step's environment, key, rclone version
+# and write flags. It leaves one object of a few bytes behind and deletes nothing. The leading
+# underscore cannot occur in a release ID, so the name can never reserve or block a release.
+# It holds no lock: every run and every rerun writes its own name.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install the pinned S3-compatible transfer client
+        run: |
+          archive="$RUNNER_TEMP/rclone-v1.75.0-linux-amd64.zip"
+          curl --fail --silent --show-error --location \
+            https://github.com/rclone/rclone/releases/download/v1.75.0/rclone-v1.75.0-linux-amd64.zip \
+            --output "$archive"
+          printf '%s  %s\n' 'aa2804e08f48250e71009c727124b6341cd0288465804a9a09d14663cabafbaa' "$archive" | sha256sum --check --status
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
+          rclone version | head -1 | grep -Fx 'rclone v1.75.0'
+      - name: Write once, list, read, and have a second write refused
+        env:
+          R2_REMOTE: weatherx:weatherx-data-production
+          RCLONE_CONFIG_WEATHERX_TYPE: s3
+          RCLONE_CONFIG_WEATHERX_PROVIDER: Cloudflare
+          RCLONE_CONFIG_WEATHERX_ACCESS_KEY_ID: ${{ secrets.R2_PRODUCTION_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_WEATHERX_SECRET_ACCESS_KEY: ${{ secrets.R2_PRODUCTION_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_WEATHERX_ENDPOINT: https://a89f9a1af485021fbc60a68b163c7c6e.r2.cloudflarestorage.com
+          RCLONE_CONFIG_WEATHERX_REGION: auto
+          RCLONE_S3_NO_HEAD: 'true'
+        run: |
+          set -euo pipefail
+          id="_write-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          object="$R2_REMOTE/release-claims/$id.json"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          printf '{"check":1}\n' > "$work/first"
+          printf '{"check":2}\n' > "$work/second"
+          # The client's own messages stay in a file that is removed: the log shows only pass or fail.
+          client() { rclone "$@" --s3-no-check-bucket --retries=1 --low-level-retries=1 --contimeout=5s --timeout=10s 2> "$work/messages"; }
+          write() { client copyto "$1" "$object" --no-check-dest --s3-upload-cutoff=32Mi --error-on-no-transfer --header-upload 'If-None-Match: *' > /dev/null; }
+          same() { rm -f "$work/back"; client copyto "$object" "$work/back" --no-check-dest --max-transfer=4096B --cutoff-mode=HARD > /dev/null && cmp -s "$work/first" "$work/back"; }
+          listed() { [[ "$(client lsf "$R2_REMOTE/release-claims" --files-only --max-depth 1 --include "$id.json")" == "$id.json" ]]; }
+          unused() { local names; names="$(client lsf "$R2_REMOTE/release-claims/rest/$id" --max-depth 1)" && [[ -z "$names" ]]; }
+          refused() { ! write "$work/second" && grep -Eq 'StatusCode: 412([^0-9]|$)' "$work/messages"; }
+          step() { if "$2"; then echo "pass: $1"; else echo "fail: $1"; exit 1; fi; }
+          first() { write "$work/first"; }
+          step 'first write' first
+          step 'listing' listed
+          step 'listing of an unused name' unused
+          step 'read back' same
+          sleep 2 # one write per second and name is the storage limit; beyond it the answer is not 412
+          step 'second write refused' refused
+          step 'object unchanged' same
