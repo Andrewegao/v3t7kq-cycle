@@ -136,7 +136,7 @@ jobs:
           python3 tests/test_sea_planner_refresh.py
           node --test tests/sea-planner-chain.mjs
       - name: Fusion learned early start, live members index and member display contracts
-        run: node --test tests/fusion-learned-early-start.mjs tests/fusion-learned-members-live.mjs tests/fusion-learned-members-display.mjs
+        run: node --test tests/fusion-learned-early-start.mjs tests/fusion-learned-members-live.mjs tests/fusion-learned-members-display.mjs tests/fusion-learned-members-store.mjs
       - name: Production Wind100 isolated publisher and selector contracts
         run: node --test tests/production-wind100.mjs tests/wind100-cli-load.mjs
       - name: Production component retention planner, guard and workflow contracts
