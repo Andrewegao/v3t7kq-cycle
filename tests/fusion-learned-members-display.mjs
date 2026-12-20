@@ -716,10 +716,10 @@ test('the display steps never fail the job or stop the !cancelled() steps after 
     assert.equal(runner.step('members', LIVE, {steps, success: true}).ran, true);
     assert.equal(runner.step('members', WITHDRAW, {vars, steps, success: true}).ran, true);
   }
-  // the caps: 138 minutes of capped steps inside the job's 140 (2 minutes of margin; the last 7 are the regional watch's,
+  // the caps: 143 minutes of capped steps inside the job's 145 (2 minutes of margin; the last 7 are the regional watch's,
   // 10 the live display's three steps: record 1, copy 5, withdrawal 4)
-  assert.equal(jobs.members['timeout-minutes'], 140);
-  assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 138);
+  assert.equal(jobs.members['timeout-minutes'], 145);
+  assert.equal(jobs.members.steps.reduce((sum, step) => sum + (step['timeout-minutes'] ?? 0), 0), 143);
   assert.deepEqual(jobs.members.steps.filter(step => String(step.name).includes('live display')).map(step => step['timeout-minutes']), [1, 5, 4]);
 });
 
