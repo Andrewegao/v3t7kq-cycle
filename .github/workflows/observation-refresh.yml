@@ -76,7 +76,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      ATMOS_SHA: 8708e5f9e88aff4d4f38998fa798253279939efc
+      ATMOS_SHA: 5a22c704d3291ca9110e63c35b3ea988d011441d
       APPROVED_SHA: ${{ vars.CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA }}
       CATALOG_ENDPOINT: https://weatherx.org/api/platform/internal/catalog
       FIVE_FEED_MODE: scheduled
@@ -118,7 +118,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: weatherx-hq/atmos
-          ref: 8708e5f9e88aff4d4f38998fa798253279939efc
+          ref: 5a22c704d3291ca9110e63c35b3ea988d011441d
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           path: atmos
           persist-credentials: false
