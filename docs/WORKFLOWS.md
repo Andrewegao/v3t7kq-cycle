@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `751dc7318beb2d36a6a620114b3781d50f56bf1c68080c87679133367005e1e7`.
+Source digest (registry and workflow bytes): `55c0a70e6e33fbb0959bc8045383130493c413b42cd4950fd722e5bf622c2e5d`.
 
 83 workflows. Ordering and output are deterministic; no API request or clock is used.
 
