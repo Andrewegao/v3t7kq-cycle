@@ -186,6 +186,9 @@
         "tools/production-place-renewal-policy.json",
         "tools/staging-place-renewal-policy.json"
       ],
+      "f02309267b769c3f0e4657dea46b9306be47e698": [
+        ".github/workflows/fusion-learned.yml"
+      ],
       "f23664837274fc06a4a94b9bb0fc8d7fa1ee8c58": [
         ".github/workflows/ui-staging-tc.yml",
         "tools/ui-candidate.mjs"
