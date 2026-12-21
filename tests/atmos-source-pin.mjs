@@ -16,7 +16,7 @@ function copy() {
 
 test('every ordinary production producer pin equals the one declared Atmos source', () => {
   assert.deepEqual(checkPins(), []);
-  assert.equal(declaration.atmosSha, '535114fc193a4d9e9f58858490ef8a3996587720', 'the PR #589 producer pin 30a211be plus the ICON and HRDPS download retries, no monthly station history merge and faster station history counting is the declared producer source');
+  assert.equal(declaration.atmosSha, 'd6aa6a6f073f9905e82ffdc81268e74a0a53bbb5', 'the PR #589 producer pin 30a211be plus the ICON and HRDPS download retries, no monthly station history merge faster station history counting, wave images compressed in threads, and lines that name each wave request and the failed Weather Lab part is the declared producer source');
   const paths = declaration.pins.map(pin => pin.path);
   for (const path of ['.github/workflows/bake.yml', '.github/workflows/collect-core-model.yml', '.github/workflows/collect-regional-model.yml',
     '.github/workflows/publish-current-model-production.yml', '.github/workflows/observation-refresh.yml',

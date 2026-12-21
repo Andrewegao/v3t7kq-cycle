@@ -58,11 +58,11 @@ const MAX_SERVED_AGE_HOURS = Object.freeze({hrrr: HRRR_MAX_SERVED_AGE_HOURS, aif
 // later pin keeps the run-id derivation or adds no other same-run publish, so any other checkout HEAD
 // turns the HRRR check off (the bake runs as before) until this constant is re-reviewed. ECMWF/GFS
 // keep their existing collector-call guard only.
-export const HRRR_REVIEWED_ATMOS_SHA = '535114fc193a4d9e9f58858490ef8a3996587720';
+export const HRRR_REVIEWED_ATMOS_SHA = 'd6aa6a6f073f9905e82ffdc81268e74a0a53bbb5';
 // The same for AIFS: the only Atmos commit whose AIFS run selection (fetch_aifs.main/latest_run/
 // update_index with --keep 1) and bake publication path were reviewed for the AIFS stand-aside.
 // Re-reviewed on its own; a pin bump turns the AIFS check off until this constant moves.
-export const AIFS_REVIEWED_ATMOS_SHA = '535114fc193a4d9e9f58858490ef8a3996587720';
+export const AIFS_REVIEWED_ATMOS_SHA = 'd6aa6a6f073f9905e82ffdc81268e74a0a53bbb5';
 const REVIEWED_ATMOS_SHA = Object.freeze({hrrr: HRRR_REVIEWED_ATMOS_SHA, aifs: AIFS_REVIEWED_ATMOS_SHA});
 // Changing any of these files can change what the lane would publish, so a served component that
 // predates the newest of them is re-baked once.
