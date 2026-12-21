@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "e588c2595a345378a973f5f7a961eec199ecb3e6",
+  "to": "b84723148c2145e149b1d4b5423d0c03c7faf060",
+  "files": {
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "4d11c8030faceedd6918f7554a47f0b944368dc7",
+      "to": "d850083af5f218a32ca9dd114b7b66c763bf74fa",
+      "review": "Release guard of the public build. One change, weatherx-hq/atmos#1514, six lines added and none removed, in assertPublicReleaseChunks. A build that has neither the storm page at v6 nor the disaster panel at exactly 1 is refused when a chunk holds rendered code of a module under src/hazards/stormFacts/, the folder that the storm page shares since the same merge. It can only refuse: it admits nothing that was refused before, reads no new switch and leaves every other check as it was. The profile of the live site has both pages on, so the new lines never refuse its build. Read line by line; not run here."
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {},
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent, is listed in the pull request and in docs/ui-public-combined.md, one sentence for each merge."
+  ]
+}
