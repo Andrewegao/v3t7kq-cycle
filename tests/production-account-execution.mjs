@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync, sign} from 'node:crypto';
-import {chmod, mkdtemp, readdir, readFile, realpath, symlink, unlink} from 'node:fs/promises';
+import {chmod, mkdtemp, readdir, readFile, realpath, rm, symlink, unlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -253,8 +253,8 @@ test('concrete Pages adapter exact-key and project allowlists reject confused or
   durable=acks.sign(capturedReference);assert.deepEqual(await ambiguous.readMutationAcknowledgement(capturedReference),durable);assert.equal(patches,1);
 });
 
-test('filesystem journal is append-only, create-if-absent, no-follow and mode-0700 anchored',async()=>{
-  const anchor=await realpath(await mkdtemp(join(tmpdir(),'weatherx-receipt-anchor-')));await chmod(anchor,0o700);const store=await createProductionReceiptStore(join(anchor,'receipts'),{trustedRoot:anchor});
+test('filesystem journal is append-only, create-if-absent, no-follow and mode-0700 anchored',async t=>{
+  const anchor=await realpath(await mkdtemp(join(tmpdir(),'weatherx-receipt-anchor-')));t.after(()=>rm(anchor,{recursive:true,force:true}));await chmod(anchor,0o700);const store=await createProductionReceiptStore(join(anchor,'receipts'),{trustedRoot:anchor});
   await store.create('attempt-1',{sequence:0,state:'intent',record:{state:'intent',safe:true}});await store.append('attempt-1',0,{sequence:1,state:'completed',record:{state:'completed',safe:true}});assert.deepEqual((await store.read('attempt-1')).map(item=>item.state),['intent','completed']);
   await assert.rejects(store.create('attempt-1',{sequence:0,state:'intent',record:{state:'intent'}}),error=>error.code==='receipt-attempt-exists');await assert.rejects(store.append('attempt-1',0,{sequence:1,state:'completed',record:{state:'completed'}}),/receipt-sequence-conflict/);
   const [folder]=await readdir(join(anchor,'receipts')),files=await readdir(join(anchor,'receipts',folder));await unlink(join(anchor,'receipts',folder,files[1]));await symlink('/dev/null',join(anchor,'receipts',folder,files[1]));await assert.rejects(store.read('attempt-1'));

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile, lstat, link, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -52,8 +52,13 @@ async function changeJson(root, path, change) {
   const value = JSON.parse(await readFile(join(root, path))); change(value); await put(root, path, json(value));
 }
 
+// Every fixture root is also removed when the tests end, so a fixture that fails while it is being built, or one
+// taken without useFixture, leaves nothing behind.
+const fixtureRoots = [];
+after(async () => { for (const root of fixtureRoots.splice(0)) await rm(root, { recursive: true, force: true }); });
 export async function fixture({ pairMismatch = false, historical = false } = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'train3-join-test-'));
+  fixtureRoots.push(root);
   const descriptors = {}, components = [], bodies = new Map();
   for (const id of IDS) {
     const rootPrefix = `components/${id}/artifact-${id}/`;

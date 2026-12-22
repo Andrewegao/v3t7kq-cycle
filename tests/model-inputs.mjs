@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, realpathSync } from 'node:fs';
+import test, { after } from 'node:test';
+import { mkdtempSync as makeTemp, mkdirSync, rmSync, writeFileSync, symlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ACCOUNT, MODELS, gate, hash, objectKey, seal, unseal, validateReceipt, archiveInputs, createArchiveS3 } from '../tools/model-inputs.mjs';
+
+// Scratch folders are removed when the tests end, also after a failure.
+const tempDirs = [];
+after(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive:true, force:true }); });
+const mkdtempSync = prefix => { const dir = makeTemp(prefix); tempDirs.push(dir); return dir; };
 
 const now = Date.parse('2026-08-31T20:00:00Z');
 const key = 'ab'.repeat(32);

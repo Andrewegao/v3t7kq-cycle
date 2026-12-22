@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {bakeMarkdown, bakeRows, bakeMode, componentMarkdown, componentPlan, wholeBakeReasons, lockHolders, holderJobName, main, MODELS, observationPlan, OBSERVATION_LOCK, CHAIN_CALLER} from '../tools/workflow-run-summary.mjs';
@@ -369,7 +369,7 @@ test('the plan stands aside for a queued resume publisher and pages long job lis
   assert.deepEqual(open.models, ['aifs']);assert.match(open.text, /could not be listed/);
 });
 
-test('the component plan never touches staging targets and fails open when the Actions API is unreadable', async () => {
+test('the component plan never touches staging targets and fails open when the Actions API is unreadable', async t => {
   const calls = [];
   assert.deepEqual(await componentPlan({env: {CATALOG_TARGET: 'staging', REQUESTED_MODELS: '["hrrr"]'}, token: 'fixture', fetcher: planFetcher(planResponses(), calls)}),
     {models: ['hrrr'], aside: [], text: ''});
@@ -380,6 +380,7 @@ test('the component plan never touches staging targets and fails open when the A
   }
   for (const bad of ['', 'not json', '[]', '["hrrr","x"]']) assert.equal((await componentPlan({env: {CATALOG_TARGET: 'production', REQUESTED_MODELS: bad}, token: 'fixture', fetcher: planFetcher(planResponses())})).models, null);
   const dir = mkdtempSync(join(tmpdir(), 'component-plan-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
   const output = join(dir, 'out'), summary = join(dir, 'summary');
   const code = await main(['component-plan'], {CATALOG_TARGET: 'production', REQUESTED_MODELS: '["hrrr"]', GH_TOKEN: 'fixture', GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary}, NOW, planFetcher(planResponses()));
   assert.equal(code, 0);
@@ -389,7 +390,7 @@ test('the component plan never touches staging targets and fails open when the A
   assert.match(text, /\| \(none\) \| skipped \| no model job ran; see this run's plan job/);
 });
 
-test('the component summary lists each model the plan dropped', async () => {
+test('the component summary lists each model the plan dropped', async t => {
   const stoodAside = [{model: 'gfs', runId: 37679425040, job: 'publish-gfs / publisher'}];
   const {text} = componentMarkdown({jobs: [{name: 'model (ecmwf)', conclusion: 'success', completed_at: at(1)}, {name: 'model (aifs)', conclusion: 'success', completed_at: at(2)}],
     target: 'production', event: 'workflow_dispatch', holders: [], now: NOW, stoodAside});
@@ -399,6 +400,7 @@ test('the component summary lists each model the plan dropped', async () => {
   assert.match(all, /\| gfs \| stood aside \|/);assert.doesNotMatch(all, /\(none\)/);
   const responses = {'/actions/runs/9/attempts/1/jobs?per_page=100': {jobs: [{name: 'plan', conclusion: 'success'}, {name: 'model', conclusion: 'skipped'}, {name: 'summary'}]}};
   const dir = mkdtempSync(join(tmpdir(), 'component-summary-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
   const code = await main(['component'], {CATALOG_TARGET: 'staging', GITHUB_RUN_ID: '9', GITHUB_RUN_ATTEMPT: '1', GH_TOKEN: 'fixture', SUMMARY_JOB_NAME: 'summary',
     GITHUB_EVENT_NAME: 'workflow_dispatch', STOOD_ASIDE: JSON.stringify(stoodAside), GITHUB_STEP_SUMMARY: join(dir, 's')}, NOW, planFetcher(responses));
   assert.equal(code, 0);assert.match(readFileSync(join(dir, 's'), 'utf8'), /\| gfs \| stood aside \|/);

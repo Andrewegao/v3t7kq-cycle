@@ -1,4 +1,7 @@
-import test from 'node:test';
+// Every scratch folder made here (repository copies, synthetic Atmos repositories, the stub npm folder) is removed:
+// a test's own folders when that test ends, the two shared synthetic repositories when the file ends, also when a
+// test fails. Set KEEP_TEST_TEMP=1 to keep them for inspection.
+import test, {after, afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -34,9 +37,14 @@ const git = (cwd, ...args) => {
   return run.stdout.trim();
 };
 const commitAll = (root, message) => { git(root, 'add', '-A'); git(root, 'commit', '-q', '--allow-empty', '-m', message); };
+const perTest = [], perFile = [];
+const removeAll = list => { for (const dir of list.splice(0)) if (process.env.KEEP_TEST_TEMP !== '1') rmSync(dir, {recursive: true, force: true}); };
+afterEach(() => removeAll(perTest));
+after(() => removeAll(perFile));
+const scratch = (prefix, list = perTest) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix))); list.push(dir); return dir; };
 // A clean Git copy of this repository (only the inventory's own node_modules, kept untracked).
 function copyRepo() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ui-source-pin-')));
+  const root = scratch('ui-source-pin-');
   cpSync(ROOT, root, {recursive: true, filter: source => {
     const path = relative(ROOT, source);
     return path !== '.git' && (basename(source) !== 'node_modules' || path === 'tools/inventory/node_modules');
@@ -63,7 +71,7 @@ const ICON = 'onboarding/Icon.tsx';
 // Synthetic Atmos: A (current pin) -> B (closure identical) -> C (an inventory file changed). Off B, never
 // on master unless a test points origin/master there: guard variants. E: off A, never merged.
 function syntheticAtmos() {
-  const atmos = realpathSync(mkdtempSync(join(tmpdir(), 'ui-source-pin-atmos-')));
+  const atmos = scratch('ui-source-pin-atmos-', perFile);
   git(atmos, 'init', '-q', '-b', 'master');
   const {inventory, sparse} = closurePaths(ROOT, checkSites().pin);
   for (const path of new Set([...inventory, ...sparse])) put(atmos, path, `// ${path}\n`);
@@ -241,7 +249,7 @@ test('--set refuses a dirty working tree, and fails before writing when npm ci f
   writeFileSync(join(root, 'README.md'), 'local edit\n');
   assert.match(setPin(root, repo.atmos, repo.B).stderr, /uncommitted changes:\n {2}README\.md/);
   git(root, 'checkout', '--', 'README.md');
-  const bin = realpathSync(mkdtempSync(join(tmpdir(), 'ui-source-pin-bin-')));
+  const bin = scratch('ui-source-pin-bin-');
   writeFileSync(join(bin, 'npm'), '#!/bin/sh\necho "npm unavailable" >&2\nexit 1\n');chmodSync(join(bin, 'npm'), 0o755);
   const before = snapshot(root);
   const run = setPin(root, repo.atmos, repo.B, ['--npm-ci'], {...process.env, PATH: `${bin}:${process.env.PATH}`});
@@ -269,7 +277,7 @@ const PAGES_CLIENT = 'ops/release/pages-client.mjs', JOURNEYS = 'app/e2e/public-
 // adds one inventory file; S moves nothing inside the closure. The copy's own digests and harness hashes are set to
 // the synthetic bytes, so every check runs against real Git blobs.
 function reviewedAtmos() {
-  const atmos = realpathSync(mkdtempSync(join(tmpdir(), 'ui-source-pin-reviewed-')));
+  const atmos = scratch('ui-source-pin-reviewed-', perFile);
   git(atmos, 'init', '-q', '-b', 'master');
   const {inventory, sparse} = closurePaths(ROOT, checkSites().pin);
   for (const path of new Set([...inventory, ...sparse])) put(atmos, path, `// ${path}\n`);

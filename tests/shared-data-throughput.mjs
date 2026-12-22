@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -24,6 +24,8 @@ const cases = [
   { name: 'combined', transfers: 16, copyChecks: 16, checks: 16, fast: true },
 ];
 const temp = mkdtempSync(resolve(tmpdir(), 'wx-throughput-fixture-'));
+// The scratch folder is removed when this script exits, also after a failure.
+process.once('exit', () => rmSync(temp, { recursive: true, force: true, maxRetries: 5 }));
 const root = resolve(temp, 's3'), source = resolve(root, 'source', 'tree');
 const inventory = Array.from({ length: 64 }, (_, index) => {
   const path = `group-${Math.floor(index / 8)}/layer-${Math.floor(index / 4) % 2}/${String(index % 4).padStart(3, '0')}.bin`;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, copyFileSync } from 'node:fs';
+import test, { after } from 'node:test';
+import { mkdtempSync as makeTemp, mkdirSync, rmSync, writeFileSync, symlinkSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { createCipheriv, createHash, generateKeyPairSync } from 'node:crypto';
@@ -10,6 +10,9 @@ import { packBuild, unpackBuild } from '../tools/ui-build-transfer.mjs';
 import { configurationDigest, pipelineDigest, POLICY_FILES, uploadPreparedCandidate } from '../tools/ui-release.mjs';
 import { CORE_RELEASE_PROFILE } from '../tools/ui-staging-models.mjs';
 
+// Scratch folders are removed when the tests end, also after a failure.
+const tempDirs=[];after(()=>{for(const dir of tempDirs.splice(0))rmSync(dir,{recursive:true,force:true});});
+const mkdtempSync=prefix=>{const dir=makeTemp(prefix);tempDirs.push(dir);return dir;};
 const key='ab'.repeat(32), sha='c'.repeat(40), workflow='d'.repeat(40), now=Date.parse('2026-09-01T12:00Z');
 const uncheckedSeal=candidate=>{
   const magic=Buffer.from('WXUI1\0'),iv=Buffer.alloc(12,7),cipher=createCipheriv('aes-256-gcm',Buffer.from(key,'hex'),iv);

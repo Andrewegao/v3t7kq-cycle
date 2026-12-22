@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import {
   admit, assertBoundary, assertRestored, confirmation, credentialBoundary, FEED_MARKER, gdacsListFacts, liveRound, main,
   PLATFORM_WORKER, PROBES, provenance, REPAIR_WORKER, restoreActions, RETIRE, retirementPlan, routeMatches,
@@ -218,8 +218,12 @@ test('each command holds exactly its own credential, and public checks hold none
 });
 
 // End to end through main(): a temporary Atmos checkout and a fake Cloudflare + weatherx.org.
+// Every fixture root is also removed when the tests end, so a fixture whose Git setup fails leaves nothing behind.
+const fixtureRoots = [];
+after(() => { for (const root of fixtureRoots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'gdacs-retire-'));
+  fixtureRoots.push(root);
   const atmos = join(root, 'atmos');
   mkdirSync(join(atmos, 'platform/edge'), { recursive: true });
   mkdirSync(join(atmos, 'ops/release'), { recursive: true });

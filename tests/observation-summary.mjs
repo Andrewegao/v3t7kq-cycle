@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs';
+import {mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildReceipt, markdown, main, age, FAMILIES, observationReceiptV1} from '../tools/observation-summary.mjs';
@@ -64,8 +64,8 @@ test('untrusted codes and step values cannot inject markup into the public summa
   assert.equal(age('not a time', NOW), 'unknown');assert.equal(age(at(150), NOW), '2.5 h');
 });
 
-test('main writes the public receipt and summary and exits nonzero unless all five refreshed', () => {
-  const root = mkdtempSync(join(tmpdir(), 'observation-summary-'));const state = join(root, 'state'), stage = join(root, 'stage');
+test('main writes the public receipt and summary and exits nonzero unless all five refreshed', t => {
+  const root = mkdtempSync(join(tmpdir(), 'observation-summary-'));t.after(() => rmSync(root, {recursive: true, force: true}));const state = join(root, 'state'), stage = join(root, 'stage');
   mkdirSync(state);mkdirSync(stage);const summary = join(root, 'summary.md');
   writeFileSync(join(state, 'baseline.json'), JSON.stringify({catalog: {private: true}, ...baseline}));
   writeFileSync(join(stage, 'collection-outcomes.json'), JSON.stringify({fires: {status: 'refused', stage: 'admission', code: 'no-current-fire-detail'}}));

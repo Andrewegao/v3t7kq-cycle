@@ -2,7 +2,7 @@ import test from 'node:test';
 import * as controller from '../tools/five-feed-recovery.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {authenticateCatalog,authenticateRelease,mountPreflight,verifySuccessor,candidatesFor,inventoryDigest,validateStagedManifest,refreshBaseline,readPublicAliases,FEEDS,SOURCE}
@@ -129,13 +129,14 @@ test('observation lane owns its own lock, fixed source, scoped key, and stage th
   assert.doesNotMatch(workflow,/npm ci|chromium|playwright|bake_model_inputs|fetch\.py|wrangler|promote-release/);
 });
 
-test('each mode is bound to exactly one caller workflow and event set before any credential use',async()=>{
+test('each mode is bound to exactly one caller workflow and event set before any credential use',async t=>{
   const saved={...process.env};
   const base={GITHUB_REPOSITORY:'Andrewegao/v3t7kq-cycle',GITHUB_REF:'refs/heads/main',APPROVED_SHA:SOURCE,
     GITHUB_RUN_ID:'1',GITHUB_RUN_ATTEMPT:'1',CATALOG_ENDPOINT:'https://wrong.invalid'};
   const recovery='Andrewegao/v3t7kq-cycle/.github/workflows/five-feed-recovery.yml@refs/heads/main';
   const scheduled='Andrewegao/v3t7kq-cycle/.github/workflows/observation-refresh.yml@refs/heads/main';
   const events=mkdtempSync(join(tmpdir(),'five-feed-event-'));let n=0;
+  t.after(()=>rmSync(events,{recursive:true,force:true}));
   const literal={confirmation:'RECOVER FIVE OBSERVATION FEEDS'},chain={caller:'component-bake-chain',chain_run_id:'37600000000'};
   const attempt=async (env,inputs=literal)=>{
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
