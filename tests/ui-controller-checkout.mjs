@@ -45,7 +45,7 @@ test('all four reviewed controller dependency inventories fit the sparse selecti
     assert.ok(record.externalPackages.includes('pngjs'));
     assert.ok(record.externalPackages.includes('pixelmatch'));
   }
-  const combined=fixture.controllers.find(row=>row.pin==='f78800296738e3df1a916dc0986aef893479e8a1');
+  const combined=fixture.controllers.find(row=>row.pin==='e10e184025ebc8324f2a8760f30efeb6ef727699');
   assert.ok(combined.files.includes('app/e2e/public-release-journeys.mjs'));
   assert.ok(combined.files.includes('app/e2e/staging-account-qualification.mjs'));
   assert.equal(combined.files.length,25);
@@ -79,7 +79,7 @@ const LEARNED='public-combined-learned-v1';
 // The staging-only member display profile shares the combined controller literal, but not its build-only closure.
 const MEMBER_DISPLAY='staging-member-display-v1';
 const controllerRefs=[
-  ['production-account-ru-kk-wind100-onboarding-v2','f78800296738e3df1a916dc0986aef893479e8a1'],
+  ['production-account-ru-kk-wind100-onboarding-v2','e10e184025ebc8324f2a8760f30efeb6ef727699'],
   ['production-account-ru-kk-beta-v1','b9db38dd22eed1da56c6c4dd4140480da7e89153'],
   ['production-account-billing-v1','6fcec22638f6696be71daa2f2e974ebc4b24318e'],
   ['none','25c402db5149daa018e349a34a4beeba1f2dca45'],
