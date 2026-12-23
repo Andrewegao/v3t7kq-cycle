@@ -23,6 +23,26 @@ chain over component roots versus one release pointer over release prefixes), th
 different buckets with different parent tokens, and editing the component controller would change
 its `controllerDigest` and invalidate the already-reviewed `PRODUCTION_COMPONENTS_GC_CONTROLLER_SHA256`.
 
+## Hold on every release
+
+**At the moment nothing may be deleted.** The policy's `deletionHold` has the status
+`hold-all-releases`. The permanent station ledger lost observation rows and is not yet counted and
+repaired. Until it is, nobody knows which old releases hold the only good rows, so every release stays,
+also those that no rule below keeps.
+
+- The dry run still lists and reports, but has no candidate; its summary prints the hold and its reason.
+- The execution refuses before it reads or deletes anything in the store.
+- A `deletionHold` that is missing, malformed or has a status other than `hold-all-releases` or `lifted`
+  refuses both.
+
+Only a reviewed pull request that changes the policy file lifts the hold; no workflow input or variable
+does. It sets the status to `lifted`, gives the reason and says where the proof is that:
+
+1. the station rows of every release still in the store are counted against the live ledger, day by day;
+2. the ledger is repaired from them, and the repaired rows are read back from a published release.
+
+A date alone is never a reason. The rest of this document describes the clean-up once the hold is lifted.
+
 ## What is kept
 
 **No plan while a rollback is in effect.** The dry run and the execution both refuse when
@@ -66,7 +86,8 @@ run's `plan_as_of`, so the execution recomputes the same answer.
    by any rule above once it is older than seven days and outside the newest 8. List every
    release activated by hand in the last seven days in the policy's `keepReleaseIds`. The list
    is part of the policy, so changing it is a reviewed pull request that changes the controller
-   digest; the plan records it.
+   digest; the plan records it. A listed release that is absent from the store refuses the dry run and
+   the execution: find out where it went before anything else goes.
    Two snapshots are on it for another reason; see [Snapshots on the list](#snapshots-on-the-list).
 5. **The staging shared-read pin names it.** If `weatherx-data-staging/shared-read/pin.json` has
    a `releaseId`, that release is kept whether or not the pin has expired. Any change to the pin
@@ -139,8 +160,10 @@ JSON takes no comments, so the reason for each id in `keepReleaseIds` stands her
 | `cycle-43502995853` | Its station ledger still has observation rows, up to 13 November 2026, that later releases no longer carry in full. |
 | `cycle-50536551917` | The same for the days up to 19 December 2026. The owner also asked for it to be kept. |
 
-The ledger's daily files are rewritten by later bakes, and rows were lost that way. No release after
-these two is known to have the lost rows, so both are needed for the repair.
+The ledger's daily files are rewritten by later bakes, and rows were lost that way. These two are the
+releases known to still have such rows. They are not enough: the other old releases are not counted yet and
+may hold rows that these two lack. That is why [every release is on hold](#hold-on-every-release). The list
+keeps these two also after the hold is lifted.
 
 **When they may go.** Only when all of this is true, and then in a reviewed pull request that takes the
 id off the list, changes the test that names it and says where the proof is:
@@ -151,7 +174,8 @@ id off the list, changes the test that names it and says where the proof is:
 4. for `cycle-50536551917`, the owner has agreed.
 
 A date alone is never a reason. If a listed release is no longer whole (an object its manifest names is
-missing), an execution stops before its first delete; that is intended, so look at the release first.
+missing), an execution stops before its first delete. If it is absent altogether, the dry run refuses too.
+Both are intended, so look at the release first.
 
 ## Plan, approval and execution
 

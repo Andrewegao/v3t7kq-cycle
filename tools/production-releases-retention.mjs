@@ -7,6 +7,8 @@
 // shared-read pin before every deletion, never writes a pointer, catalog or manifest, and deletes
 // at most `maximumDeletesPerRun` objects per run through per-release DeleteObject-only credentials.
 //
+// While the policy's `deletionHold` is `hold-all-releases`, no release is a candidate and an execution
+// refuses. Only a reviewed change of the policy file lifts it; no workflow input or variable does.
 // A release id is never a candidate when any of these holds (evaluated as of the plan's `asOf`):
 //   - it is the releaseId of `releases/current.json` (the baseline read by the dry run, and the
 //     live pointer re-read by the execution and before every delete);
@@ -16,8 +18,9 @@
 //   - it is the releaseId of the staging shared-read pin, expired or not;
 //   - the owner lists it in the policy's `keepReleaseIds` (every release activated by hand in the
 //     last seven days, since the pointer keeps no history of earlier current releases; and the two
-//     snapshots that hold station-ledger rows found nowhere else: why, and when they may leave the
-//     list, is in docs/production-releases-retention.md, "Snapshots on the list");
+//     snapshots known to hold station-ledger rows that later releases lost: why, and when they may
+//     leave the list, is in docs/production-releases-retention.md, "Snapshots on the list"); a
+//     listed id that is absent from the store refuses the plan and the execution;
 //   - its manifest is missing, unparsable or names more objects than it lists (incomplete or
 //     inconsistent upload: reported, never deleted in v1);
 //   - its prefix is not `releases/cycle-<digits>/` (`releases/current.json` and every other key are
@@ -51,6 +54,7 @@ const HOUR = 3_600_000;
 const MAX_POINTER = 256 * 1024;
 const MAX_PIN = 8 * 1024;
 const MAX_PROTECTED_OBJECTS = 2_000_000;
+const DELETION_HOLDS = ['hold-all-releases', 'lifted'];
 const FORBIDDEN = ['R2_PRODUCTION_ACCESS_KEY_ID', 'R2_PRODUCTION_SECRET_ACCESS_KEY',
   'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'STAGING_R2_WRITE_ACCESS_KEY_ID', 'STAGING_R2_WRITE_SECRET_ACCESS_KEY',
   'PRODUCTION_WIND100_R2_ACCESS_KEY_ID', 'PRODUCTION_WIND100_R2_SECRET_ACCESS_KEY',
@@ -80,6 +84,10 @@ export function validatePolicy(p) {
   assert.equal(p.releasePointerKey, 'releases/current.json');
   assert.equal(p.stagingPinKey, 'shared-read/pin.json');
   assert.match(p.accountId, /^[a-f0-9]{32}$/);
+  const hold = p.deletionHold;
+  assert.ok(object(hold) && Object.keys(hold).sort().join() === 'reason,status' && DELETION_HOLDS.includes(hold.status) &&
+    typeof hold.reason === 'string' && /^\S.{18,498}\S$/.test(hold.reason),
+  `deletionHold needs a status (${DELETION_HOLDS.join(' or ')}) and a one-line reason of 20 to 500 characters: refusing`);
   assert.ok(Number.isSafeInteger(p.keepNewestReleases) && p.keepNewestReleases >= 2 && p.keepNewestReleases <= 200,
     'keepNewestReleases never drops below the runbook\'s two last-good releases');
   assert.ok(Array.isArray(p.keepReleaseIds) && p.keepReleaseIds.length <= 64 && p.keepReleaseIds.every(id => IDENTIFIER.test(id ?? '')) &&
@@ -208,17 +216,16 @@ async function proveProtected({ io, policy, ids }) {
   return proofs;
 }
 
-function requireWholeProtected(proofs, absentOwnerKeeps, requiredIds) {
+function requireWholeProtected(proofs) {
   for (const row of proofs) {
-    assert.ok(row.present || (absentOwnerKeeps.has(row.releaseId) && !requiredIds.has(row.releaseId)),
-      `protected release ${row.releaseId} is absent; refusing cleanup`);
-    assert.ok(!row.present || row.manifestCovered === true,
+    assert.ok(row.present, `protected release ${row.releaseId} is absent; refusing cleanup`);
+    assert.ok(row.manifestCovered === true,
       `protected release ${row.releaseId} does not cover every manifest path; refusing cleanup`);
   }
 }
 
 // --- plan -------------------------------------------------------------------------------------
-const HELD_ORDER = ['current', 'live-current', 'staging-pin', 'owner-keep', 'newest', 'incomplete', 'inconsistent', 'recent'];
+const HELD_ORDER = ['current', 'live-current', 'staging-pin', 'owner-keep', 'newest', 'incomplete', 'inconsistent', 'recent', 'deletion-hold'];
 
 export async function planRetention({ io, policy, now = Date.now, asOf = null, baselineReleaseId = null, retried = false }) {
   validatePolicy(policy);
@@ -244,6 +251,8 @@ export async function planRetention({ io, policy, now = Date.now, asOf = null, b
   const listed = new Map(listing.releases.map(row => [row.prefix, row]));
   for (const id of new Set([baselineReleaseId, live.releaseId]))
     assert.ok(listed.get(`releases/${id}/`)?.objects > 0, `releases/current.json names ${id} but releases/${id}/ lists no objects: refusing`);
+  for (const id of policy.keepReleaseIds)
+    assert.ok(listed.get(`releases/${id}/`)?.objects > 0, `keepReleaseIds names ${id} but releases/${id}/ lists no objects: refusing`);
 
   const rows = [], later = [], outOfScope = [];
   const limit = pool(4);
@@ -307,6 +316,7 @@ export async function planRetention({ io, policy, now = Date.now, asOf = null, b
     if (row.status === 'manifest-missing' || row.status === 'manifest-invalid') reasons.push('incomplete');
     if (row.status === 'surplus') reasons.push('inconsistent');
     if (row.newest > cutoff || (row.createdAt && Date.parse(row.createdAt) > cutoff)) reasons.push('recent');
+    if (policy.deletionHold.status !== 'lifted') reasons.push('deletion-hold');
     row.reasons = reasons;
   }
   const eligible = rows.filter(row => row.reasons.length === 0)
@@ -330,6 +340,7 @@ export async function planRetention({ io, policy, now = Date.now, asOf = null, b
     schemaVersion: 1, kind: PLAN_KIND, policySha256: hash(JSON.stringify(policy)),
     asOf: isoOf(asOfMs), baselineReleaseId, minimumAgeCutoff: isoOf(cutoff), keepNewestReleases: policy.keepNewestReleases,
     keepReleaseIds: [...policy.keepReleaseIds].sort(),
+    deletionHold: policy.deletionHold,
     stagingPin: pin,
     eligible: { releases: eligible.length, objects: sum(eligible, 'objects'), bytes: sum(eligible, 'bytes') },
     candidates,
@@ -374,6 +385,7 @@ export async function planRetention({ io, policy, now = Date.now, asOf = null, b
 // pointer (stop if it names a candidate) and the staging pin (stop on any change).
 export async function executeRetention({ io, policy, approvedPlanSha256, asOf, baselineReleaseId, deleteForPrefix, now = Date.now }) {
   validatePolicy(policy);
+  assert.equal(policy.deletionHold.status, 'lifted', `every release is on hold: ${policy.deletionHold.reason}`);
   assert.match(approvedPlanSha256 ?? '', SHA, 'PRODUCTION_RELEASES_GC_APPROVED_PLAN_SHA256 is not set');
   assert.ok(iso(asOf ?? ''), 'execute needs plan_as_of from the approved dry run');
   assert.ok(IDENTIFIER.test(baselineReleaseId ?? ''), 'execute needs baseline_release_id from the approved dry run');
@@ -387,10 +399,7 @@ export async function executeRetention({ io, policy, approvedPlanSha256, asOf, b
   const candidates = new Set(content.candidates.map(row => row.releaseId));
   assert.ok(!candidates.has(report.livePointer.releaseId), 'releases/current.json names a candidate; stopping');
   assert.ok(report.protected.every(row => !candidates.has(row.releaseId)));
-  const absentOwnerKeeps = new Set(policy.keepReleaseIds);
-  const requiredIds = new Set([baselineReleaseId, report.livePointer.releaseId, content.stagingPin.releaseId,
-    ...report.order.newestByCreatedAt, ...report.order.newestByRunId].filter(Boolean));
-  requireWholeProtected(report.protected, absentOwnerKeeps, requiredIds);
+  requireWholeProtected(report.protected);
   let aborted = null, deleted = 0;
   const emptied = [];
   async function guard() {
@@ -447,8 +456,7 @@ export async function executeRetention({ io, policy, approvedPlanSha256, asOf, b
   const { pointerObject, pointer } = await guard();
   const pointerAfter = hash(pointerObject.body);
   const after = await proveProtected({ io, policy, ids: report.protected.map(row => row.releaseId) });
-  requiredIds.add(pointer.releaseId);
-  requireWholeProtected(after, absentOwnerKeeps, requiredIds);
+  requireWholeProtected(after);
   const proof = after.map((row, i) => ({ ...row, unchanged: JSON.stringify(row) === JSON.stringify(report.protected[i]) }));
   const changed = proof.filter(row => !row.unchanged).map(row => row.releaseId);
   assert.deepEqual(changed, [], `protected release listing changed during cleanup: ${changed.join(', ')}`);
@@ -456,7 +464,7 @@ export async function executeRetention({ io, policy, approvedPlanSha256, asOf, b
   // it was outside the baseline proof set; it has no earlier listing to compare against.
   if (!after.some(row => row.releaseId === pointer.releaseId)) {
     const liveProof = await proveProtected({ io, policy, ids: [pointer.releaseId] });
-    requireWholeProtected(liveProof, absentOwnerKeeps, requiredIds);
+    requireWholeProtected(liveProof);
     proof.push({ ...liveProof[0], unchanged: null });
   }
   return { status: 'deleted-unreferenced-production-releases', planSha256, asOf: content.asOf, baselineReleaseId: content.baselineReleaseId,
@@ -581,6 +589,7 @@ export function planSummary(plan) {
     `planSha256 \`${plan.planSha256}\` · plan_as_of \`${plan.asOf}\` · baseline_release_id \`${plan.baselineReleaseId}\``, '',
     `- Releases under \`releases/\`: ${plan.report.releasesPrefix.prefixes} prefixes, ${n(plan.report.releasesPrefix.objects)} objects, ${gb(plan.report.releasesPrefix.bytes)}.`,
     `- Kept: newest ${plan.keepNewestReleases} complete releases (by createdAt ${plan.report.order.agree ? 'and run id agree' : 'and run id DISAGREE; both kept'}), anything newer than ${plan.minimumAgeCutoff}, the current release, the staging pin (${plan.stagingPin.releaseId ?? 'none'}) and the owner's keepReleaseIds (${plan.keepReleaseIds.join(', ') || 'none'}).`,
+    ...(plan.deletionHold.status === 'lifted' ? [] : [`- HOLD on every release: ${plan.deletionHold.reason}`]),
     `- Held by first reason: ${held || 'nothing'}.`,
     `- Eligible: ${plan.eligible.releases} releases, ${n(plan.eligible.objects)} objects, ${gb(plan.eligible.bytes)}.`,
     `- This run deletes: ${plan.totals.releases} releases, ${n(plan.totals.objects)} objects, ${gb(plan.totals.bytes)}` +

@@ -6,6 +6,10 @@
   "stagingControlBucket": "weatherx-data-staging",
   "releasePointerKey": "releases/current.json",
   "stagingPinKey": "shared-read/pin.json",
+  "deletionHold": {
+    "status": "hold-all-releases",
+    "reason": "The permanent station ledger lost observation rows and is not yet counted and repaired. Any old release may hold the only good rows, so no release may be deleted."
+  },
   "keepNewestReleases": 8,
   "keepReleaseIds": ["cycle-43502995853", "cycle-50536551917"],
   "minimumAgeHours": 168,
