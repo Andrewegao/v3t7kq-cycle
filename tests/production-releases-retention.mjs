@@ -14,8 +14,10 @@ const HOUR = 3_600_000;
 const T0 = Date.parse('2026-10-21T00:00:00.000Z');
 const iso = ms => new Date(ms).toISOString();
 const base = readPolicy();
-const policy = { ...base, keepNewestReleases: 3, minimumAgeHours: 72, maximumDeletesPerRun: 30, deleteConcurrency: 3, guardReuseMs: 0 };
+// The invented stores below do not hold the releases the committed policy lists, so these cases start from an empty list.
+const policy = { ...base, keepReleaseIds: [], keepNewestReleases: 3, minimumAgeHours: 72, maximumDeletesPerRun: 30, deleteConcurrency: 3, guardReuseMs: 0 };
 const DATA = base.dataBucket, STAGING = base.stagingControlBucket;
+const LEDGER_SNAPSHOTS = ['cycle-43502995853', 'cycle-50536551917'];
 const now = () => T0 + 30 * 60_000;
 
 class GetObjectCommand { constructor(input) { this.input = input; } }
@@ -128,7 +130,7 @@ test('policy: reviewed defaults, floors that never shrink, and only releases/cyc
   assert.throws(() => validatePolicy({ ...base, keepNewestReleases: 1 }), /two last-good/);
   assert.throws(() => validatePolicy({ ...base, dataBucket: 'weatherx-components-production' }));
   assert.throws(() => validatePolicy({ ...base, releasePointerKey: 'catalogs/current.json' }));
-  assert.deepEqual(base.keepReleaseIds, []);
+  assert.deepEqual(base.keepReleaseIds, LEDGER_SNAPSHOTS);
   for (const keep of [undefined, 'cycle-1', ['cycle-1', 'cycle-1'], ['../x'], Array.from({ length: 65 }, (_, i) => `cycle-${i + 1}`)])
     assert.throws(() => validatePolicy({ ...base, keepReleaseIds: keep }), /keepReleaseIds/, JSON.stringify(keep));
   assert.ok(scopedRelease('releases/cycle-39493311523/'));
@@ -257,6 +259,35 @@ test('a promotion that lands while planning is picked up by one pointer re-read;
   const next = h.release(39960000000, -0.2);
   h.promote(next, T0 + 20 * 60_000);
   assert.equal((await planRetention({ io, policy, now })).baselineReleaseId, next);
+});
+
+// Two old snapshots are the only place where the station ledger still has good observation rows for
+// some days (docs/production-releases-retention.md, "Snapshots on the list"). They leave the
+// list only by a reviewed change that says the ledger is counted and repaired. This runs the policy
+// file exactly as it is committed, over invented listings.
+test('the committed policy leaves the two ledger snapshots alone, in the dry run and in the execution', async () => {
+  const w = world(), prefix = id => `releases/${id}/`, runOf = id => Number(id.slice('cycle-'.length));
+  const neighbours = [];
+  for (const [id, hoursAgo] of [[LEDGER_SNAPSHOTS[0], 1200], [LEDGER_SNAPSHOTS[1], 300]]) {
+    assert.equal(w.release(runOf(id), hoursAgo), id);
+    neighbours.push(w.release(runOf(id) + 1000, hoursAgo - 6)); // same age, on no list
+  }
+  const recent = Array.from({ length: base.keepNewestReleases }, (_, k) => w.release(60000000000 + k * 1000, 48 - k * 6));
+  w.promote(recent.at(-1));
+  const io = await w.io();
+  const plan = await planRetention({ io, policy: base, now });
+  assert.deepEqual(plan.candidates.map(row => row.releaseId).sort(), neighbours.sort(), 'only the unlisted neighbours are old enough to go');
+  for (const id of LEDGER_SNAPSHOTS) {
+    assert.deepEqual(plan.report.kept.find(row => row.releaseId === id)?.reasons, ['owner-keep'], `${id}: nothing but the list keeps it`);
+    assert.ok(plan.report.protected.some(row => row.releaseId === id && row.present && row.manifestCovered), id);
+  }
+  const keysOf = id => [...w.buckets[DATA].keys()].filter(key => key.startsWith(prefix(id)));
+  const before = LEDGER_SNAPSHOTS.map(keysOf);
+  assert.ok(before.every(keys => keys.length === 6));
+  await execute(w, io, plan, { policy: base });
+  assert.deepEqual(LEDGER_SNAPSHOTS.map(keysOf), before, 'every object of both is still there');
+  assert.ok(neighbours.every(id => keysOf(id).length === 0), 'the execution did delete something');
+  assert.ok(!w.deletes.some(key => LEDGER_SNAPSHOTS.some(id => key.startsWith(prefix(id)))));
 });
 
 test('a rollback target rolled forward again is protected only by keepReleaseIds, which the plan records', async () => {

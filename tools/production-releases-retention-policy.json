@@ -7,7 +7,7 @@
   "releasePointerKey": "releases/current.json",
   "stagingPinKey": "shared-read/pin.json",
   "keepNewestReleases": 8,
-  "keepReleaseIds": [],
+  "keepReleaseIds": ["cycle-43502995853", "cycle-50536551917"],
   "minimumAgeHours": 168,
   "maximumPlanAgeHours": 24,
   "maximumReleasePrefixes": 2000,

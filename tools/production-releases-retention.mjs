@@ -15,7 +15,9 @@
 //   - any of its objects, or its manifest `createdAt`, is newer than `minimumAgeHours`;
 //   - it is the releaseId of the staging shared-read pin, expired or not;
 //   - the owner lists it in the policy's `keepReleaseIds` (every release activated by hand in the
-//     last seven days, since the pointer keeps no history of earlier current releases);
+//     last seven days, since the pointer keeps no history of earlier current releases; and the two
+//     snapshots that hold station-ledger rows found nowhere else: why, and when they may leave the
+//     list, is in docs/production-releases-retention.md, "Snapshots on the list");
 //   - its manifest is missing, unparsable or names more objects than it lists (incomplete or
 //     inconsistent upload: reported, never deleted in v1);
 //   - its prefix is not `releases/cycle-<digits>/` (`releases/current.json` and every other key are

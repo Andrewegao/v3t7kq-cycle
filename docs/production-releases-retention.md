@@ -67,6 +67,7 @@ run's `plan_as_of`, so the execution recomputes the same answer.
    release activated by hand in the last seven days in the policy's `keepReleaseIds`. The list
    is part of the policy, so changing it is a reviewed pull request that changes the controller
    digest; the plan records it.
+   Two snapshots are on it for another reason; see [Snapshots on the list](#snapshots-on-the-list).
 5. **The staging shared-read pin names it.** If `weatherx-data-staging/shared-read/pin.json` has
    a `releaseId`, that release is kept whether or not the pin has expired. Any change to the pin
    during an execution stops it.
@@ -128,6 +129,29 @@ manifest present, can only be the remainder of an interrupted deletion (the publ
   sizes, and hashes every object. Either way a release that is already partially deleted is
   refused. A deletion that starts after the verification but before the promotion is not caught
   by it, which is why the operating rule below exists.
+
+### Snapshots on the list
+
+JSON takes no comments, so the reason for each id in `keepReleaseIds` stands here.
+
+| Release | Why it is kept |
+| --- | --- |
+| `cycle-43502995853` | Its station ledger still has observation rows, up to 13 November 2026, that later releases no longer carry in full. |
+| `cycle-50536551917` | The same for the days up to 19 December 2026. The owner also asked for it to be kept. |
+
+The ledger's daily files are rewritten by later bakes, and rows were lost that way. No release after
+these two is known to have the lost rows, so both are needed for the repair.
+
+**When they may go.** Only when all of this is true, and then in a reviewed pull request that takes the
+id off the list, changes the test that names it and says where the proof is:
+
+1. the rows of both snapshots are counted against the live ledger, day by day;
+2. the ledger is repaired from them, and the repaired rows are read back from a published release;
+3. the rows also exist in a second place that no clean-up reaches;
+4. for `cycle-50536551917`, the owner has agreed.
+
+A date alone is never a reason. If a listed release is no longer whole (an object its manifest names is
+missing), an execution stops before its first delete; that is intended, so look at the release first.
 
 ## Plan, approval and execution
 
