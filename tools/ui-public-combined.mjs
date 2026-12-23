@@ -53,8 +53,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/useObData.ts': 'bc108586a6933e9ff655d08bf3db3e0c0945173ccb37dba26ebbfe7184b16a66',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #1605 from weatherx-hq/claude/gate-failure-tests-1222; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = 'e10e184025ebc8324f2a8760f30efeb6ef727699';
+// Reviewed merged source: Merge pull request #1640 from weatherx-hq/claude/kept-warning-time-1222; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = 'd58654a147416d49eae8cbb9c55fd86748114646';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "e10e184025ebc8324f2a8760f30efeb6ef727699",
+  "to": "d58654a147416d49eae8cbb9c55fd86748114646",
+  "files": {
+    "app/package-lock.json": {
+      "from": "7483d3584d0fbb5c648d50a84252aac38c55fc8d",
+      "to": "942660b78386068b2ee45e4227e8a75a33847226",
+      "review": "Lock file of the app. One change, weatherx-hq/atmos#1609. Compared entry by entry with a script, not by eye: 312 entries are removed and none is added, 18 entries move to another version, 39 more only gain the marks peer and optional, and the root entry follows app/package.json. All 312 removed entries and 17 of the 18 moved ones are marked as for development only; the other moved one, semver from 6.3.1 to 6.3.2, as for development or optional. None of the 18 has an install script, and each names the npm registry as its source. No package that the app needs at run time changes its version. The builds before and after were not compared here; the pull request reports them equal"
+    },
+    "app/package.json": {
+      "from": "1f434aadc49e1e397b8bb6f11d557ed6e4d4edb5",
+      "to": "878ea0e2e8c308c144868aaf10ac1ffef2fb58c1",
+      "review": "Package file of the app. One change, weatherx-hq/atmos#1609, five lines added and two removed. The script ladle and the development dependency @ladle/react go, and an overrides entry sets qs to 6.16.1 for typed-rest-client, a package used in development only. No other script, no dependency of the app at run time and no version of Node changes. Read line by line; not run here"
+    }
+  },
+  "inventory": {
+    "add": [],
+    "remove": []
+  },
+  "digests": {},
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent, is listed in the pull request and in docs/ui-public-combined.md, one sentence for each merge."
+  ]
+}
