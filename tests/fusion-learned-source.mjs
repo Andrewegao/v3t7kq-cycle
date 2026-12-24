@@ -1,4 +1,4 @@
-// Which atmos commit each job of .github/workflows/fusion-learned.yml runs. serve and members
+// Which atmos commit and which Python packages each job of .github/workflows/fusion-learned.yml runs. serve and members
 // decide what the staging and the live site show, so they run one declared atmos commit; the running comparison has its
 // own; only the tasks that are started by hand alone follow atmos_ref, which offers master and nothing else.
 import test from 'node:test';
@@ -74,4 +74,14 @@ test('a hand start can choose master only, the early start sends that, and the r
   for (const [job, task] of [['backfill', 'backfill'], ['replay-block', 'replay'], ['replay-score', 'replay-score'], ['members-backfill', 'members-backfill']])
     assert.ok(parse(source).jobs[job].if.includes(`inputs.task == '${task}'`), job);
   assert.ok(canIssue({display_title: 'fusion learned: run (atmos fixed commits)'}), 'the early start still knows a hand start of run');
+});
+
+test('every learned job but the held train and run installs its packages from the lock, each checked by its hash', () => {
+  const LOCKED = 'data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock';
+  const HELD = 'data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt';
+  const installs = {};
+  for (const [name, job] of Object.entries(parse(source).jobs)) for (const step of job.steps)
+    for (const line of (step.run ?? '').split('\n')) if (/\bpip3?\b.*\binstall\b|\buv\b.*\b(?:install|sync)\b/.test(line)) (installs[name] ??= []).push(line.trim());
+  assert.deepEqual(installs, {train: [HELD], run: [HELD], serve: [LOCKED], members: [LOCKED], 'members-backfill': [LOCKED],
+    backfill: [LOCKED], 'replay-block': [LOCKED], 'replay-score': [LOCKED]});
 });
