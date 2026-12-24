@@ -65,6 +65,8 @@ export const TC_RELEASE_PROFILE=Object.freeze({...CORE_RELEASE_PROFILE,tcGuidanc
 // master; until then the panel switch does nothing and the storm switch has no Atmos guard, so the profile is not
 // dispatched before both are merged. The only other profile that sets a page variable is public-combined-learned-v1,
 // from its own rows (PUBLIC_PAGE_SWITCHES in ui-public-combined-learned.mjs), never from the fields below.
+// A third switch, the area links (stagingAreaLinks:'1'), has its row but no field yet: it is off. Adding the field turns
+// it on for the test site alone, and the build then needs the test site's database in AREA_LINKS.
 export const MEMBER_DISPLAY_PROFILE=Object.freeze({...ACCOUNT_CORE_PROFILE,memberDisplay:MEMBER_DISPLAY_REQUEST,
   stagingDisasterPanel:'1',stagingStormPage:'v6'});
 export function memberDisplayProfile(profile){validateProfile(profile);return profile.memberDisplay===MEMBER_DISPLAY_REQUEST;}
@@ -72,6 +74,7 @@ export function memberDisplayProfile(profile){validateProfile(profile);return pr
 export const STAGING_SWITCHES=Object.freeze({
   stagingDisasterPanel:Object.freeze({name:'disaster panel',variable:'VITE_DISASTER_PANEL',value:'1'}),
   stagingStormPage:Object.freeze({name:'storm page v6',variable:'VITE_STORM_PAGE',value:'v6'}),
+  stagingAreaLinks:Object.freeze({name:'area links',variable:'VITE_AREAS',value:'1'}),
 });
 // The build variables of every test-site switch: removed from the environment for every profile before any is set.
 export const STAGING_SWITCH_VARIABLES=Object.freeze(['VITE_MEMBER_DISPLAY',...Object.values(STAGING_SWITCHES).map(row=>row.variable)]);

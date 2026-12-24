@@ -118,8 +118,8 @@ test('it can never be promoted, armed or routed to the live site',()=>{
 });
 
 test('the disaster panel and the storm page: each from its own field, droppable alone, and for no other staging profile',()=>{
-  assert.deepEqual(Object.keys(STAGING_SWITCHES),['stagingDisasterPanel','stagingStormPage']);
-  assert.deepEqual(STAGING_SWITCH_VARIABLES,['VITE_MEMBER_DISPLAY','VITE_DISASTER_PANEL','VITE_STORM_PAGE']);
+  assert.deepEqual(Object.keys(STAGING_SWITCHES),['stagingDisasterPanel','stagingStormPage','stagingAreaLinks']);
+  assert.deepEqual(STAGING_SWITCH_VARIABLES,['VITE_MEMBER_DISPLAY','VITE_DISASTER_PANEL','VITE_STORM_PAGE','VITE_AREAS']);
   assert.deepEqual(stagingSwitchesOn(MEMBER_DISPLAY_PROFILE),['member display','disaster panel','storm page v6']);
   for(const name of OTHERS)assert.deepEqual(stagingSwitchesOn(profileFor(name)),[],name);
   // Each variable comes from its own field and table row only (validateProfile admits exactly this profile, so dropping a
@@ -127,10 +127,12 @@ test('the disaster panel and the storm page: each from its own field, droppable 
   const built=profile=>publicBuildEnvironment(profile,null,{},ORIGIN);
   const all=built(MEMBER_DISPLAY_PROFILE);
   for(const [field,row] of Object.entries(STAGING_SWITCHES)){
+    // The area links have their row but no field yet: off, and absent from the build (tests/ui-area-links.mjs).
+    if(field==='stagingAreaLinks'){assert.equal(Object.hasOwn(MEMBER_DISPLAY_PROFILE,field),false);assert.equal(Object.hasOwn(all,row.variable),false);continue;}
     assert.equal(MEMBER_DISPLAY_PROFILE[field],row.value,field);assert.equal(all[row.variable],row.value,field);
   }
   const release=readFileSync(new URL('../tools/ui-release.mjs',import.meta.url),'utf8');
-  for(const variable of ['VITE_DISASTER_PANEL','VITE_STORM_PAGE'])assert.equal(release.includes(variable),false,`${variable} is named only in the table`);
+  for(const variable of ['VITE_DISASTER_PANEL','VITE_STORM_PAGE','VITE_AREAS'])assert.equal(release.includes(variable),false,`${variable} is named only in the table`);
   // The build is the non-public staging experiment shape that Atmos's guards ask for: public markers off, experiment on.
   assert.equal(all.ATMOS_PUBLIC_RELEASE,'0');assert.equal(all.ATMOS_STAGING_EXPERIMENT_RELEASE,'1');
   assert.equal(Object.hasOwn(built(MEMBER_DISPLAY_PROFILE),'ATMOS_ROAD_PUBLIC_RELEASE'),false);
