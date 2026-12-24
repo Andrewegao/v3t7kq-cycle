@@ -19,7 +19,7 @@ import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, creat
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
 import {memberDisplayProfile,stagingLearnedOrigin,STAGING_ORIGIN_SECRET,STAGING_SWITCHES,STAGING_SWITCH_VARIABLES,stagingSwitchesOn,profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
-import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,validateProductionPagesConfiguration} from './production-account-contract.mjs';
+import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,areaLinksConnected,areaLinksDatabase,withoutAreaLinks,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
 import {PUBLIC_COMBINED_LEARNED_REQUEST,FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment,
@@ -332,8 +332,10 @@ function stagingServiceBindingAllowed(name, entry, context) {
 }
 export function validateStagingPagesBindings(project) {
   // Pages "production" means the main branch of THIS staging project, not WeatherX
-  // production. Neither context may give the shell direct database/storage access;
-  // the sole capability below may validate a session and consume bounded AI quota.
+  // production. Neither context may give the shell direct database/storage access,
+  // with one exception: the main context may carry this site's complete area links
+  // (AREA_LINKS), which are taken out first; everything else is judged without them.
+  // The sole other capability below may validate a session and consume bounded AI quota.
   // Only the fallback and the explicitly reviewed account-backed AI profile are
   // allowed. A secret mislabeled plain_text must never become an exception.
   // Runtime-only API metadata is allowlisted; future nonempty resource maps fail closed.
@@ -342,10 +344,11 @@ export function validateStagingPagesBindings(project) {
   const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const configs = project.deployment_configs;
   assert.ok(record(configs) && record(configs.production), 'staging Pages production configuration is missing');
-  for (const [context, config] of Object.entries(configs)) {
+  for (const [context, observed] of Object.entries(configs)) {
     assert.ok(context === 'production' || context === 'preview', 'unreviewed staging Pages configuration context');
-    if (context === 'preview' && config == null) continue;
-    assert.ok(record(config), 'invalid staging Pages configuration');
+    if (context === 'preview' && observed == null) continue;
+    assert.ok(record(observed), 'invalid staging Pages configuration');
+    const config = context === 'production' ? withoutAreaLinks('staging', observed) : observed;
     for (const [field, value] of Object.entries(config)) {
       if (runtimeFields.has(field)) continue;
       if (field === 'env_vars' && record(value)) {
@@ -372,7 +375,8 @@ export function validateStagingPagesBindings(project) {
 export function describeConfiguration(project) {
   const prod = project.deployment_configs?.production ?? {};
   const vars = Object.entries(prod.env_vars ?? {}).map(([name, entry]) => `${name}:${entry?.type ?? 'unknown'}`).sort();
-  return `production_branch=${project.production_branch}, domains=[${(project.domains ?? []).join(',')}], env_vars=[${vars.join(',')}], compatibility_date=${prod.compatibility_date}`;
+  const names = map => Object.keys(map ?? {}).sort().join(',');
+  return `production_branch=${project.production_branch}, domains=[${(project.domains ?? []).join(',')}], env_vars=[${vars.join(',')}], d1_databases=[${names(prod.d1_databases)}], services=[${names(prod.services)}], compatibility_date=${prod.compatibility_date}`;
 }
 export function validateProjectSnapshot(stage, p, expectedDigest) {
   assert.ok(Object.hasOwn(PROJECTS, stage), 'unknown UI target');
@@ -383,7 +387,7 @@ export function validateProjectSnapshot(stage, p, expectedDigest) {
   else validateProductionPagesConfiguration(productionPagesContractFromProvider(p.deployment_configs));
   const observedDigest = configurationDigest(p);
   // The refusal names both digests and the non-sensitive shape of the change (variable names and
-  // types, domains, compatibility) so the reviewer can approve without a Cloudflare token; values
+  // types, database and service names, domains, compatibility) so the reviewer can approve without a Cloudflare token; values
   // are never printed.
   assert.equal(observedDigest, expectedDigest, `Pages configuration changed or is not approved (observed ${observedDigest}, approved ${expectedDigest ?? 'none'}; ${describeConfiguration(p)})`);
   assert.equal(p.deployment_configs?.production?.compatibility_date, '2026-06-23', 'compile/runtime compatibility mismatch');
@@ -403,6 +407,9 @@ function productionPagesContractFromProvider(deploymentConfigs) {
       `Pages ${context}.wrangler_config_hash provider metadata is invalid`);
       delete config.wrangler_config_hash;
     }
+    // An empty service map is no service: the provider may keep one after the last binding is taken away.
+    if (config && typeof config === 'object' && !Array.isArray(config) && Object.hasOwn(config, 'services')
+      && (config.services === null || JSON.stringify(config.services) === '{}')) delete config.services;
     const envVars = sanitized?.[context]?.env_vars;
     if (!envVars || typeof envVars !== 'object' || Array.isArray(envVars)) continue;
     for (const [name, entry] of Object.entries(envVars)) {
@@ -562,13 +569,27 @@ export async function publicModes(origin,profile=profileFor(),phase='candidate')
   const ancillary = await get(`${origin}/data/ledger/index.json`);
   assert.ok(ancillary.headers.get('x-weatherx-release'), 'ledger must use whole-release authority');
 }
+// A build with the area links switched on goes only to a site that is connected to its own area links; anywhere else
+// every link would be dead. The test-site profile names the switch; a live build's own receipt does, which
+// validateCandidate has compared with the page switches. Asked once, before the upload: the later settings checks hold
+// the same approved fingerprint, and going back to an earlier deployment never asks.
+export function requireAreaLinksConnection(stage,c,project) {
+  const receipt=c.files.find(file=>file.path==='health/release.json');
+  const switchedOn=c.profile.stagingAreaLinks!==undefined
+    ||(receipt!==undefined&&JSON.parse(Buffer.from(receipt.base64,'base64')).buildProfile?.areaLinks!==undefined);
+  if(!switchedOn)return;
+  const main=project.deployment_configs.production;
+  assert.ok(areaLinksConnected(main),`this build has the area links switched on, but ${ORIGINS[stage]} is not connected to them, `
+    +'so nothing was uploaded: connect the site first, or build with the switch off');
+  withoutAreaLinks(stage,main);
+}
 async function preflight(stage) {
   // Artifact authority is checked before even a read-only production CF API call.
   const c=candidate();
   if(stage==='production') { requireUiProductionProfile(c.profile); verifyProductionGround(c.files); }
   else requireStagingApproval(c,process.env);
   releaseGate(process.env); controller();
-  await projectSnapshot(stage); await publicModes(ORIGINS[stage],c.profile,'preflight');
+  requireAreaLinksConnection(stage,c,await projectSnapshot(stage)); await publicModes(ORIGINS[stage],c.profile,'preflight');
   if (standaloneWeatherFeedVerificationRequired(stage, 'preflight')) verifyWeatherFeeds(stage,c.profile);
 }
 export function requiredSourceGuard(profile) {
@@ -634,7 +655,14 @@ export function receiptVerificationEnvironment(profile,env=process.env){
   // '0' by its own rows (PUBLIC_PAGE_SWITCHES): the deploy guard compares the receipt with this environment.
   for(const key of STAGING_SWITCH_VARIABLES)delete result[key];
   delete result[STAGING_ORIGIN_SECRET];
-  return Object.assign(result,fusionLearned,publicPages);
+  Object.assign(result,fusionLearned,publicPages);
+  // A public build with the area links on needs the live site's own database in AREA_LINKS as well, never one change alone.
+  requireAreaLinksDatabase('production',publicPages[STAGING_SWITCHES.stagingAreaLinks.variable]);
+  return result;
+}
+function requireAreaLinksDatabase(site,value){
+  if([undefined,'','0'].includes(value))return;
+  assert.ok(areaLinksDatabase(site)!==null,`area links cannot be switched on: the AREA_LINKS entry of ${site} is empty`);
 }
 // The staging origin secret's one read: build() takes it first, and it is deleted from this process's environment at
 // once, so no child (git, npm, Wrangler, the receipt builder) can inherit it under that name. The value itself still
@@ -671,6 +699,7 @@ export function publicBuildEnvironment(profile,selection,env=process.env,staging
   // (ATMOS_PUBLIC_RELEASE '0', ATMOS_STAGING_EXPERIMENT_RELEASE '1', no Road public marker).
   if(memberDisplayProfile(profile)){
     for(const [field,row] of Object.entries(STAGING_SWITCHES))if(profile[field]===row.value)result[row.variable]=row.value;
+    requireAreaLinksDatabase('staging',result[STAGING_SWITCHES.stagingAreaLinks.variable]);
     delete result.ATMOS_ROAD_PUBLIC_RELEASE;
   }
   return result;

@@ -71,6 +71,26 @@ Dedicated GitHub environments:
 | `ui-staging` | Protected branches, admin bypass off, independent staging concurrency | `UI_STAGING_PAGES_TOKEN`, `UI_STAGING_ACCOUNT_ID`, reviewed `UI_PAGES_CONFIG_SHA256` |
 | `ui-production` | Protected branches, **Andrew required reviewer**, admin bypass off, existing production UI concurrency | `UI_PRODUCTION_PAGES_TOKEN`, reviewed `UI_PAGES_CONFIG_SHA256` |
 
+### Area links
+
+A site's Pages settings are accepted in two forms only: today's, or today's plus the complete area
+links in the main context (secret `WX_ADMIN_EMAILS`, database `WX_AREAS`, service `WX_ACCOUNT`).
+The second form needs that site's own database in `AREA_LINKS` in
+`tools/production-account-contract.mjs`. Both entries are empty now, so only today's form passes.
+Each entry stays on its one line in its present form: the Atmos setup reads it from `main`.
+
+Connecting a site, or taking the connection away again, changes its settings fingerprint, and
+releases to that site stop until the new one is approved as `UI_PAGES_CONFIG_SHA256`. This prints it, with
+the names of the settings and no values, and changes nothing:
+
+    node tools/ui-pages-settings-fingerprint.mjs staging --wrangler <path to a signed-in wrangler>
+
+It uses the release's own rules and digest; settings that a release would refuse get no fingerprint.
+
+A build with the switch on is refused before the upload when its site is not connected, or is
+connected to anything but its own entry. A build with the switch off is not asked, and neither is
+the return to an earlier deployment.
+
 Both have `UI_RELEASES_ENABLED=false`, `UI_ISOLATION_APPROVED=false` and
 `UI_DEPLOYMENT_HOLD_UNTIL=2026-08-31T11:00:00Z`. Both have a shared dedicated random 32-byte
 `UI_CANDIDATE_KEY` for AES-256-GCM artifact encryption. The key is not a Cloudflare credential
