@@ -160,17 +160,57 @@ export function bindingSummary(bindings) {
   return { count: normalized.length, sha256: sha256(normalized) };
 }
 
+// Reviewed plain-text settings that a release may add to the production Worker, by exact name and
+// value (Atmos platform/edge/wrangler.jsonc env.production.vars since 43a451dfa4, owner decision).
+// The predecessor may lack each one; if it has one, it must already hold exactly this value. None is
+// a secret, a binding of another type, or a purchase switch. Precedent: disabledPreviousConfig in
+// platform-wind100-worker-release.mjs. Remove an entry once every live version carries it.
+export const REVIEWED_ADDITIONS = Object.freeze([
+  Object.freeze({ name: 'WEEKLY_RECAP_ENABLED', text: '0' }),
+  Object.freeze({ name: 'STRIPE_MONTHLY_PRICE_ID', text: 'price_monthly_replace_before_deploy' }),
+  Object.freeze({ name: 'STRIPE_FOUNDING_COUPON_ID', text: '' }),
+  Object.freeze({ name: 'STRIPE_PASS_PAYMENT_METHODS', text: 'card,alipay,wechat_pay' }),
+]);
+
+// The configuration the predecessor may have: the reviewed config without each reviewed addition the
+// live version does not carry yet. Everything else, including every other value, must still match.
+export function predecessorConfig(config, liveBindings, additions = REVIEWED_ADDITIONS) {
+  const previous = structuredClone(config);
+  const absent = [];
+  for (const { name, text } of additions) {
+    // An entry applies only when the source declares exactly the reviewed value.
+    if (!Object.hasOwn(config.vars ?? {}, name)) continue;
+    assert.equal(config.vars[name], text, `${name} differs from its reviewed addition`);
+    const matches = (liveBindings ?? []).filter(binding => binding.name === name);
+    assert.ok(matches.length <= 1, `duplicate live ${name}`);
+    if (matches.length === 0) { delete previous.vars[name]; absent.push(name); continue; }
+    // Never echo the live value: a changed binding may be sensitive.
+    assert.ok(matches[0].type === 'plain_text' && matches[0].text === text, `live ${name} differs from its reviewed addition`);
+  }
+  return { config: previous, absent };
+}
+
 export function assertCodeOnly(config, active, latest) {
-  // A code-only release keeps every binding, secret name, and runtime setting byte-identical.
+  // A code-only release keeps every binding, secret name, and runtime setting byte-identical, except
+  // that the predecessor may still lack a reviewed addition (REVIEWED_ADDITIONS). Returns, per side,
+  // the names of reviewed additions the release will add.
+  const added = {};
   for (const [label, settings] of [['active', active], ['latest', latest]]) {
-    try { assertSettings(config, settings); }
+    let expected = config;
+    try {
+      const previous = predecessorConfig(config, settings.bindings);
+      expected = previous.config;
+      added[label] = previous.absent;
+      assertSettings(expected, settings);
+    }
     catch (error) {
       if (error.message === 'live bindings differ from reviewed configuration') {
-        console.error(`${label} binding drift (names/count only): ${JSON.stringify(bindingDrift(config, settings.bindings))}`);
+        console.error(`${label} binding drift (names/count only): ${JSON.stringify(bindingDrift(expected, settings.bindings))}`);
       }
       throw Error(`${label} Worker settings differ from the reviewed production configuration`, { cause: error });
     }
   }
+  return added;
 }
 
 export function assertSchedules(config, schedules) {
@@ -283,7 +323,7 @@ function summary(lines) {
 
 async function preflight(ctx) {
   const before = await workerBoundary(ctx);
-  assertCodeOnly(ctx.config, settingsOf(before.version), before.latest);
+  const additions = assertCodeOnly(ctx.config, settingsOf(before.version), before.latest);
   assertSchedules(ctx.config, before.schedules);
   const source = previousSource(before.version);
   if (source) {
@@ -294,7 +334,7 @@ async function preflight(ctx) {
   const live = await publicBoundary();
   const feeds = await verifyFeedsEventually(fetch, wait, 6);
   const baseline = await siteVerifier(ctx, 'candidate', 1);
-  return { before, source, live, feeds, baseline };
+  return { before, additions, source, live, feeds, baseline };
 }
 
 async function verifyLive(ctx, receipt) {
@@ -379,14 +419,17 @@ export async function main(command, env = process.env) {
     attempt: env.GITHUB_RUN_ATTEMPT, previous: checked.before.active,
     bindings: bindingSummary(settingsOf(checked.before.version).bindings),
     expectedBindingsSha256: sha256(expectedBindings(ctx.config)), crons: ctx.config.crons,
+    reviewedAdditions: checked.additions,
     public: checked.live, baseline: { site: checked.baseline, feeds: checked.feeds }, status: 'preflight-passed' };
   save(path, receipt);
   if (ctx.mode === 'plan') {
     summary(['## Production platform Worker plan', '',
       `- Atmos source: \`${ctx.sha}\` (active version built from \`${checked.source ?? 'untagged'}\`)`,
       `- Active version: \`${checked.before.active}\``,
+      `- Reviewed settings this release adds: ${checked.additions.active.length ? checked.additions.active.map(name => `\`${name}\``).join(', ') : 'none'}`,
       `- Release confirmation: \`${confirmation('release', ctx.sha)}\``]);
-    return { status: 'planned', expectedActiveVersionId: checked.before.active, previousSource: checked.source };
+    return { status: 'planned', expectedActiveVersionId: checked.before.active, previousSource: checked.source,
+      reviewedAdditions: checked.additions.active };
   }
   assert.equal(checked.before.active, ctx.expected, 'active Worker differs from the planned predecessor');
   try {
