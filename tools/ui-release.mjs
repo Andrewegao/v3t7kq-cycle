@@ -19,7 +19,7 @@ import { controlShaFor, TC_CONTROL_SHA, REPOSITORY, MAX_BYTES, gate, hash, creat
 import { packBuild, unpackBuild, eligibleBuild } from './ui-build-transfer.mjs';
 import { verifyAppTestReceipt, appTestEvidenceFromEnvironment, ciProfileFor } from './ui-app-test-receipt.mjs';
 import {memberDisplayProfile,stagingLearnedOrigin,STAGING_ORIGIN_SECRET,STAGING_SWITCHES,STAGING_SWITCH_VARIABLES,stagingSwitchesOn,profileFor,validateProfile,selectionProfile,coreReleaseProfile,publicLocaleBetaProfile,publicCombinedProfile,publicCombinedLearnedProfile,accountServingProductionProfile,tcGuidanceProfile,canonical as profileCanonical,readSelection,readTcSelection,requireUiProductionProfile,requireStagingApproval,requireLearnedApproval,resolveWind100BuildPin,SELECTION_ASSET,TC_SELECTION_ASSET,browserEnvironment,validateBrowserReceipt,validateCoreBrowserReceipt,RELEASE_PROFILES} from './ui-staging-models.mjs';
-import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,areaLinksDatabase,withoutAreaLinks,validateProductionPagesConfiguration} from './production-account-contract.mjs';
+import {LANE_B_CONTRACT,PRODUCTION_ACCOUNT_APPROVAL,areaLinksConnected,areaLinksDatabase,withoutAreaLinks,validateProductionPagesConfiguration} from './production-account-contract.mjs';
 import {assertPublicLocaleBetaReady} from './ui-public-locale-beta.mjs';
 import {assertPublicCombinedReady,PUBLIC_COMBINED_WIND100_RECEIPT} from './ui-public-combined.mjs';
 import {PUBLIC_COMBINED_LEARNED_REQUEST,FUSION_LEARNED_ENVIRONMENT_NAMES,fusionLearnedBuildEnvironment,
@@ -569,13 +569,27 @@ export async function publicModes(origin,profile=profileFor(),phase='candidate')
   const ancillary = await get(`${origin}/data/ledger/index.json`);
   assert.ok(ancillary.headers.get('x-weatherx-release'), 'ledger must use whole-release authority');
 }
+// A build with the area links switched on goes only to a site that is connected to its own area links; anywhere else
+// every link would be dead. The test-site profile names the switch; a live build's own receipt does, which
+// validateCandidate has compared with the page switches. Asked once, before the upload: the later settings checks hold
+// the same approved fingerprint, and going back to an earlier deployment never asks.
+export function requireAreaLinksConnection(stage,c,project) {
+  const receipt=c.files.find(file=>file.path==='health/release.json');
+  const switchedOn=c.profile.stagingAreaLinks!==undefined
+    ||(receipt!==undefined&&JSON.parse(Buffer.from(receipt.base64,'base64')).buildProfile?.areaLinks!==undefined);
+  if(!switchedOn)return;
+  const main=project.deployment_configs.production;
+  assert.ok(areaLinksConnected(main),`this build has the area links switched on, but ${ORIGINS[stage]} is not connected to them, `
+    +'so nothing was uploaded: connect the site first, or build with the switch off');
+  withoutAreaLinks(stage,main);
+}
 async function preflight(stage) {
   // Artifact authority is checked before even a read-only production CF API call.
   const c=candidate();
   if(stage==='production') { requireUiProductionProfile(c.profile); verifyProductionGround(c.files); }
   else requireStagingApproval(c,process.env);
   releaseGate(process.env); controller();
-  await projectSnapshot(stage); await publicModes(ORIGINS[stage],c.profile,'preflight');
+  requireAreaLinksConnection(stage,c,await projectSnapshot(stage)); await publicModes(ORIGINS[stage],c.profile,'preflight');
   if (standaloneWeatherFeedVerificationRequired(stage, 'preflight')) verifyWeatherFeeds(stage,c.profile);
 }
 export function requiredSourceGuard(profile) {

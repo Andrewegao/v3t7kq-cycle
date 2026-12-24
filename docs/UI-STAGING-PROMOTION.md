@@ -87,6 +87,10 @@ the names of the settings and no values, and changes nothing:
 
 It uses the release's own rules and digest; settings that a release would refuse get no fingerprint.
 
+A build with the switch on is refused before the upload when its site is not connected, or is
+connected to anything but its own entry. A build with the switch off is not asked, and neither is
+the return to an earlier deployment.
+
 Both have `UI_RELEASES_ENABLED=false`, `UI_ISOLATION_APPROVED=false` and
 `UI_DEPLOYMENT_HOLD_UNTIL=2026-08-31T11:00:00Z`. Both have a shared dedicated random 32-byte
 `UI_CANDIDATE_KEY` for AES-256-GCM artifact encryption. The key is not a Cloudflare credential
