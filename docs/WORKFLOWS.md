@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `32db0cd897554234920ce3fa31cbdfebd7242c6e3193b918aaf98ee93e243f5b`.
+Source digest (registry and workflow bytes): `0684834e4be794b0a53d7ab929e5b35893687856b5365d9ef05e6443e15d8e1b`.
 
 85 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -747,7 +747,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | [serve / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L680) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
 | [members / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L1211) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
 | [members-backfill / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L2426) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_ref }}</code> |
-| [truth / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L2549) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref != 'master' &amp;&amp; inputs.atmos_ref &#124;&#124; '4dfd3184834959d78d79a0020fd5e3a534934a1e' }}</code> |
+| [truth / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L2549) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref != 'master' &amp;&amp; inputs.atmos_ref &#124;&#124; '6d2914161858a4afd756655101780953deec9a40' }}</code> |
 | [backfill / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L2645) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_ref }}</code> |
 | [replay-block / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L2781) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
 | [replay-score / Checkout atmos (private, read-only deploy key)](../.github/workflows/fusion-learned.yml#L2866) | <code>weatherx-hq/atmos</code> | <code>${{ github.event_name == 'workflow_dispatch' &amp;&amp; inputs.atmos_ref &#124;&#124; 'master' }}</code> |
