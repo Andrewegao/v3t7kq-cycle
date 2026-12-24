@@ -17,7 +17,7 @@ export const STAGING_PLATFORM_D1_ID = '9501827a-7e4c-4249-806b-d45d5857d9e5';
 // these lines on main, so each site keeps its one line in exactly this form. This list is not part of LANE_B_CONTRACT:
 // a release profile's identity does not depend on it.
 export const AREA_LINKS = Object.freeze({
-  staging: Object.freeze({databaseId: '', worker: 'weatherx-platform-edge-staging'}),
+  staging: Object.freeze({databaseId: '8a14ef30-28bc-406f-add0-ca3318c73aa8', worker: 'weatherx-platform-edge-staging'}),
   production: Object.freeze({databaseId: '', worker: 'weatherx-platform-edge-production'}),
 });
 // The one secret, the one database and the one service the setup adds, all in the project's main context.
