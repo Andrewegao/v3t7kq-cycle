@@ -3,7 +3,8 @@
 #
 # Inert until the repository variable FUSION_LEARNED_BAKE is '1': every job is gated on it, and the
 # atmos commands themselves write nothing unless FUSION_LEARNED_BAKE=1 reaches them. Set it only after
-# the atmos stage 1 PR is on master (scheduled runs always check out atmos master).
+# the atmos stage 1 PR is on master. Every scheduled job checks out a fixed atmos commit written in this file; only the
+# tasks started by hand alone (backfill, replay, replay-score, members-backfill) check out atmos master.
 #
 # This repository is public, so its logs and artifacts are public. Bake state, tables and shadow files
 # go only to the private R2 prefix through data/fusion_learned_store.py (bucket
@@ -116,7 +117,7 @@
 # folder once (to a file, read by jq with --rawfile) and writes no copy (and removes the run's copy) unless every series,
 # manifest and mask the index names is there.
 name: fusion learned
-run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, inputs.atmos_ref) || format('fusion learned: schedule {0}', github.event.schedule) }}"
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('fusion learned: {0} (atmos {1})', inputs.task, (inputs.task == 'backfill' || inputs.task == 'replay' || inputs.task == 'replay-score' || inputs.task == 'members-backfill') && inputs.atmos_ref || 'fixed commits') || format('fusion learned: schedule {0}', github.event.schedule) }}"
 permissions: {}
 on:
   schedule:
@@ -136,11 +137,11 @@ on:
         default: run
         options: [run, truth, report, train, backfill, replay, replay-score, serve, members, members-backfill]
       atmos_ref:
-        description: Atmos source. master; feat/fusion-learned-bake only until the stage 1 PR merges
+        description: 'Atmos source of backfill, replay, replay-score and members-backfill; every other task checks out the fixed commits in this file'
         type: choice
         required: true
         default: master
-        options: [master, feat/fusion-learned-bake]
+        options: [master]
       backfill_runs:
         description: 'backfill: how many 00 UTC runs back from yesterday (1 to 200); rerun to resume'
         type: number
@@ -193,9 +194,10 @@ jobs:
   # Weekly shadow report: join every stored issue with its truth, score, store the report and the
   # verdicts (state/verdicts/latest.json, which the per-run tables read). Only the verdicts are printed.
   # The running comparison is held at one atmos commit until its first verdict (2027-01-04 at the earliest): report,
-  # train, run and truth check out 07e12715f77e, also when they are started by hand or early with atmos_ref master. So
-  # merges to atmos master no longer reach what it issues, collects and scores. serve and members stay on master: they
-  # read the open records. After the verdict, put 'master' back in these four places and remove this note.
+  # train, run and truth check out 07e12715f77e, however they are started. So merges to atmos master no longer reach what
+  # it issues, collects and scores. serve and members have a fixed commit of their own (see the serve job). train and run
+  # also keep their package install as it is until then; the other jobs install from data/requirements.lock. After the
+  # verdict, move these four to a newer commit and remove this note (tests/fusion-learned-source.mjs changes with it).
   report:
     name: weekly shadow report
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '17 4 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'report')) }}
@@ -219,7 +221,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
+          ref: 07e12715f77eb19284d0a7f44062dd3a5ec9624e
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -308,7 +310,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
+          ref: 07e12715f77eb19284d0a7f44062dd3a5ec9624e
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -403,7 +405,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
+          ref: 07e12715f77eb19284d0a7f44062dd3a5ec9624e
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -630,6 +632,12 @@ jobs:
   # newest build, and one read per tile (about 600) only when the copy is out of date. Writes go to the
   # staging data bucket with the publisher's staging key, about 600 objects a run (not in the store's counter;
   # about 19,000 class A operations a month).
+  #
+  # serve and members check out one reviewed atmos commit, b2f11e96745a, declared in ops/atmos-production-source.json. The
+  # records that say which fields and which regional models a site shows are read from that commit, not from atmos master:
+  # opening (or closing) one there takes effect only after both `ref:` lines and the declaration are moved here to a
+  # reviewed atmos commit that has the change (docs/WORKFLOW_OPERATIONS.md, "Moving the atmos commit"). The switches work
+  # at once, as before.
   serve:
     name: served copy of the tables for staging (owner-opened elements)
     needs: [run]
@@ -679,7 +687,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ref: b2f11e96745af35e37e479fcce7d18af02967f10
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -780,7 +788,7 @@ jobs:
         if: ${{ steps.current.outputs.serve == 'true' || (vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none') }}
         run: |
           python -m venv data/.venv
-          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
       # One run's tables, not the whole area (the store's pull would read 14 days of them): checked against
       # the cap for a full tile set first, then counted as one listing and one read per file.
       - name: Pull that run's tables from the private store (counted by the store module)
@@ -1210,7 +1218,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ref: b2f11e96745af35e37e479fcce7d18af02967f10
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -1345,7 +1353,7 @@ jobs:
         if: ${{ steps.issued.outputs.exists == 'true' }}
         run: |
           python -m venv data/.venv
-          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
           data/.venv/bin/python -m eccodes selfcheck
       # Skip early: one exact-key listing per scheduled member in the members prefix (counted on that prefix's own
       # counter). ingest = some member's run file is not stored yet. layer = with publishing on, staging lacks the
@@ -2194,7 +2202,7 @@ jobs:
       # when every id it names (members and absent) is in the atmos record ops/fusion/members-display-live.v1.json. Three
       # steps after the live members steps and before the regional watch; none can fail the job (continue-on-error, and a
       # step that refuses says so in a warning) and none touches live-index.json, a live members index, a members index, a
-      # layer or a staging display file. The record is read here from the checked-out commit (atmos master on a schedule)
+      # layer or a staging display file. The record is read here from the checked-out commit (this job's fixed atmos commit)
       # without a key and handed to the next step as a copy. Missing, not JSON or not a live record: this step fails with a
       # warning, nothing is written or removed, and the copies there stay.
       - name: Check the live display record (live display switch only; no key here)
@@ -2471,7 +2479,7 @@ jobs:
         if: ${{ steps.issued.outputs.exists == 'true' }}
         run: |
           python -m venv data/.venv
-          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
           data/.venv/bin/python -m eccodes selfcheck
       - name: Restore the members state from its own prefix
         id: pull
@@ -2547,7 +2555,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
+          ref: 07e12715f77eb19284d0a7f44062dd3a5ec9624e
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -2658,7 +2666,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           python -m venv data/.venv
-          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
           # The approved Atmos requirements provide the native Linux libraries; verify codecs before collection.
           data/.venv/bin/python -m eccodes selfcheck
           data/.venv/bin/python - <<'PYCODE'
@@ -2794,7 +2802,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           python -m venv data/.venv
-          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
       - name: Wait for this leg's turn at the store
         env:
           WAIT_MINUTES: ${{ matrix.wait_minutes }}
@@ -2879,7 +2887,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           python -m venv data/.venv
-          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
+          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
       - name: Restore the shadow area (the stored blocks) from the private prefix
         timeout-minutes: 25
         env:
