@@ -195,8 +195,7 @@ jobs:
   # verdicts (state/verdicts/latest.json, which the per-run tables read). Only the verdicts are printed.
   # The running comparison is held at one atmos commit until its first verdict (2027-01-04 at the earliest): report,
   # train, run and truth check out 07e12715f77e, however they are started. So merges to atmos master no longer reach what
-  # it issues, collects and scores. serve and members have a fixed commit of their own (see the serve job). train and run
-  # also keep their package install as it is until then; the other jobs install from data/requirements.lock. After the
+  # it issues, collects and scores. serve and members have a fixed commit of their own (see the serve job). After the
   # verdict, move these four to a newer commit and remove this note (tests/fusion-learned-source.mjs changes with it).
   report:
     name: weekly shadow report
@@ -788,7 +787,7 @@ jobs:
         if: ${{ steps.current.outputs.serve == 'true' || (vars.FUSION_LEARNED_LIVE_SERVE == '1' && steps.newest.outputs.run != 'none') }}
         run: |
           python -m venv data/.venv
-          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
       # One run's tables, not the whole area (the store's pull would read 14 days of them): checked against
       # the cap for a full tile set first, then counted as one listing and one read per file.
       - name: Pull that run's tables from the private store (counted by the store module)
@@ -1353,7 +1352,7 @@ jobs:
         if: ${{ steps.issued.outputs.exists == 'true' }}
         run: |
           python -m venv data/.venv
-          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
           data/.venv/bin/python -m eccodes selfcheck
       # Skip early: one exact-key listing per scheduled member in the members prefix (counted on that prefix's own
       # counter). ingest = some member's run file is not stored yet. layer = with publishing on, staging lacks the
@@ -2479,7 +2478,7 @@ jobs:
         if: ${{ steps.issued.outputs.exists == 'true' }}
         run: |
           python -m venv data/.venv
-          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
           data/.venv/bin/python -m eccodes selfcheck
       - name: Restore the members state from its own prefix
         id: pull
@@ -2666,7 +2665,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           python -m venv data/.venv
-          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
           # The approved Atmos requirements provide the native Linux libraries; verify codecs before collection.
           data/.venv/bin/python -m eccodes selfcheck
           data/.venv/bin/python - <<'PYCODE'
@@ -2802,7 +2801,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           python -m venv data/.venv
-          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
       - name: Wait for this leg's turn at the store
         env:
           WAIT_MINUTES: ${{ matrix.wait_minutes }}
@@ -2887,7 +2886,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/rclone-v1.75.0-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           python -m venv data/.venv
-          data/.venv/bin/pip install --require-hashes --only-binary=:all: -r data/requirements.lock
+          data/.venv/bin/pip install --only-binary=eccodes,eccodeslib,eckitlib -r data/requirements.txt
       - name: Restore the shadow area (the stored blocks) from the private prefix
         timeout-minutes: 25
         env:
