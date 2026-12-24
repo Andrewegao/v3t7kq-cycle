@@ -192,6 +192,10 @@ env:
 jobs:
   # Weekly shadow report: join every stored issue with its truth, score, store the report and the
   # verdicts (state/verdicts/latest.json, which the per-run tables read). Only the verdicts are printed.
+  # The running comparison is held at one atmos commit until its first verdict (2027-01-04 at the earliest): report,
+  # train, run and truth check out 07e12715f77e, also when they are started by hand or early with atmos_ref master. So
+  # merges to atmos master no longer reach what it issues, collects and scores. serve and members stay on master: they
+  # read the open records. After the verdict, put 'master' back in these four places and remove this note.
   report:
     name: weekly shadow report
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '17 4 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'report')) }}
@@ -215,7 +219,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -304,7 +308,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -399,7 +403,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -2543,7 +2547,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref || 'master' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
