@@ -16,16 +16,22 @@ const ORIGIN='https://weatherx-fusion-learned-staging.example-account.workers.de
 const SITES=['staging','production'];
 const root=new URL('../',import.meta.url);
 
-// A copy of the release tools with these database identities in the list, and further one-line changes when named.
+// A copy of the release tools with exactly these database identities in the list, whatever the shipped list holds, and
+// further one-line changes when named. So every rule below is tested the same before and after the owner's setup.
 const copies=[];
 after(()=>{for(const copy of copies)rmSync(copy,{recursive:true,force:true});});
 async function filled({staging='',production=''}={},changes=[]){
   const copy=mkdtempSync(resolve(tmpdir(),'wx-ui-area-links-')),tools=resolve(copy,'tools');copies.push(copy);mkdirSync(tools);
   for(const name of readdirSync(new URL('tools/',root)))
     if(statSync(new URL(`tools/${name}`,root)).isFile())copyFileSync(new URL(`tools/${name}`,root),resolve(tools,name));
-  for(const [file,before,now] of [
-    ['production-account-contract.mjs',"  staging: Object.freeze({databaseId: ''",`  staging: Object.freeze({databaseId: '${staging}'`],
-    ['production-account-contract.mjs',"  production: Object.freeze({databaseId: ''",`  production: Object.freeze({databaseId: '${production}'`],...changes]){
+  const list=resolve(tools,'production-account-contract.mjs');let text=readFileSync(list,'utf8');
+  for(const [site,id] of Object.entries({staging,production})){
+    const line=new RegExp(`^(  ${site}: Object\\.freeze\\(\\{databaseId: )'[^']*'`,'gm');
+    assert.equal(text.match(line)?.length,1,`exactly one line of ${site}`);
+    text=text.replace(line,(_,start)=>`${start}'${id}'`);
+  }
+  writeFileSync(list,text);
+  for(const [file,before,now] of changes){
     const path=resolve(tools,file),text=readFileSync(path,'utf8');
     assert.equal(text.split(before).length,2,`exactly one place: ${before}`);
     writeFileSync(path,text.replace(before,()=>now));
@@ -35,6 +41,7 @@ async function filled({staging='',production=''}={},changes=[]){
     models:await load('ui-staging-models.mjs'),fingerprint:await load('ui-pages-settings-fingerprint.mjs')};
 }
 const shipped={contract:shippedContract,release:shippedRelease,models:shippedModels,fingerprint:shippedFingerprint};
+const empty=await filled();
 const both=()=>filled({staging:TEST_ID,production:LIVE_ID});
 
 function today(site){
@@ -61,23 +68,31 @@ const ai=project=>{const main=project.deployment_configs.production;
   main.env_vars={...main.env_vars,AI_API_KEY:{type:'secret_text'},AI_AUTH_POLICY:{type:'plain_text',value:shippedRelease.STAGING_AI_AUTH_POLICY}};
   main.services={...main.services,WX_AI_ADMISSION:{...shippedRelease.STAGING_AI_SERVICE}};return project;};
 
-test('the list ships empty, in the form the setup reads, and beside the account contract, not in it',()=>{
+test('each shipped entry is empty or a usable database, in the form the setup reads, and not in the account contract',()=>{
   const text=readFileSync(new URL('tools/production-account-contract.mjs',root),'utf8');
   for(const site of SITES){
-    assert.deepEqual(shippedContract.AREA_LINKS[site],{databaseId:'',worker:WORKER[site]});
-    assert.equal(shippedContract.areaLinksDatabase(site),null);
+    const {databaseId,...rest}=shippedContract.AREA_LINKS[site];
+    assert.deepEqual(rest,{worker:WORKER[site]});
+    // Throws for an entry that is no identity, the other site's, or a database that already has another use.
+    assert.equal(shippedContract.areaLinksDatabase(site),databaseId===''?null:databaseId);
     // ops/areas/setup.mjs of Atmos looks for this very line once it is filled in; an empty one is not known to it.
     const line=new RegExp(`^  ${site}: Object\\.freeze\\(\\{databaseId: '([0-9a-f-]{36})'`,'m');
-    assert.equal(line.exec(text),null);
-    const now=text.replace(`  ${site}: Object.freeze({databaseId: ''`,`  ${site}: Object.freeze({databaseId: '${OTHER_ID}'`);
+    assert.equal(line.exec(text)?.[1]??'',databaseId);
+    const now=text.replace(`  ${site}: Object.freeze({databaseId: '${databaseId}'`,`  ${site}: Object.freeze({databaseId: '${OTHER_ID}'`);
     assert.equal(line.exec(now)?.[1],OTHER_ID);
+    // The shipped tools take today's settings, and the new form only with the shipped entry's own database.
+    assert.doesNotThrow(()=>check(shipped,site,today(site)));
+    assert.throws(()=>check(shipped,site,connected(site)),databaseId===''?/AREA_LINKS entry is empty/:/not the approved area links database/);
+    const own=connected(site);own.deployment_configs.production.d1_databases.WX_AREAS.id=databaseId;
+    if(databaseId==='')assert.throws(()=>check(shipped,site,own),/AREA_LINKS entry is empty/);
+    else assert.doesNotThrow(()=>check(shipped,site,own));
   }
   assert.doesNotMatch(JSON.stringify(shippedContract.LANE_B_CONTRACT),/WX_AREAS|WX_ACCOUNT|WX_ADMIN_EMAILS/);
 });
 
 test("today's settings pass unchanged, with an empty and with a filled list",async()=>{
   const full=await both();
-  for(const tools of [shipped,full])for(const site of SITES)for(const project of [today(site),...(site==='staging'?[ai(today(site))]:[])]){
+  for(const tools of [shipped,empty,full])for(const site of SITES)for(const project of [today(site),...(site==='staging'?[ai(today(site))]:[])]){
     const before=structuredClone(project);
     assert.equal(check(tools,site,project),project);assert.deepEqual(project,before);
     assert.equal(tools.release.configurationDigest(project),shippedRelease.configurationDigest(before));
@@ -86,7 +101,7 @@ test("today's settings pass unchanged, with an empty and with a filled list",asy
 });
 
 test('an empty entry refuses the new form; each site opens on its own',async()=>{
-  for(const site of SITES)assert.throws(()=>check(shipped,site,connected(site)),/AREA_LINKS entry is empty/);
+  for(const site of SITES)assert.throws(()=>check(empty,site,connected(site)),/AREA_LINKS entry is empty/);
   const one={staging:await filled({staging:TEST_ID}),production:await filled({production:LIVE_ID})};
   for(const site of SITES)for(const other of SITES){
     if(site===other)assert.doesNotThrow(()=>check(one[site],other,connected(other)));
@@ -180,10 +195,10 @@ test("live never takes the test site's database or service, nor the test site li
 test("taking the area links away leaves today's settings, also when an empty service map stays",()=>{
   for(const site of SITES)for(const services of [{},null]){
     const project=today(site);project.deployment_configs.production.services=services;
-    assert.doesNotThrow(()=>check(shipped,site,project));
+    assert.doesNotThrow(()=>check(empty,site,project));
   }
   const project=today('production');project.deployment_configs.production.services={OTHER:{service:'x'}};
-  assert.throws(()=>check(shipped,'production',project),/exact runtime schema/);
+  assert.throws(()=>check(empty,'production',project),/exact runtime schema/);
 });
 
 const LEARNED='public-combined-learned-v1',MEMBERS='staging-member-display-v1';
@@ -194,7 +209,7 @@ const build=(tools,name,env={})=>tools.release.publicBuildEnvironment(tools.mode
 
 test('no profile carries the switch yet, and a value in the shell reaches none of them',async()=>{
   const full=await both();
-  for(const tools of [shipped,full]){
+  for(const tools of [shipped,empty,full]){
     let seen=0;
     for(const name of ['none','release-roster-core-v1','release-roster-core-br11-v1','release-roster-core-account-v1',MEMBERS,...shippedModels.RELEASE_PROFILES]){
       const profile=tools.models.profileFor(name);
@@ -249,6 +264,6 @@ test('the fingerprint is the one a release compares, printed with names only',as
     for(const value of ['sensitive-fixture',TEST_ID,LIVE_ID,shippedContract.PRODUCTION_ANALYTICS_D1_ID,...Object.values(WORKER)])
       assert.equal(text.includes(value),false,'no value');
   }
-  for(const site of SITES)assert.throws(()=>shipped.fingerprint.settingsFingerprint(site,connected(site)),/AREA_LINKS entry is empty/,'no fingerprint for refused settings');
+  for(const site of SITES)assert.throws(()=>empty.fingerprint.settingsFingerprint(site,connected(site)),/AREA_LINKS entry is empty/,'no fingerprint for refused settings');
   assert.throws(()=>tools.fingerprint.settingsFingerprint('other',today('staging')),/name one site/);
 });
