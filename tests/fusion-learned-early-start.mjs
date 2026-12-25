@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {parseWorkflow} from '../tools/workflow-inventory.mjs';
 import {CHAIN, FIRST_HOUR, issued, LANE, LAST_HOUR, main, MISSED_HOUR, MODELS, RUN_JOB, SITE, siteAnswer, START, STARTER, STORE_STEP,
   target, todayRuns, triggerAdmitted, WORK_STEP} from '../tools/fusion-learned-early-start.mjs';
@@ -344,4 +347,41 @@ test('holds no secret, no environment and the same token rights as the other cha
   assert.match(learned.jobs.run.if, /github\.event_name == 'workflow_dispatch' && inputs\.task == 'run'/);
   assert.ok(learned.on.workflow_dispatch.inputs.task.options.includes(START.inputs.task));
   assert.match(read('.github/workflows/scheduler-ci.yml'), /node --test tests\/fusion-learned-early-start\.mjs/);
+});
+
+test('the tables step acts on the comparison\'s verdict for temperature only: wind10 and rh are printed, an odd file stops it', t => {
+  const step = workflow('fusion-learned.yml').jobs.run.steps.find(({name}) => name === 'Build the private tables for this run');
+  const temp = mkdtempSync(join(tmpdir(), 'print-first-')), stored = join(temp, 'learned/state/verdicts/latest.json');
+  t.after(() => rmSync(temp, {recursive: true, force: true}));
+  mkdirSync(join(temp, 'data/.venv/bin'), {recursive: true});
+  mkdirSync(join(temp, 'learned/state/verdicts'), {recursive: true});
+  // The runner's Python: the step's own script runs as it is, the bake only notes the verdict file it was given.
+  writeFileSync(join(temp, 'data/.venv/bin/python'), `#!/bin/bash
+if [ "$2" = - ]; then exec python3 "$@"; fi
+echo '{}' > "$RUNNER_TEMP/given.json"
+while [ $# -gt 0 ]; do if [ "$1" = --verdicts ]; then cp "$2" "$RUNNER_TEMP/given.json"; fi; shift; done
+`);
+  chmodSync(join(temp, 'data/.venv/bin/python'), 0o755);
+  const run = text => {
+    rmSync(join(temp, 'given.json'), {force: true}); rmSync(join(temp, 'summary.md'), {force: true}); rmSync(stored, {force: true});
+    if (text !== null) writeFileSync(stored, text);
+    const {status} = spawnSync('/bin/bash', ['-e', '-c', step.run], {cwd: temp, encoding: 'utf8', env: {PATH: process.env.PATH, RUNNER_TEMP: temp,
+      GITHUB_STEP_SUMMARY: join(temp, 'summary.md'), RUN_ID: TODAY, RUN_DATE: '2026-12-10', ATMOS_SHA: 'a'.repeat(40)}});
+    if (text !== null) assert.equal(readFileSync(stored, 'utf8'), text);                       // the stored verdict is only read
+    return {status, given: existsSync(join(temp, 'given.json')) ? JSON.parse(readFileSync(join(temp, 'given.json'), 'utf8')) : null,
+      printed: existsSync(join(temp, 'summary.md')) ? readFileSync(join(temp, 'summary.md'), 'utf8') : ''};
+  };
+  const pending = {precip6h: 'pending', rh: 'pending', temp: 'pending', wind10: 'pending'};
+  assert.deepEqual(run(null), {status: 0, given: {}, printed: ''});                            // no report yet
+  for (const change of [{}, {wind10: 'fail'}, {rh: 'fail'}, {temp: 'fail'}, {temp: 'pass', rh: 'pass', wind10: 'pass'}]) {
+    const verdicts = {...pending, ...change}, {status, given, printed} = run(JSON.stringify(verdicts));
+    assert.deepEqual({status, given}, {status: 0, given: {precip6h: 'pending', temp: verdicts.temp}});
+    for (const [element, verdict] of Object.entries(verdicts)) assert.ok(printed.split(';')[0].includes(`"${element}": "${verdict}"`));
+  }
+  const {wind10, ...noWind} = pending;
+  for (const odd of ['', '{"temp":', '[]', 'null', '{}', JSON.stringify({verdicts: pending}), JSON.stringify(noWind), JSON.stringify({...pending, rh: 'FAIL'})]) {
+    const {status, given} = run(odd);
+    assert.notEqual(status, 0, odd);
+    assert.equal(given, null, odd);                                                           // no tables: never read as all pending
+  }
 });
