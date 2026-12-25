@@ -10,8 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Reviewed merged source: Merge pull request #1640 from weatherx-hq/claude/kept-warning-time-1222; fresh staging qualification remains required.
-export const UI_SOURCE = 'd58654a147416d49eae8cbb9c55fd86748114646';
+// Reviewed merged source: Merge pull request #1804 from weatherx-hq/claude/visible-urgent-1224; fresh staging qualification remains required.
+export const UI_SOURCE = 'f0b7ae32fffc40ff3712f5a7ec0c9d95d075f8a3';
 export const REVIEWED_MASTER = UI_SOURCE;
 /** Exact extra paths allowed to differ between the pin and master (none at this pin). */
 export const EDGE_ONLY_DIFF = Object.freeze([]);

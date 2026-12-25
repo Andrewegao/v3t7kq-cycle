@@ -11,7 +11,7 @@ export const PUBLIC_COMBINED_INTRO_SOURCE_SHA256 = '727d639dd16b3969df385fb3b41e
 export const PUBLIC_COMBINED_ACCOUNT_SOURCES = Object.freeze({
   'client.ts': '5e92d1ca5cc17937723cc680a49b3f49beb31573964b97e4d1779abaf1cc27d6',
   'pointSeriesContract.ts': '79ba3804276045cb20fa923559bcf7c702c598c573fa5100ee33639e7754da10',
-  'session.ts': '571f26de7db5783b848555639f9eb60e2aceed3c9effab040e378feb6025d9ba',
+  'session.ts': 'd49196249cebcd3e3b50ec5bd687723bc6b53b052bc470ee9a4bd128953777f8',
   'PlatformAccount.tsx': 'a2f0c92093b4b7f77b04a42e9991e6d8e78166d1259fa9e8c59b547db4fefc64',
   'accountEntry.ts': '5e168d190409e503cf12ef3501893bf6a757c37fe3558d8e29e018fbbdab532c',
   'accountDoor.ts': '14acf20279baf760cbf5a6890dfcb66d7330b5a353a69f80e802ec34f3d22bcf',
@@ -22,8 +22,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/Icon.tsx': '5eeaba1dae9c441527fa778ed46629c7aeed3f0248bb846095101fbe7a30b1c0',
   'onboarding/ProductionAccountIntro.tsx': '727d639dd16b3969df385fb3b41ec99141feb8d8ded460aa5e4366723fc265ff',
   'onboarding/arriveOnce.ts': 'b6d00ed02c7cca6f1dc97703d4a1198f6aa7aa7c1a86cd1692c8705f5f9e7674',
-  'onboarding/data.ts': '9037005518a20361fe89cd0215eb999faacd97e4c8ef06047903bc0d4637bf5e',
-  'onboarding/extraReads.ts': '7307de75003f07c367e7e9d73c958f65a40b1934e6f34e7d9664344b7caf6c61',
+  'onboarding/data.ts': '748a8ccc86e0af4fde9e5f8b89488623573dfd2e134a7df325e379873f0950fc',
+  'onboarding/extraReads.ts': '1b72fc31d94fb78bfc6da4eee952566bba9cf43c76aba75a6d80579da5c85599',
   'onboarding/icons.ts': '51958fd6c47166a9e2849198aefefb7b4e5ad954a09c681ea32dfd6ba342a9d1',
   'onboarding/intent.ts': '0111ac4a418eb8a77ffa856e0de499e6943c311529f6622b9e1a562c1f1045fa',
   'onboarding/onboarding.css': '7d682daa0fb21ebb9ef3a0f0351b7c9daa1a6edd26b02e3bb243f181a50ff46c',
@@ -39,7 +39,7 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/screens/stackWhenClipped.ts': 'b6ece818b52eb20562bdcb38d0f95c0ecf337af7d487a8e886e24e913757267b',
   'onboarding/screens/startCopy.ts': 'ec022d3dff4dfd53092c53666d12c784eee396bfd5e0df82764dfbef2ec32787',
   'onboarding/shared/chart.ts': '77e5a7697e565fb0fb1c3c464c6c66ae8ac9d10b85e962aa5943d02ede26b069',
-  'onboarding/shared/grid.ts': '794f9eac9e5069b9c6cb4082d4aebfab13d2d87bf457d0a56c6a6c38088f222e',
+  'onboarding/shared/grid.ts': '61074a29d6a571c12958372100128cc4a236bec71856892f5403c84f282cff8d',
   'onboarding/shared/personas.ts': '641c3a2b6e899e047f05bf8d588e1374d298ee2d22539fa56b0dd79d2bd8e476',
   'onboarding/shared/reads.ts': '48caeb3e4b4e3474417fc4a866c73d5f290e576e293bd88ac67a3cd6b73ad63e',
   'onboarding/shared/stormClass.ts': '0c4adf33682a4c074993bb14861e8f4c3c6e124e3dfc1b1ec5bcab3766c80b00',
@@ -53,8 +53,8 @@ export const PUBLIC_COMBINED_ONBOARDING_SOURCES = Object.freeze({
   'onboarding/useObData.ts': 'bc108586a6933e9ff655d08bf3db3e0c0945173ccb37dba26ebbfe7184b16a66',
 });
 export const PUBLIC_COMBINED_SIDECAR = 'assets/weatherx-production-account-build-v1.json';
-// Reviewed merged source: Merge pull request #1640 from weatherx-hq/claude/kept-warning-time-1222; new-source staging acceptance remains pending.
-export const PUBLIC_COMBINED_ATMOS_SHA = 'd58654a147416d49eae8cbb9c55fd86748114646';
+// Reviewed merged source: Merge pull request #1804 from weatherx-hq/claude/visible-urgent-1224; new-source staging acceptance remains pending.
+export const PUBLIC_COMBINED_ATMOS_SHA = 'f0b7ae32fffc40ff3712f5a7ec0c9d95d075f8a3';
 
 export function assertPublicCombinedReady() {
   assert.match(PUBLIC_COMBINED_ATMOS_SHA, /^[a-f0-9]{40}$/);
