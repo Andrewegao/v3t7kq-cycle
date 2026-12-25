@@ -103,7 +103,7 @@
         "tools/ui-rebind-archive.mjs",
         "tools/ui-rebind-current.mjs"
       ],
-      "d58654a147416d49eae8cbb9c55fd86748114646": [
+      "f0b7ae32fffc40ff3712f5a7ec0c9d95d075f8a3": [
         ".github/workflows/ui-release.yml",
         ".github/workflows/ui-staging.yml",
         "tools/ui-combined-source-guard.mjs",

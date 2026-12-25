@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "profile": "production-account-ru-kk-wind100-onboarding-v2",
+  "from": "d58654a147416d49eae8cbb9c55fd86748114646",
+  "to": "f0b7ae32fffc40ff3712f5a7ec0c9d95d075f8a3",
+  "files": {
+    "app/e2e/public-release-journeys.mjs": {
+      "from": "3dee2450f1cf636a1956aa0a70f4dd7c27ce3516",
+      "to": "fc5407ef814d9279541e9bd6d2aa4256e20608b9",
+      "review": "Public journey check. The file decides whether it was started as a program by comparing real paths, so a start through a linked folder behaves the same. Two import lines and the start line change; no step, no address and no pass rule of the check changes"
+    },
+    "app/e2e/staging-account-qualification.mjs": {
+      "from": "703028210a116ec1761cb213787f310d4e260038",
+      "to": "575cb9757dde724ea02ac57086ffd3b95ef74529",
+      "review": "Account check of the test site. The file decides whether it was started as a program by comparing real paths, so a start through a linked folder behaves the same. Two import lines and the start line change; no step and no pass rule changes"
+    },
+    "app/package-lock.json": {
+      "from": "942660b78386068b2ee45e4227e8a75a33847226",
+      "to": "ec3a4e09577de117baf49d9d7aadb41af7de0c50",
+      "review": "Lock file of the app. Compared entry by entry with a script: four entries go (dockview and dockview-core 6.6.1, stylelint-config-recommended 18.0.0, stylelint-config-standard 40.0.0), none is added, no entry changes its version or any other field, except the root entry, which follows app/package.json"
+    },
+    "app/package.json": {
+      "from": "878ea0e2e8c308c144868aaf10ac1ffef2fb58c1",
+      "to": "e25d8ed2bd1e28df86aebffe936df9d5cee03b8b",
+      "review": "Package file of the app. Two lines go, none is added: dockview (listed for run time) and stylelint-config-standard (development). At the new commit dockview is named in app/src only in comments, no file imports it"
+    },
+    "app/src/build/publicReleaseGuard.ts": {
+      "from": "d850083af5f218a32ca9dd114b7b66c763bf74fa",
+      "to": "842334cf233a10f30b36db4549d27d54d1e3a54e",
+      "review": "Build guard. Four reviewed digests move, listed below under digests. New: the area links switch VITE_AREAS is refused in every public build while AREA_LINKS_RELEASED is false, and it is false at this commit"
+    },
+    "ops/release/build-release-receipt.mjs": {
+      "from": "902ae65b6cd9fb37f966abd38752b7ff9329518b",
+      "to": "5d85daba3b618fe34b7c35240a6990026b2bd6c5",
+      "review": "Receipt writer. The same four reviewed digests move as in the build guard. VITE_AREAS joins the page switches that a public release refuses, without an exception"
+    },
+    "ops/release/guard-pages-deploy.sh": {
+      "from": "112e2b33cd3cb910d5f63ec0935f8f644012307d",
+      "to": "bec74fb7f5abc1ba853cceb6316927c48a3dff22",
+      "review": "Deploy guard. The root folder is taken as its real path. Before the upload it continues only when the fuse tool answers in words that no fuse is open for this project, and after a failure it counts the fuse as opened only when the tool says so. Both are stricter than before; the order of the steps does not change"
+    },
+    "ops/release/main-module.mjs": {
+      "from": null,
+      "to": "e847feaa745d65aedaf996d2cae68bf40da8cf7c",
+      "review": "New helper, joins the controller inventory because pages-client.mjs, release-fuse.mjs and verify-weather-feeds.mjs import it. It tells whether a module is the program that was started, by real paths, and lets a program that ends before its work is finished exit with an error. It imports two Node modules only and reads no address and no secret"
+    },
+    "ops/release/pages-client.mjs": {
+      "from": "e0c06c689729736a33018d65a0716629c4cad15f",
+      "to": "bd8b33fa00f6564cb52626599e69de6deee06cd0",
+      "review": "Client for the hosting service. Only its start as a program changes, now through ops/release/main-module.mjs. No request and no exported function changes"
+    },
+    "ops/release/release-fuse.mjs": {
+      "from": "ec6bafece3d917fd884d402c69ef8366c7d44b74",
+      "to": "c07942c8909a7f9bc3e29186dc95a9b61c6707ad",
+      "review": "Fuse tool. Only its start as a program changes, now through ops/release/main-module.mjs. The answers and the exported functions do not change"
+    },
+    "ops/release/run-locked-wrangler.sh": {
+      "from": "87f7334fa65c24617c26c3d97e56b496f37d9418",
+      "to": "2d771b07d053748af5d1b2ea1598a24882f90663",
+      "review": "Starter of the locked deploy tool. One line: the root folder is taken as its real path"
+    },
+    "ops/release/test-build-release-receipt.mjs": {
+      "from": "01e1aa18c6ff431111e9e66c7f31af63f4af33a8",
+      "to": "3a07574e968c2514b4ca1dac1725a432f6ededb3",
+      "review": "Test of the receipt writer. Follows it: the four digests, the refused switch VITE_AREAS and the changed root line"
+    },
+    "ops/release/test-guard-pages-deploy.mjs": {
+      "from": "8f2973036c6ae5d6c4a0de707827c282d85cdb72",
+      "to": "37c06f4cf5dc8c17fee83d7100c0e9b6dabda9d1",
+      "review": "Test of the deploy guard. New cases: the guard started through a linked folder stops at an open fuse before any upload, and goes on when no fuse is open"
+    },
+    "ops/release/verify-weather-feeds.mjs": {
+      "from": "40a6e3c1319b3bfa75fb8860cf65a09b24ed43a4",
+      "to": "7ddab025190e231429fb2c674170a058c227c8ce",
+      "review": "Check of the weather feeds. Only the test whether it was started as a program changes, now through ops/release/main-module.mjs. No address and no pass rule changes"
+    }
+  },
+  "inventory": {
+    "add": [
+      "ops/release/main-module.mjs"
+    ],
+    "remove": []
+  },
+  "digests": {
+    "STAGING_ACCOUNT_SOURCE_SHA256": {
+      "session.ts": {
+        "path": "app/src/platform/session.ts",
+        "from": "571f26de7db5783b848555639f9eb60e2aceed3c9effab040e378feb6025d9ba",
+        "to": "d49196249cebcd3e3b50ec5bd687723bc6b53b052bc470ee9a4bd128953777f8",
+        "fromBlob": "a171ceea947d33b44a68ef339cb873c9f707a5f0",
+        "toBlob": "80f726aec6d5b9c264c73f3e9b33535aaf7d98b6",
+        "review": "Session reading of the page. New: when the server has answered that nobody is signed in, a return to the tab within 60 seconds does not ask again, judged by two clocks, and only where the browser can announce a sign-in between tabs. A signed-in account is read again at every return as before. No address, no stored value and no credential handling changes"
+      }
+    },
+    "PRODUCTION_ONBOARDING_SOURCE_SHA256": {
+      "onboarding/data.ts": {
+        "path": "app/src/onboarding/data.ts",
+        "from": "9037005518a20361fe89cd0215eb999faacd97e4c8ef06047903bc0d4637bf5e",
+        "to": "748a8ccc86e0af4fde9e5f8b89488623573dfd2e134a7df325e379873f0950fc",
+        "fromBlob": "875e7f3bf02a06cfc7a92cf0935a1611cae79b7b",
+        "toBlob": "6d0b934b598750ae1216d83333e74e29866f9fb8",
+        "review": "Data of the first-use screens. Two towns with one name in different countries stay two results. A position that was found is kept when the name of the town is late: the general name is shown in place of a failure. No new request"
+      },
+      "onboarding/extraReads.ts": {
+        "path": "app/src/onboarding/extraReads.ts",
+        "from": "7307de75003f07c367e7e9d73c958f65a40b1934e6f34e7d9664344b7caf6c61",
+        "to": "1b72fc31d94fb78bfc6da4eee952566bba9cf43c76aba75a6d80579da5c85599",
+        "fromBlob": "a92da9172c550ac0de371f02bc5137dfbbc02446",
+        "toBlob": "50fd8cb2a5602a9af7599eb6493e3cda5efe64ac",
+        "review": "Further readings of the first-use screens. The words for a rising, falling or turning tide follow the language of the page, taken from words the app already has. No new request"
+      },
+      "onboarding/shared/grid.ts": {
+        "path": "app/src/onboarding/shared/grid.ts",
+        "from": "794f9eac9e5069b9c6cb4082d4aebfab13d2d87bf457d0a56c6a6c38088f222e",
+        "to": "61074a29d6a571c12958372100128cc4a236bec71856892f5403c84f282cff8d",
+        "fromBlob": "a38317852988d0ea77365f16aa0e288d1927919b",
+        "toBlob": "6e528b45d57b84f5389211690828ab1e491c784b",
+        "review": "Hour grid of the first-use screens. The hour marked as now is at most the last hour of today, so from 23:30 on it no longer points at the next day"
+      }
+    }
+  },
+  "mustResolve": [],
+  "resolved": [
+    "What merged between the pins, first parent, is listed in docs/ui-public-combined.md, one sentence for each merge.",
+    "The sentences of this record state facts read from the two commits by the preparer; they are not the verdict of the reviewer.",
+    "MERGE: the source at 24212c5c may be pinned and built for the TEST site; nothing I read can publish a wrong artifact or open a closed gate, but two checks of the plan cannot pass as written and need a decision before the run (findings 1 and 2)."
+  ]
+}
