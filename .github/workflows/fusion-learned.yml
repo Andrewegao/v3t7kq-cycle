@@ -193,9 +193,11 @@ jobs:
   # Weekly shadow report: join every stored issue with its truth, score, store the report and the
   # verdicts (state/verdicts/latest.json, which the per-run tables read). Only the verdicts are printed.
   # The running comparison is held at one atmos commit until its first verdict (2027-01-04 at the earliest): report,
-  # train, run and truth check out 07e12715f77e, also when they are started by hand or early with atmos_ref master. So
-  # merges to atmos master no longer reach what it issues, collects and scores. serve and members stay on master: they
-  # read the open records. After the verdict, put 'master' back in these four places and remove this note.
+  # train and run check out 07e12715f77e, also when they are started by hand or early with atmos_ref master. So merges
+  # to atmos master no longer reach what it issues and scores. truth alone is held at 6d2914161858: the same code but for
+  # how it collects the reports (the job was cut off on 2026-12-22 and 2026-12-23 and kept nothing); the file is the
+  # same for the same reports. serve and members stay on master: they read the open records. After the verdict, put
+  # 'master' back in these four places and remove this note.
   report:
     name: weekly shadow report
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '17 4 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.task == 'report')) }}
@@ -2521,9 +2523,10 @@ jobs:
           data/.venv/bin/python -I data/fusion_learned_store.py push --area state --local "$state"
           if [ "$odd" != 0 ]; then echo "::error::$odd unexpected file(s) in the members state (set aside, not stored); every station file was stored"; exit 1; fi
 
-  # Daily shadow truth: the held-out stations' METAR reports (48 h window, so one missed day is covered),
-  # stored as a new file, then a join over everything stored as a check that every file still carries
-  # the pinned pass-lines hash. The joined records stay on the runner; only counts are printed.
+  # Daily shadow truth: the held-out stations' METAR reports (the last 48 h, and earlier hours that the stored files
+  # lack), stored as a new file even when the collecting was cut off, then a join over everything stored as a check
+  # that every file still carries the pinned pass-lines hash. The joined records stay on the runner; only counts are
+  # printed.
   truth:
     name: daily shadow truth and join
     if: ${{ vars.FUSION_LEARNED_BAKE == '1' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && github.event.schedule == '47 21 * * *') || (github.event_name == 'workflow_dispatch' && inputs.task == 'truth')) }}
@@ -2547,7 +2550,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: weatherx-hq/atmos
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '07e12715f77eb19284d0a7f44062dd3a5ec9624e' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.atmos_ref != 'master' && inputs.atmos_ref || '6d2914161858a4afd756655101780953deec9a40' }}
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 1
           persist-credentials: false
@@ -2574,6 +2577,7 @@ jobs:
           rclone version | head -1 | grep -Fx 'rclone v1.75.0'
           npm ci --prefix app
       - name: Restore the shadow area from the private prefix
+        id: restore
         timeout-minutes: 25
         env:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
@@ -2583,10 +2587,18 @@ jobs:
         timeout-minutes: 20
         run: |
           logs="$RUNNER_TEMP/learned/logs"; mkdir -p "$logs"
-          app/node_modules/.bin/tsx ops/fusion/learned-shadow.ts truth --out "$RUNNER_TEMP/learned/shadow" > "$logs/truth.jsonl"
-          jq -cR 'fromjson? | select(.event == "truth_finished")' "$logs/truth.jsonl"
-          echo "stations failed: $(jq -R 'fromjson? | select(.event == "truth_failed")' "$logs/truth.jsonl" | jq -s length)"
+          # The command ends by itself after 14 minutes with what it has; its last line counts what is missing.
+          code=0
+          app/node_modules/.bin/tsx ops/fusion/learned-shadow.ts truth --out "$RUNNER_TEMP/learned/shadow" > "$logs/truth.jsonl" || code=$?
+          finished="$(jq -cR 'fromjson? | select(.event == "truth_finished")' "$logs/truth.jsonl")"
+          echo "$finished"
+          echo "Shadow truth: $finished" >> "$GITHUB_STEP_SUMMARY"
+          missing="$(jq -rn --argjson f "${finished:-null}" '$f | if . == null then "unknown" elif .stationsMissing > 0 then "\(.stationsMissing) of \(.stations) stations, \(.stationHoursMissing) station hours" else "" end')"
+          [ -z "$missing" ] || echo "::warning::shadow truth incomplete, missing: $missing (asked for again on later days)"
+          exit "$code"
+      # Also after a collecting step that failed or was cut off: the file grows while the answers come, so what came is kept.
       - name: Store the truth file
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         timeout-minutes: 20
         env:
           RCLONE_CONFIG_LEARNED_ACCESS_KEY_ID: ${{ secrets.FUSION_LEARNED_R2_ACCESS_KEY_ID }}
