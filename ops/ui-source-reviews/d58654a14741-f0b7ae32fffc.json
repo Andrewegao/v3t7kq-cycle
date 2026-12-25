@@ -119,11 +119,10 @@
       }
     }
   },
-  "mustResolve": [
-    "The verdict of an independent reviewer on this record and on the files it names is open: it is written into the list resolved before any staging run of this pin."
-  ],
+  "mustResolve": [],
   "resolved": [
     "What merged between the pins, first parent, is listed in docs/ui-public-combined.md, one sentence for each merge.",
-    "The sentences of this record state facts read from the two commits by the preparer; they are not the verdict of the reviewer."
+    "The sentences of this record state facts read from the two commits by the preparer; they are not the verdict of the reviewer.",
+    "MERGE: the source at 24212c5c may be pinned and built for the TEST site; nothing I read can publish a wrong artifact or open a closed gate, but two checks of the plan cannot pass as written and need a decision before the run (findings 1 and 2)."
   ]
 }
