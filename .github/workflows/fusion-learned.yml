@@ -559,7 +559,25 @@ jobs:
         run: |
           state="$RUNNER_TEMP/learned/state"
           args=()
-          if [ -f "$state/verdicts/latest.json" ]; then args+=(--verdicts "$state/verdicts/latest.json"); fi
+          # Print first: the comparison's verdict on wind10 and rh is printed (here and by the weekly report) and closes
+          # nothing by itself; the tables then keep these two at pending. temp stays automatic. The stored file is only
+          # read. A file that is not {element: pending|pass|fail} stops the step: it must never pass for "all pending".
+          if [ -f "$state/verdicts/latest.json" ]; then
+            data/.venv/bin/python -I - "$state/verdicts/latest.json" "$RUNNER_TEMP/learned/verdicts-applied.json" <<'PYCODE'
+          import json, os, sys
+          from pathlib import Path
+          verdicts = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if not isinstance(verdicts, dict) or any(verdicts.get(el) not in ("pending", "pass", "fail") for el in ("temp", "rh", "wind10")):
+              sys.exit("::error::the stored verdict file is not {element: pending|pass|fail} for temp, rh and wind10; no tables")
+          applied = {el: v for el, v in verdicts.items() if el not in ("rh", "wind10")}
+          Path(sys.argv[2]).write_text(json.dumps(applied, sort_keys=True) + "\n", encoding="utf-8")
+          line = f"Comparison verdicts: {json.dumps(verdicts, sort_keys=True)}; applied to the tables: {json.dumps(applied, sort_keys=True)}"
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write(line + "\n")
+          PYCODE
+            args+=(--verdicts "$RUNNER_TEMP/learned/verdicts-applied.json")
+          fi
           data/.venv/bin/python -I data/build_fusion_learned.py tables --state "$state" --run "$RUN_DATE" \
             --out "$RUNNER_TEMP/learned/tables/$RUN_ID" --source-git-sha "$ATMOS_SHA" "${args[@]}"
       - name: Store the tables
