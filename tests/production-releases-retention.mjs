@@ -14,8 +14,12 @@ const HOUR = 3_600_000;
 const T0 = Date.parse('2026-10-21T00:00:00.000Z');
 const iso = ms => new Date(ms).toISOString();
 const base = readPolicy();
-const policy = { ...base, keepNewestReleases: 3, minimumAgeHours: 72, maximumDeletesPerRun: 30, deleteConcurrency: 3, guardReuseMs: 0 };
+// The invented stores below do not hold the releases the committed policy lists, so these cases start from an empty list,
+// and with the committed hold on every release lifted.
+const LIFTED = { status: 'lifted', reason: 'Stand-in for invented stores: nothing here is on hold.' };
+const policy = { ...base, deletionHold: LIFTED, keepReleaseIds: [], keepNewestReleases: 3, minimumAgeHours: 72, maximumDeletesPerRun: 30, deleteConcurrency: 3, guardReuseMs: 0 };
 const DATA = base.dataBucket, STAGING = base.stagingControlBucket;
+const LEDGER_SNAPSHOTS = ['cycle-43502995853', 'cycle-50536551917'];
 const now = () => T0 + 30 * 60_000;
 
 class GetObjectCommand { constructor(input) { this.input = input; } }
@@ -128,7 +132,7 @@ test('policy: reviewed defaults, floors that never shrink, and only releases/cyc
   assert.throws(() => validatePolicy({ ...base, keepNewestReleases: 1 }), /two last-good/);
   assert.throws(() => validatePolicy({ ...base, dataBucket: 'weatherx-components-production' }));
   assert.throws(() => validatePolicy({ ...base, releasePointerKey: 'catalogs/current.json' }));
-  assert.deepEqual(base.keepReleaseIds, []);
+  assert.deepEqual(base.keepReleaseIds, LEDGER_SNAPSHOTS);
   for (const keep of [undefined, 'cycle-1', ['cycle-1', 'cycle-1'], ['../x'], Array.from({ length: 65 }, (_, i) => `cycle-${i + 1}`)])
     assert.throws(() => validatePolicy({ ...base, keepReleaseIds: keep }), /keepReleaseIds/, JSON.stringify(keep));
   assert.ok(scopedRelease('releases/cycle-39493311523/'));
@@ -259,6 +263,84 @@ test('a promotion that lands while planning is picked up by one pointer re-read;
   assert.equal((await planRetention({ io, policy, now })).baselineReleaseId, next);
 });
 
+// Two old snapshots are known to hold station-ledger rows that later releases lost; others may too
+// (docs/production-releases-retention.md, "Snapshots on the list"). They leave the
+// list only by a reviewed change that says the ledger is counted and repaired. This runs the committed
+// policy with only its hold lifted, over invented listings: the list has to outlast the hold.
+test('the committed list leaves the two ledger snapshots alone once the hold is lifted, in the dry run and in the execution', async () => {
+  const unheld = { ...base, deletionHold: LIFTED };
+  const w = world(), prefix = id => `releases/${id}/`, runOf = id => Number(id.slice('cycle-'.length));
+  const neighbours = [];
+  for (const [id, hoursAgo] of [[LEDGER_SNAPSHOTS[0], 1200], [LEDGER_SNAPSHOTS[1], 300]]) {
+    assert.equal(w.release(runOf(id), hoursAgo), id);
+    neighbours.push(w.release(runOf(id) + 1000, hoursAgo - 6)); // same age, on no list
+  }
+  const recent = Array.from({ length: base.keepNewestReleases }, (_, k) => w.release(60000000000 + k * 1000, 48 - k * 6));
+  w.promote(recent.at(-1));
+  const io = await w.io();
+  const plan = await planRetention({ io, policy: unheld, now });
+  assert.deepEqual(plan.candidates.map(row => row.releaseId).sort(), neighbours.sort(), 'only the unlisted neighbours are old enough to go');
+  for (const id of LEDGER_SNAPSHOTS) {
+    assert.deepEqual(plan.report.kept.find(row => row.releaseId === id)?.reasons, ['owner-keep'], `${id}: nothing but the list keeps it`);
+    assert.ok(plan.report.protected.some(row => row.releaseId === id && row.present && row.manifestCovered), id);
+  }
+  const keysOf = id => [...w.buckets[DATA].keys()].filter(key => key.startsWith(prefix(id)));
+  const before = LEDGER_SNAPSHOTS.map(keysOf);
+  assert.ok(before.every(keys => keys.length === 6));
+  await execute(w, io, plan, { policy: unheld });
+  assert.deepEqual(LEDGER_SNAPSHOTS.map(keysOf), before, 'every object of both is still there');
+  assert.ok(neighbours.every(id => keysOf(id).length === 0), 'the execution did delete something');
+  assert.ok(!w.deletes.some(key => LEDGER_SNAPSHOTS.some(id => key.startsWith(prefix(id)))));
+});
+
+// While the station ledger is not counted and repaired, any old release may hold its only good rows.
+test('the committed hold: no release is a candidate, and an execution refuses before its first delete', async () => {
+  assert.equal(base.deletionHold.status, 'hold-all-releases');
+  const h = history();
+  for (const id of LEDGER_SNAPSHOTS) h.release(Number(id.slice('cycle-'.length)), 300);
+  h.promote(h.release(60000000000, -0.1));
+  const io = await h.io();
+  const unheld = await planRetention({ io, policy: { ...base, deletionHold: LIFTED }, now });
+  assert.ok(unheld.candidates.length > 0, 'without the hold old releases would go');
+  const plan = await planRetention({ io, policy: base, now });
+  assert.deepEqual(plan.candidates, []);
+  assert.deepEqual([plan.eligible.releases, plan.totals.objects], [0, 0]);
+  assert.deepEqual(plan.deletionHold, base.deletionHold, 'the approved digest covers the hold');
+  assert.ok(plan.report.kept.every(row => row.reasons.includes('deletion-hold') || row.reasons.includes('later')));
+  assert.deepEqual(plan.report.kept.find(row => row.releaseId === unheld.candidates[0].releaseId).reasons, ['deletion-hold']);
+  assert.equal(plan.report.held['deletion-hold'].releases, unheld.eligible.releases, 'counted as held only where no other reason applies');
+  assert.ok(planSummary(plan).includes(`HOLD on every release: ${base.deletionHold.reason}`));
+  assert.ok(!planSummary(unheld).includes('HOLD on every release'));
+  for (const approved of [plan, unheld])
+    await assert.rejects(execute(h, io, approved, { policy: base }), /every release is on hold/);
+  assert.equal(h.deletes.length, 0);
+  // Only the policy file can lift it: the workflow has no input or variable for it.
+  const workflow = readFileSync(new URL('../.github/workflows/production-releases-retention.yml', import.meta.url), 'utf8');
+  assert.deepEqual([...workflow.split('\npermissions:')[0].matchAll(/^ {6}([a-z_]+):$/gm)].map(m => m[1]), ['dry_run', 'plan_as_of', 'baseline_release_id']);
+  assert.doesNotMatch(workflow, /deletionHold|_HOLD|lifted/i);
+});
+
+test('a missing, malformed or unknown hold is refused by the dry run and the execution before any delete', async () => {
+  const h = history(), io = await h.io();
+  const plan = await planRetention({ io, policy, now });
+  assert.ok(plan.candidates.length > 0);
+  const { reason } = LIFTED;
+  for (const deletionHold of [undefined, null, false, 'lifted', [], ['lifted'], {}, { status: 'lifted' }, { reason }, { status: '', reason }, { status: null, reason },
+    { status: 'Lifted', reason }, { status: 'off', reason }, { status: ['lifted'], reason }, { status: 'constructor', reason }, { status: 'lifted', reason: '' },
+    { status: 'lifted', reason: ' '.repeat(40) }, { status: 'lifted', reason: 7 }, { status: 'lifted', reason: `${reason}\nmore` },
+    { status: 'lifted', reason: 'x'.repeat(501) }, { status: 'lifted', reason, until: '2027-01-01' }]) {
+    const bad = { ...policy, deletionHold }, name = JSON.stringify(deletionHold) ?? 'missing';
+    if (deletionHold === undefined) delete bad.deletionHold;
+    assert.throws(() => validatePolicy(bad), /deletionHold/, name);
+    await assert.rejects(planRetention({ io, policy: bad, now }), /deletionHold/, name);
+    // Approved for exactly this policy, so only the check of the field itself can refuse it.
+    const { planSha256, report, ...content } = plan;
+    const approvedPlanSha256 = sha(JSON.stringify({ ...content, deletionHold, policySha256: sha(JSON.stringify(bad)) }));
+    await assert.rejects(execute(h, io, plan, { policy: bad, approvedPlanSha256 }), /deletionHold/, name);
+    assert.equal(h.deletes.length, 0, name);
+  }
+});
+
 test('a rollback target rolled forward again is protected only by keepReleaseIds, which the plan records', async () => {
   const h = history();
   h.promote(h.ids[1], T0 - 2 * HOUR); // rolled back two hours ago
@@ -327,21 +409,28 @@ test('protected manifest coverage fails closed before any delete even when a str
   }
 });
 
-test('only absent owner-only keep ids are permitted; an absent staging pin prevents deletion', async () => {
-  for (const pinned of [false, true]) {
-    const h = history(), id = 'cycle-123';
-    const kept = { ...policy, keepReleaseIds: [id] };
-    if (pinned) h.pin(id);
-    const io = await h.io();
-    const plan = await planRetention({ io, policy: kept, now });
-    if (pinned) {
-      await assert.rejects(execute(h, io, plan, { policy: kept }), /protected release cycle-123 is absent/);
-      assert.equal(h.deletes.length, 0);
-    } else {
-      const result = await execute(h, io, plan, { policy: kept });
-      assert.ok(result.proof.protected.some(row => row.releaseId === id && row.present === false && row.unchanged));
-    }
+test('an absent keep id refuses the dry run and the execution; an absent staging pin prevents deletion', async () => {
+  const id = 'cycle-123', kept = { ...policy, keepReleaseIds: [id] };
+  for (const listed of [kept, { ...kept, deletionHold: base.deletionHold }]) {
+    const h = history(), io = await h.io();
+    await assert.rejects(planRetention({ io, policy: listed, now }), /keepReleaseIds names cycle-123 but releases\/cycle-123\/ lists no objects/);
   }
+  // Listed and whole in the dry run, gone before the execution: nothing in the approved digest says so.
+  const gone = history(), io = await gone.io();
+  gone.release(123, 300);
+  const plan = await planRetention({ io, policy: kept, now });
+  assert.ok(plan.candidates.length > 0);
+  // Gone between the execution's listing and its proof of the protected releases.
+  const late = { ...io, listRows: async (prefix, maximum) => prefix === `releases/${id}/` ? [] : io.listRows(prefix, maximum) };
+  await assert.rejects(execute(gone, late, plan, { policy: kept }), /protected release cycle-123 is absent/);
+  for (const key of [...gone.buckets[DATA].keys()].filter(key => key.startsWith(`releases/${id}/`))) gone.buckets[DATA].delete(key);
+  await assert.rejects(execute(gone, io, plan, { policy: kept }), /keepReleaseIds names cycle-123 but releases\/cycle-123\/ lists no objects/);
+  assert.equal(gone.deletes.length, 0);
+  const h = history();
+  h.pin(id);
+  const pinnedIo = await h.io();
+  await assert.rejects(execute(h, pinnedIo, await planRetention({ io: pinnedIo, policy, now })), /protected release cycle-123 is absent/);
+  assert.equal(h.deletes.length, 0);
 });
 
 test('final verification rejects damaged protected releases, malformed pointers and incomplete new promotions', async () => {
