@@ -1,13 +1,18 @@
-import test from 'node:test';
+// Every copy made here is removed when its test ends, also when the test fails. Set KEEP_TEST_TEMP=1 to keep the
+// copies for inspection.
+import test, {afterEach} from 'node:test';
 import assert from 'node:assert/strict';
-import {cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {ROOT, DECLARATION, WIND100_POLICIES, readDeclaration, checkPins, setPins, strayPins, scannedFiles, pinAgreement} from '../tools/atmos-source-pin.mjs';
 
 const declaration = readDeclaration();
+const copies = [];
+afterEach(() => { for (const root of copies.splice(0)) if (process.env.KEEP_TEST_TEMP !== '1') rmSync(root, {recursive: true, force: true}); });
 function copy() {
   const root = mkdtempSync(join(tmpdir(), 'atmos-pin-'));
+  copies.push(root);
   for (const path of [DECLARATION, ...scannedFiles()]) {
     mkdirSync(dirname(join(root, path)), {recursive: true});cpSync(join(ROOT, path), join(root, path));
   }

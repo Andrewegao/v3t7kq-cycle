@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {mkdtempSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,realpathSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {ACCOUNT} from '../tools/shared-data.mjs';
@@ -20,9 +20,9 @@ test('manual hosted main and exact protected seven-catalog approval are mandator
   assert.deepEqual(request(env()),CATALOGS);assert.deepEqual(gate(env()).catalogs,CATALOGS);
   for(const mutate of [e=>e.GITHUB_EVENT_NAME='push',e=>e.GITHUB_REF='refs/heads/other',e=>e.GITHUB_JOB='other',e=>e.STAGING_DATA_ISOLATION_APPROVED='false',e=>e.STAGING_MODEL_SELECTION_ENABLED='false',e=>e.STAGING_R2_ACCOUNT_ID='wrong',e=>e.STAGING_MODEL_APPROVED_SOURCE_SHA='x',e=>{const a=JSON.parse(e.STAGING_MODEL_SELECTION_APPROVED_CATALOGS_JSON);a.icon='stage-icon-1-1';e.STAGING_MODEL_SELECTION_APPROVED_CATALOGS_JSON=JSON.stringify(a);},e=>delete e.ICON_CATALOG_ID]){const bad=env();mutate(bad);assert.throws(()=>gate(bad));}
 });
-test('seven exact immutable entries assemble into one sorted content-addressed public bundle',async()=>{
+test('seven exact immutable entries assemble into one sorted content-addressed public bundle',async t=>{
   const f=fixture(),result=await assemble(f.ctx,{io:f.io,now:NOW});assert.equal(result.entries.length,7);assert.deepEqual(result.entries.map(x=>x.model),[...MODELS].sort());assert.equal(digest(result.body),result.sha256);validateSelection(result.body,result.sha256,NOW);
-  const temp=realpathSync(mkdtempSync(resolve(tmpdir(),'wx-selection-output-'))),output=resolve(temp,'github-output');writeFileSync(output,'');const path=writeSelection(temp,result,output);
+  const temp=realpathSync(mkdtempSync(resolve(tmpdir(),'wx-selection-output-'))),output=resolve(temp,'github-output');t.after(()=>rmSync(temp,{recursive:true,force:true}));writeFileSync(output,'');const path=writeSelection(temp,result,output);
   assert.equal(path,resolve(temp,'weatherx-staging-model-selection',result.sha256+'.json'));assert.deepEqual(readFileSync(path),result.body);assert.equal(readFileSync(output,'utf8'),`selection_sha256=${result.sha256}\nselection_path=${path}\n`);
 });
 test('missing, duplicate, wrong source/validator/run/catalog and stale entries fail closed',async()=>{

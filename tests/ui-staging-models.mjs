@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,realpathSync,readFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,realpathSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -148,8 +148,11 @@ function entry(model,n){
     manifestPath:`/data/_catalog/${catalogId}/${model}/runs/${INIT}/manifest.json`,browserQualified:false,fusionEligible:false,productionPublishable:false,weatherxFusionIssued:false};
 }
 export function selection(models=MODELS){return Buffer.from(JSON.stringify({schemaVersion:1,kind:'weatherx-staging-model-selection',targetOrigin:'https://staging.weatherx.org',entries:models.map((m,i)=>entry(m,i))})+'\n');}
+// Scratch folders are removed when the tests end, also after a failure.
+const scratch=[];after(()=>{for(const dir of scratch.splice(0))rmSync(dir,{recursive:true,force:true});});
+const temp=prefix=>{const dir=mkdtempSync(resolve(tmpdir(),prefix));scratch.push(dir);return dir;};
 function candidateFixture(profile=BASELINE_PROFILE,bundle){
-  const root=mkdtempSync(resolve(tmpdir(),'wx-stage-profile-')),content={'index.html':'x','_worker.js':'x','_routes.json':'{"version":1,"include":["/api/*"],"exclude":[]}',...(bundle?{'assets/staging-model-selection.json':bundle}:{})};
+  const root=temp('wx-stage-profile-'),content={'index.html':'x','_worker.js':'x','_routes.json':'{"version":1,"include":["/api/*"],"exclude":[]}',...(bundle?{'assets/staging-model-selection.json':bundle}:{})};
   const crypto=[];for(const path of Object.keys(content).sort()){const bytes=Buffer.from(content[path]);crypto.push([path,bytes]);mkdirSync(resolve(root,path,'..'),{recursive:true});writeFileSync(resolve(root,path),bytes);}
   const d=(h=>{for(const [path,bytes] of crypto)h.update(path).update('\0').update(String(bytes.length)).update('\0').update(bytes).update('\0');return h.digest('hex');})(createHash('sha256'));
   const receipt={schemaVersion:1,gitSha:SHA,workflowRunId:'123',releaseId:`git-${SHA.slice(0,12)}-run-123`,shellSha256:d,indexSha256:hash('x'),shellFileCount:crypto.length,shellBytes:crypto.reduce((n,[,b])=>n+b.length,0)};
@@ -189,7 +192,7 @@ test('selection preflight rejects a cycle with less than the reserved pipeline l
   assert.throws(()=>cycleTime('2026090100',NOW),/stale\/future model selection/);
 });
 test('cycle-owned content-addressed source refuses symlinks and mismatched file identity',()=>{
-  const root=realpathSync(mkdtempSync(resolve(tmpdir(),'wx-stage-selection-'))),folder=resolve(root,'staging-selections'),body=selection(['icon']),sha=digest(body);mkdirSync(folder);writeFileSync(resolve(folder,sha+'.json'),body);
+  const root=realpathSync(temp('wx-stage-selection-')),folder=resolve(root,'staging-selections'),body=selection(['icon']),sha=digest(body);mkdirSync(folder);writeFileSync(resolve(folder,sha+'.json'),body);
   assert.deepEqual(readSelection(root,profileFor(sha),NOW).bundle.entries.map(e=>e.model),['icon']);assert.equal(readSelection(root,BASELINE_PROFILE,NOW),null);
   const p=profileFor('0'.repeat(64));assert.throws(()=>readSelection(root,p,NOW));
 });

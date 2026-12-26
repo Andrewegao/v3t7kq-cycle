@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { runProfileCompatibilityPreflight } from '../tools/ui-release-profile-preflight.mjs';
 import { POLICY_FILES } from '../tools/ui-release.mjs';
 import { ACCOUNT_CORE_REQUEST } from '../tools/ui-staging-models.mjs';
@@ -14,8 +14,12 @@ const ENV={MODEL_SELECTION_SHA256:ACCOUNT_CORE_REQUEST,GITHUB_SHA:'b'.repeat(40)
   STAGING_WIND100_UI_DYNAMIC:'true',CLOUDFLARE_API_TOKEN:'must-not-reach-profile-check',
   UI_BUILD_PRIVATE_KEY:'must-not-reach-profile-check',ATMOS_READONLY_KEY:'must-not-reach-profile-check'};
 
+// Scratch folders are removed when this file's tests end, also after a failure.
+const scratch=[];after(()=>{for(const dir of scratch.splice(0))rmSync(dir,{recursive:true,force:true});});
+const temp=prefix=>{const dir=mkdtempSync(resolve(tmpdir(),prefix));scratch.push(dir);return dir;};
+
 function controller(script) {
-  const root=mkdtempSync(resolve(tmpdir(),'wx-ui-profile-controller-'));
+  const root=temp('wx-ui-profile-controller-');
   mkdirSync(resolve(root,'ops/release'),{recursive:true});
   writeFileSync(resolve(root,'ops/release/build-release-receipt.mjs'),script);
   return root;
@@ -37,14 +41,14 @@ else writeFileSync(output,JSON.stringify({buildProfile:{product:'lab',platformAc
 `;
 
 test('profile preflight rejects an old controller before build work and removes its fixture',()=>{
-  const runnerTemp=mkdtempSync(resolve(tmpdir(),'wx-ui-profile-runner-'));
+  const runnerTemp=temp('wx-ui-profile-runner-');
   assert.throws(()=>runProfileCompatibilityPreflight({controllerRoot:controller(OLD),runnerTemp,env:ENV}),/Command failed/);
   assert.deepEqual(readdirSync(runnerTemp),[]);
 });
 
 test('profile preflight creates, verifies, and validates the recurring dynamic receipt with no credentials',()=>{
   assert.ok(POLICY_FILES.includes('tools/ui-release-profile-preflight.mjs'));
-  const runnerTemp=mkdtempSync(resolve(tmpdir(),'wx-ui-profile-runner-'));
+  const runnerTemp=temp('wx-ui-profile-runner-');
   const result=runProfileCompatibilityPreflight({controllerRoot:controller(CURRENT),runnerTemp,env:ENV});
   assert.deepEqual(result,{profile:'release-roster-core-account-v1',wind100:{...PIN,dynamic:true}});
   assert.deepEqual(readdirSync(runnerTemp),[]);

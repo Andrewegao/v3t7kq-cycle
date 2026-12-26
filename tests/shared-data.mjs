@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
+import test, { after } from 'node:test';
+import { mkdtempSync as makeTemp, mkdirSync, rmSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { ACCOUNT, MODELS, POINT_MODELS, REQUIRED_POINT_MODELS, hash, gate, safePath, selection, validateRelease, validateCatalog, validateComponent, pointModelSet,
@@ -9,6 +9,10 @@ import { ACCOUNT, MODELS, POINT_MODELS, REQUIRED_POINT_MODELS, hash, gate, safeP
 const now = Date.parse('2026-08-31T15:00:00Z'), time = new Date(now).toISOString();
 const encoded = x => Buffer.from(JSON.stringify(x) + '\n');
 const copy = x => structuredClone(x);
+// Scratch folders are removed when the tests end (also in a file that imports fixture()), also after a failure.
+const tempDirs = [];
+after(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const mkdtempSync = prefix => { const dir = makeTemp(prefix); tempDirs.push(dir); return dir; };
 const scratch = () => resolve(mkdtempSync(resolve(tmpdir(), 'wx-shared-data-test-')), 'snapshot');
 export function fixture() {
   const store = new Map(), writes = [], reads = [];

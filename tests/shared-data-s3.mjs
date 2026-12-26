@@ -1,7 +1,7 @@
 // Synthetic loopback S3 integration, not a weather bake or a Cloudflare permission audit.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,8 @@ import { createTransport, prepare, hash } from '../tools/shared-data.mjs';
 assert.ok(process.env.SHARED_DATA_VALIDATOR_MODULE, 'supply the reviewed controller validator path');
 const { validatePointSeriesDescriptor } = await import(pathToFileURL(resolve(process.env.SHARED_DATA_VALIDATOR_MODULE)));
 const temp=mkdtempSync(resolve(tmpdir(),'wx-shared-s3-')), children=[];
+// The scratch folder is removed when this script exits, also after a failure.
+process.once('exit',()=>rmSync(temp,{recursive:true,force:true,maxRetries:5}));
 async function server(root, readOnly) {
   mkdirSync(root);
   const child=spawn('rclone',['serve','s3',root,'--addr','127.0.0.1:0','--auth-key','fixture-id,fixture-secret',

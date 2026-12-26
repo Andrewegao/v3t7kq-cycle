@@ -88,8 +88,8 @@ test('staging Wind100 pin comes only from protected profile outputs and producti
   assert.match(source,/assert\.deepEqual\(c\.qualification\?\.wind100,wind100\?\?undefined/);
   assert.doesNotMatch(prod,/STAGING_WIND100_UI_|VITE_STAGING_WIND100/);
 });
-test('guard upload adapter preserves args and disables rebundling without invoking a real CLI',()=>{
-  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-adapter-test-'));
+test('guard upload adapter preserves args and disables rebundling without invoking a real CLI',t=>{
+  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-adapter-test-'));t.after(()=>rmSync(temp,{recursive:true,force:true}));
   const bin=resolve(temp,'fake-cli');writeFileSync(bin,'#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n',{mode:0o700});
   const script=new URL('../tools/ui-npx.sh',import.meta.url).pathname;
   const args=['wrangler','pages','deploy','/isolated/dist','--project-name','weatherx-platform-staging','--branch','main','--commit-dirty=true'];
@@ -97,8 +97,8 @@ test('guard upload adapter preserves args and disables rebundling without invoki
   assert.deepEqual(JSON.parse(result),[...args.slice(1),'--no-bundle','--upload-source-maps=false']);
   assert.notEqual(spawnSync('bash',[script,'wrangler','deploy'],{env:{...process.env,UI_WRANGLER_BIN:bin}}).status,0);
 });
-test('Pages Functions build installs executable JavaScript and rejects upload envelopes or extra modules',()=>{
-  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-worker-build-'));
+test('Pages Functions build installs executable JavaScript and rejects upload envelopes or extra modules',t=>{
+  const temp=mkdtempSync(resolve(tmpdir(),'wx-ui-worker-build-'));t.after(()=>rmSync(temp,{recursive:true,force:true}));
   const workerOut=resolve(temp,'worker'),dist=resolve(temp,'dist');mkdirSync(workerOut);mkdirSync(dist);
   writeFileSync(resolve(workerOut,'index.js'),'export default { fetch(){ return new Response("ok") } };\n');
   installPagesWorker(workerOut,dist);

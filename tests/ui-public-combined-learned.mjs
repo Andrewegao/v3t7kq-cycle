@@ -75,12 +75,12 @@ const select=(resolver,account=PRODUCTION_ACCOUNT_APPROVAL,options=approvals)=>
 // Pinning the host is one line. pinnedTools writes `pin` into that line of a copy of the release tools, whatever
 // the line holds now, and loads the copy. With `files` only those are copied.
 const PIN_LINE=/^export const FUSION_LEARNED_LIVE_HOST = .*;$/gm;
-const copies=new Map();
-after(()=>{for(const {copy} of copies.values())rmSync(copy,{recursive:true,force:true});});
+const copies=new Map(),copyRoots=[];
+after(()=>{for(const copy of copyRoots)rmSync(copy,{recursive:true,force:true});});
 function pinnedTools(pin,files=null,label=''){
   const key=JSON.stringify([pin,files,label]);
   if(copies.has(key))return copies.get(key);
-  const copy=mkdtempSync(resolve(tmpdir(),'wx-ui-learned-pin-')),tools=resolve(copy,'tools');
+  const copy=mkdtempSync(resolve(tmpdir(),'wx-ui-learned-pin-')),tools=resolve(copy,'tools');copyRoots.push(copy);
   mkdirSync(tools);
   for(const name of files??readdirSync(new URL('tools/',root)))
     if(statSync(new URL(`tools/${name}`,root)).isFile())copyFileSync(new URL(`tools/${name}`,root),resolve(tools,name));

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -81,9 +81,11 @@ describe('declared trigger limit', () => {
   it('refuses a declaration with more triggers than the account fires', async () => {
     const config = JSON.parse(await readFile(reviewed, 'utf8'));
     config.triggers.crons = [...config.triggers.crons, '17 */6 * * *'];
-    const path = join(await mkdtemp(join(tmpdir(), 'scheduler-crons-')), 'wrangler.jsonc');
-    await writeFile(path, JSON.stringify(config));
-    await expect(loadSchedulerConfig(pathToFileURL(path))).rejects.toThrow('fires at most 5 (Workers Free)');
+    const directory = await mkdtemp(join(tmpdir(), 'scheduler-crons-')), path = join(directory, 'wrangler.jsonc');
+    try {
+      await writeFile(path, JSON.stringify(config));
+      await expect(loadSchedulerConfig(pathToFileURL(path))).rejects.toThrow('fires at most 5 (Workers Free)');
+    } finally { await rm(directory, { recursive: true, force: true }); }
   });
 });
 
