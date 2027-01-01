@@ -1,0 +1,54 @@
+name: Synthetic staging storage recovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'Andrewegao/v3t7kq-cycle' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.sample.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22 }
+      - run: npm ci --prefix staging-controller --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/staging-recovery-check.mjs
+      - name: Compare immutable objects under a new staging diagnostic prefix
+        id: sample
+        env:
+          STAGING_ACCESS: ${{ secrets.R2_ACCESS_KEY_ID }}
+          STAGING_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node tools/staging-recovery-check.mjs compare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/synthetic-only.json
+          if-no-files-found: error
+          retention-days: 1
+  restore:
+    needs: compare
+    if: github.repository == 'Andrewegao/v3t7kq-cycle' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22 }
+      - run: npm ci --prefix staging-controller --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: synthetic-recovery-${{ github.run_id }}
+          path: ${{ runner.temp }}/restore
+      - name: Restore the synthetic archive on a fresh runner into a separate prefix
+        env:
+          STAGING_ACCESS: ${{ secrets.R2_ACCESS_KEY_ID }}
+          STAGING_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_ARCHIVE: ${{ needs.compare.outputs.digest }}
+        run: node tools/staging-recovery-check.mjs restore
