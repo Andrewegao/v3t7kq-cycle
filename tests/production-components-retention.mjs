@@ -571,3 +571,60 @@ test('a shared guard (guardReuseMs > 0) reads the pointer far less than once per
   assert.ok(h.io.deletes.length < plan.totals.objects, 'stopped early');
   assert.ok(reads - 2 < h.io.deletes.length, `guard reads during execution (${reads}) are shared, not one per delete (${h.io.deletes.length})`);
 });
+
+function addRetainedRoute(w, root, target, {broken = false, modified = T0 - 210 * HOUR} = {}) {
+  const body = JSON.stringify({schemaVersion: 1, kind: 'weatherx-map-object-references-v1', sourceRoots: [
+    {rootPrefix: target, manifestKey: `${target}component.json`, manifestSha256: sha('synthetic predecessor identity')}]})+'\n';
+  if (!broken) w.put(COMPONENTS, `${root}.weatherx-object-references-v1.json`, body, modified);
+  w.put(COMPONENTS, `${root}component.json`, JSON.stringify({schemaVersion: 2, componentId: 'gfs', artifactId: root.split('/')[2],
+    rootPrefix: root, objectCount: 1, quality: {status: 'passed'}, objectLayout: {schemaVersion: 1, kind: 'references-v1',
+      manifestKey: `${root}.weatherx-object-references-v1.json`, manifestSha256: sha(body)}})+'\n', modified);
+}
+function routingWorld() {
+  const w=world();w.promote([w.component('ecmwf',0)],T0-170*HOUR);w.promote([w.component('ecmwf',0,{suffix:1799000000})],T0);
+  const predecessor=w.component('gfs',220).rootPrefix;rebake(w,'gfs',220);
+  return {...w, predecessor};
+}
+
+test('retained routed predecessor: an old noncanonical root protects its canonical source',async()=>{
+  const w=routingWorld(),canary='components/gfs/canary-archive/';addRetainedRoute(w,canary,w.predecessor);
+  const p={...policy,maximumDeletesPerRun:1000};const plan=await planRetention({io:w.io,policy:p,now});
+  assert.ok(!plan.candidates.some(row=>row.prefix===canary),'noncanonical root is retained');
+  assert.ok(!plan.candidates.some(row=>row.prefix===w.predecessor),'retaining the route requires retaining its canonical predecessor');
+  await executeRetention({io:w.io,policy:p,now,deleteForPrefix:w.io.deleteForPrefix,baselineCatalogId:plan.baseline.catalogId,approvedPlanSha256:plan.planSha256});
+  assert(w.buckets[COMPONENTS].has(`${w.predecessor}f0.png`),'retained route still resolves after cleanup');
+});
+
+test('retained routed predecessor: unreadable old noncanonical routing holds the component conservatively',async()=>{
+  const w=routingWorld();addRetainedRoute(w,'components/gfs/canary-broken/',w.predecessor,{broken:true});
+  const plan=await planRetention({io:w.io,policy:{...policy,maximumDeletesPerRun:1000},now});
+  assert.ok(!plan.candidates.some(row=>row.componentId==='gfs'),'unknown dependencies of a retained root cannot be deleted');
+  assert(plan.report.history.componentsHeldWhole.includes('gfs'));
+});
+
+test('retained routed predecessor: a canonical historical route follows a noncanonical intermediate transitively',async()=>{
+  const w=routingWorld(),middle='components/gfs/canary-middle/';addRetainedRoute(w,middle,w.predecessor);
+  const historical=rootFor('gfs',210);addRetainedRoute(w,historical,middle);
+  const plan=await planRetention({io:w.io,policy:{...policy,maximumDeletesPerRun:1000},now});
+  assert.ok(!plan.candidates.some(row=>row.prefix===w.predecessor),'transitive retained predecessor survives');
+});
+
+test('retained routed predecessor: tampered routing holds the component and never reads payloads',async()=>{
+  const w=routingWorld(),root='components/gfs/canary-tampered/';addRetainedRoute(w,root,w.predecessor);
+  w.put(COMPONENTS,`${root}.weatherx-object-references-v1.json`,'synthetic tampered controls',T0-210*HOUR);
+  const reads=[],get=w.io.get;w.io.get=async(bucket,key,maximum)=>{reads.push([bucket,key]);return get(bucket,key,maximum);};
+  const plan=await planRetention({io:w.io,policy:{...policy,maximumDeletesPerRun:1000},now});
+  assert.ok(!plan.candidates.some(row=>row.componentId==='gfs'));
+  assert(reads.some(([,key])=>key===`${root}component.json`));
+  assert(reads.some(([,key])=>key===`${root}.weatherx-object-references-v1.json`));
+  assert(reads.filter(([bucket])=>bucket===COMPONENTS).every(([,key])=>key.endsWith('component.json')||key.endsWith('.weatherx-object-references-v1.json')));
+});
+
+test('retained routed predecessor: a plain noncanonical root never replaces canonical history or stops unrelated eligible cleanup',async()=>{
+  const w=routingWorld(),root='components/gfs/explicit-legacy-artifact/';
+  w.put(COMPONENTS,`${root}f0.png`,'synthetic complete plain file',T0-200*HOUR);
+  w.put(COMPONENTS,`${root}component.json`,JSON.stringify({schemaVersion:1,componentId:'gfs',artifactId:'explicit-legacy-artifact',rootPrefix:root,objectCount:1,quality:{status:'passed'}}),T0-200*HOUR);
+  const plan=await planRetention({io:w.io,policy:{...policy,maximumDeletesPerRun:1000},now});
+  assert(plan.candidates.some(row=>row.prefix===w.predecessor),'an unrelated ordinary duplicate remains eligible');
+  assert(!plan.candidates.some(row=>row.prefix===root||row.historyCopy===root),'out-of-scope roots never become deletion targets or kept copies');
+});

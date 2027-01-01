@@ -119,7 +119,7 @@ jobs:
       - name: Staged UI artifact, manual promotion and privacy contracts
         run: node --test tests/ui-*.mjs
       - name: Cloud-only staging data isolation and public-mode contracts
-        run: node --test tests/staging-data.mjs tests/shared-data.mjs
+        run: node --test tests/staging-data.mjs tests/shared-data.mjs tests/routed-component-copy.mjs
       - name: Staging activation transport and fail-closed recovery contracts
         run: |
           npm ci --ignore-scripts --prefix staging-controller

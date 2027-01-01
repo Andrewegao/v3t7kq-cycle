@@ -2,7 +2,7 @@
 // deployment is embedded here. The trusted hosted adapter must enforce every CAS
 // option below and stream hashObject() rather than trusting R2 ETags as digests.
 import assert from 'node:assert/strict';
-import { gate as sharedGate, hash, identifier, pointModelSet, safePath, validateRelease, validateCatalog, validateComponent } from './shared-data.mjs';
+import { gate as sharedGate, hash, identifier, pointModelSet, safePath, validateRelease, validateCatalog, validateComponent, admitRoutedComponent } from './shared-data.mjs';
 
 export const STAGING_DATA_BUCKET = 'weatherx-data-staging';
 export const STAGING_COMPONENT_BUCKET = 'weatherx-components-staging';
@@ -69,8 +69,9 @@ function object(value, required = true) {
   return { ...value, body: Buffer.from(value.body), customMetadata: value.customMetadata ?? {}, httpMetadata: value.httpMetadata ?? {} };
 }
 function parse(value) { return JSON.parse(value.body); }
-async function get(io, key, required = true, bucket = STAGING_DATA_BUCKET) {
-  safePath(key); return object(await io.get(bucket, key, { maxBytes: CONTROL_LIMIT }), required);
+async function get(io, key, required = true, bucket = STAGING_DATA_BUCKET, maxBytes = CONTROL_LIMIT) {
+  safePath(key); const value = object(await io.get(bucket, key, { maxBytes }), required);
+  if (value) assert.ok(value.body.length <= maxBytes, 'control read budget exceeded'); return value;
 }
 async function put(io, key, body, options) {
   safePath(key);
@@ -166,7 +167,7 @@ async function readInventory(io, bucket, prefix) {
   return actual.sort(order);
 }
 
-export async function inspectPrepared(ctx, io, { validatePoints, now = Date.now, report = () => {} }) {
+export async function inspectPrepared(ctx, io, { validatePoints, now = Date.now, report = () => {}, allowMapReferences = false }) {
   context(ctx); assert.equal(typeof validatePoints, 'function', 'real point validator required');
   const check = (stage, action) => checked(`candidate:${stage}`, action, report);
   const prefix = `staging-candidates/${ctx.candidateId}/`;
@@ -180,14 +181,29 @@ export async function inspectPrepared(ctx, io, { validatePoints, now = Date.now,
   const release = parse(releaseObject), manifest = parse(manifestObject), catalogPointer = parse(catalogPointerObject);
   let bytes = await check('release-validation', () => validateRelease(release, manifest, ctx.selection, now()));
   await check('point-validation', () => validatePoints(manifest)); // Must use the pinned deployed consumer's actual v2 validator.
-  const catalog = await check('catalog-validation', () => validateCatalog(catalogPointer, catalogObject.body, ctx.selection, now()));
+  const catalog = await check('catalog-validation', () => validateCatalog(catalogPointer, catalogObject.body, ctx.selection, now(), { allowMapReferences }));
   // Check the smaller component trees first. This preserves every byte gate but
   // makes a component-specific failure observable without first rereading the
   // much larger whole release.
   for (const c of Object.values(catalog.components)) {
     const name = identifier(c.componentId);
-    const metadata = await check(`component:${name}:metadata`, () => get(io, c.manifestKey, true, STAGING_COMPONENT_BUCKET));
+    const metadata = await check(`component:${name}:metadata`, () => get(io, c.manifestKey, true, STAGING_COMPONENT_BUCKET, c.schemaVersion === 2 ? 256 * 1024 : CONTROL_LIMIT));
     await check(`component:${name}:validation`, () => validateComponent(c, metadata.body));
+    if (c.schemaVersion === 2) {
+      const routing = await check(`component:${name}:routing`, () => get(io, c.objectLayout.manifestKey, true, STAGING_COMPONENT_BUCKET, 4 * 1024 ** 2));
+      const admitted = await check(`component:${name}:routing-validation`, () => admitRoutedComponent(c, metadata.body, routing.body));
+      await check(`component:${name}:routed-readback`, async () => {
+        // Every logical member, including reused objects outside the new root, must
+        // independently verify in staging. Prefix lists are not a proof of routing.
+        for (const item of admitted.objects) {
+          const read = await io.hashObject(STAGING_COMPONENT_BUCKET, item.objectKey, { maxBytes: item.size });
+          assert.equal(read.bytes, item.size); assert.equal(read.sha256, item.sha256, 'routed staging object mismatch');
+        }
+        assert.equal(hash((await get(io, c.manifestKey, true, STAGING_COMPONENT_BUCKET, 256 * 1024)).body), c.manifestSha256);
+        assert.equal(hash((await get(io, c.objectLayout.manifestKey, true, STAGING_COMPONENT_BUCKET, 4 * 1024 ** 2)).body), c.objectLayout.manifestSha256);
+      });
+      bytes += admitted.bytes; assert.ok(bytes <= MAX_BYTES, 'combined byte budget exceeded'); continue;
+    }
     const all = await check(`component:${name}:inventory`, () => readInventory(io, STAGING_COMPONENT_BUCKET, c.rootPrefix));
     const values = all.filter(x => x.path !== 'component.json').sort(componentInventoryOrder);
     await check(`component:${name}:manifest-entry`, () => {
@@ -209,7 +225,7 @@ export async function inspectPrepared(ctx, io, { validatePoints, now = Date.now,
     components: Object.values(catalog.components).map(c => ({ model: c.componentId, artifactId: c.artifactId, manifestSha256: c.manifestSha256 })) }));
   // Recheck freshness after the full streaming readback, not merely at its start.
   await check('freshness-recheck', () => {
-    validateRelease(release, manifest, ctx.selection, now()); validateCatalog(catalogPointer, catalogObject.body, ctx.selection, now());
+    validateRelease(release, manifest, ctx.selection, now()); validateCatalog(catalogPointer, catalogObject.body, ctx.selection, now(), { allowMapReferences });
   });
   return { release, manifest, catalogPointer, catalog, releaseObject, catalogObject, catalogPointerObject };
 }

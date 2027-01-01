@@ -29,7 +29,11 @@ A root is never a candidate when any of these holds:
 2. **A kept component routes objects to it.** For each kept model component the planner reads
    `component.json` (checked against the catalog hash). A `references-v1` layout adds every
    `sourceRoots` entry of its routing manifest. `packed-v1` and `direct-auth-v1` stay within their
-   own root. Any other layout fails the plan.
+   own root. The dependency walk also includes retained noncanonical roots under policy model
+   prefixes and follows routed predecessors transitively. An unreadable or unknown layout on
+   such a retained root conservatively holds every root of that model component. Noncanonical
+   roots can never become history copies or deletion candidates. Other unknown layouts on
+   catalog-referenced roots still fail the plan.
 3. **The staging shared-read pin references it.** If `weatherx-data-staging/shared-read/pin.json`
    names a production catalog, that catalog's roots are kept, whether or not the pin has expired.
 4. **It is recent.** A root with any object newer than the window start is kept. This covers

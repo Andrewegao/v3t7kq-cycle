@@ -141,9 +141,13 @@ async function inspectRoot(io, policy, row) {
   } catch { return none; }
 }
 export async function historyCopies(roots, policy, io, protectedRoots = new Set()) {
-  const scoped = roots.filter(row => row.prefix && scopedRoot(policy, row.prefix));
+  // Noncanonical roots are retained too: their dependencies must not become deletion candidates.
+  // Inspection stays within policy model prefixes; only canonical roots can be history copies.
+  const ids = scopeIds(policy);
+  const inspectable = roots.filter(row => row.prefix && ids.has(row.componentId));
+  const scoped = inspectable.filter(row => scopedRoot(policy, row.prefix));
   const limit = pool(8), inspected = new Map();
-  await Promise.all(scoped.map(row => limit(async () => inspected.set(row.prefix, await inspectRoot(io, policy, row)))));
+  await Promise.all(inspectable.map(row => limit(async () => inspected.set(row.prefix, await inspectRoot(io, policy, row)))));
   const best = new Map(), runs = new Map();
   for (const row of scoped) {
     const run = runKeyOf(row.prefix);
@@ -155,7 +159,8 @@ export async function historyCopies(roots, policy, io, protectedRoots = new Set(
   }
   const copies = new Map([...best].map(([run, row]) => [run, row.prefix]));
   const heldRuns = new Set([...runs.keys()].filter(run => !copies.has(run)));
-  const held = [...copies.values(), ...[...heldRuns].flatMap(run => runs.get(run).map(row => row.prefix)), ...protectedRoots];
+  const noncanonical = inspectable.filter(row => !scopedRoot(policy, row.prefix)).map(row => row.prefix);
+  const held = [...copies.values(), ...[...heldRuns].flatMap(run => runs.get(run).map(row => row.prefix)), ...protectedRoots, ...noncanonical];
   // Transitive closure over routed sources of every held root.
   const sources = new Set(), heldComponents = new Set(), queue = [...held], seen = new Set(queue);
   while (queue.length) {
