@@ -399,9 +399,11 @@ const catalogGate = (t, cron, body, title = catalogEnv(cron).title) =>
 
 test('catalog-bake HRRR fallback stands aside while the Worker dispatches it and runs once it falls silent', t => {
   // As recorded: HRRR 39196437545 dispatched 03:48:39Z is still in progress.
-  const live = catalogGate(t, HRRR_CRON, recorded(LIVE));
+  const replay = recorded(LIVE);
+  const live = catalogGate(t, HRRR_CRON, replay);
   assert.equal(live.output, 'run=false\n');
-  assert.match(live.summary, /stood aside: dispatched run 39196437545 \(in_progress - 2026-/);
+  const expected = replay.workflow_runs.find(run => String(run.id) === '39196437545').created_at;
+  assert.ok(live.summary.includes(`stood aside: dispatched run 39196437545 (in_progress - ${expected})`), live.summary);
   assert.deepEqual(live.args.slice(0, 4), ['api', '--method', 'GET', 'repos/Andrewegao/v3t7kq-cycle/actions/workflows/catalog-bake.yml/runs']);
   const since = live.args.find(arg => arg.startsWith('created=>='));
   assert.ok(Math.abs(Date.parse(since.slice(10)) - (Date.now() - 30 * 60_000)) < 120_000, since);
@@ -418,9 +420,11 @@ test('catalog-bake HRRR fallback stands aside while the Worker dispatches it and
 
 test('catalog-bake slow fallback stands aside while the Worker dispatches it and runs once it falls silent', t => {
   // As recorded: slow 39193179095 dispatched 03:07:35Z is still in progress (02:07:35Z failed).
-  const live = catalogGate(t, SLOW_CRON, recorded(LIVE));
+  const replay = recorded(LIVE);
+  const live = catalogGate(t, SLOW_CRON, replay);
   assert.equal(live.output, 'run=false\n');
-  assert.match(live.summary, /stood aside: dispatched run 39193179095 \(in_progress - 2026-/);
+  const expected = replay.workflow_runs.find(run => String(run.id) === '39193179095').created_at;
+  assert.ok(live.summary.includes(`stood aside: dispatched run 39193179095 (in_progress - ${expected})`), live.summary);
   const since = live.args.find(arg => arg.startsWith('created=>='));
   assert.ok(Math.abs(Date.parse(since.slice(10)) - (Date.now() - 90 * 60_000)) < 120_000, since);
   assert.equal(catalogGate(t, SLOW_CRON, recorded(LIVE, 45)).output, 'run=false\n');
