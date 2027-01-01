@@ -43,7 +43,7 @@ export const PUBLISHER_STAND_ASIDE_MODELS = Object.freeze(['ecmwf']);
 // core_model_artifact.py install-component, fetch_upperair.py, build_native_wind_bundles.py,
 // data/optional_variables.json) was reviewed for this check. Any other checkout HEAD turns the check
 // off (the publisher runs as before) until this constant is re-reviewed.
-export const REVIEWED_ATMOS_SHA = '147f9e223f0c3f641f805968a19f3ed5d914a3ba';
+export const REVIEWED_ATMOS_SHA = 'a84ed6c4d614a00e03f522ca9dfe199c3e77c812';
 // Optional layers the pinned bake can add to an ECMWF run (data/optional_variables.json at the
 // reviewed commit). A served run missing any of them could gain it from a same-run bake.
 export const REQUIRED_OPTIONAL = Object.freeze({

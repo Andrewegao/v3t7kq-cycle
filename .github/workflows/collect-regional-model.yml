@@ -36,13 +36,13 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: weatherx-hq/atmos
-          ref: 147f9e223f0c3f641f805968a19f3ed5d914a3ba
+          ref: a84ed6c4d614a00e03f522ca9dfe199c3e77c812
           ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
           fetch-depth: 32
           persist-credentials: false
       - name: Verify approved immutable regional collector before running source
         run: |
-          test "$(git rev-parse HEAD)" = "147f9e223f0c3f641f805968a19f3ed5d914a3ba"
+          test "$(git rev-parse HEAD)" = "a84ed6c4d614a00e03f522ca9dfe199c3e77c812"
           git diff --exit-code HEAD
       - name: checkout this reviewed recovery controller
         if: ${{ inputs.recovery_run_id != '' }}

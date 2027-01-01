@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "atmosSha": "147f9e223f0c3f641f805968a19f3ed5d914a3ba",
-  "atmosSubject": "WeatherX producer 147f9e223f based on d6aa6a6f07 with the GFS and Road freshness corrections.",
+  "atmosSha": "a84ed6c4d614a00e03f522ca9dfe199c3e77c812",
+  "atmosSubject": "WeatherX producer a84ed6c4d6 based on d6aa6a6f07 with the GFS and Road freshness corrections.",
   "approvalVariables": {
     "production/CURRENT_RUN_COMPONENT_PUBLISH_ATMOS_SHA": "atmosSha",
     "production/CURRENT_RUN_CATALOG_BAKE_ATMOS_SHA": "atmosSha"
@@ -118,7 +118,7 @@
         ".github/workflows/ui-staging.yml",
         "tools/ui-candidate.mjs"
       ],
-      "147f9e223f0c3f641f805968a19f3ed5d914a3ba": [
+      "a84ed6c4d614a00e03f522ca9dfe199c3e77c812": [
         "tools/component-bake-stand-aside.mjs",
         "tools/current-run-publisher-stand-aside.mjs"
       ],

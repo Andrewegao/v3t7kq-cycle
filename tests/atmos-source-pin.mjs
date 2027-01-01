@@ -16,7 +16,7 @@ function copy() {
 
 test('every ordinary production producer pin equals the one declared Atmos source', () => {
   assert.deepEqual(checkPins(), []);
-  assert.equal(declaration.atmosSha, '147f9e223f0c3f641f805968a19f3ed5d914a3ba', 'producer source for the GFS and Road correction');
+  assert.equal(declaration.atmosSha, 'a84ed6c4d614a00e03f522ca9dfe199c3e77c812', 'producer source for the GFS and Road correction');
   const paths = declaration.pins.map(pin => pin.path);
   for (const path of ['.github/workflows/bake.yml', '.github/workflows/collect-core-model.yml', '.github/workflows/collect-regional-model.yml',
     '.github/workflows/publish-current-model-production.yml', '.github/workflows/observation-refresh.yml',
