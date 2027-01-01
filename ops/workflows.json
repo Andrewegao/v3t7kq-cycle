@@ -65,6 +65,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "staging-recovery-check",
+      "path": ".github/workflows/staging-recovery-check.yml",
+      "family": "models",
+      "purpose": "Compare and restore synthetic data using only staging diagnostics and a one-day fixture artifact.",
+      "subsystem": "Storage boundaries",
+      "lifecycle": "diagnostic",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
+    },
+    {
       "id": "release-claims-write-check",
       "path": ".github/workflows/release-claims-write-check.yml",
       "family": "maintenance",

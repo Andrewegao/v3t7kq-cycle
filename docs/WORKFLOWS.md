@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `cff0c26612e514e4c7210cc2b8413206441059c9ae15bbfd4597c1ca205e4e64`.
+Source digest (registry and workflow bytes): `da9ee519ce1aca2f07bf309329198ac357fdd74ea4fb4adf364a068da66fd84b`.
 
-85 workflows. Ordering and output are deterministic; no API request or clock is used.
+86 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -81,6 +81,7 @@ Source digest (registry and workflow bytes): `cff0c26612e514e4c7210cc2b841320644
 | [staging-model-selection](#staging-model-selection) | staging / Experimental models | manual-supported | Select the reviewed model components for a staging candidate. | [guide](../docs/STAGING_MODEL_COMPONENTS.md) |
 | [staging-place-renewal](#staging-place-renewal) | staging / Places | recurring | Renew the reviewed staging place data through the existing controller; dispatched by the scheduler Worker on the policy slots. | [guide](../docs/staging-place-renewal-plan.md) |
 | [staging-places](#staging-places) | staging / Places | manual-supported | Prepare and qualify the isolated staging place data. | [guide](../docs/staging-places.md) |
+| [staging-recovery-check](#staging-recovery-check) | models / Storage boundaries | diagnostic | Compare and restore synthetic data using only staging diagnostics and a one-day fixture artifact. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-release-upload-rehearsal](#staging-release-upload-rehearsal) | staging / Publication rehearsal | diagnostic | Rehearse the reviewed whole-release publisher with a made-up release in the staging data bucket; nothing is promoted or deleted. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-search-reader](#staging-search-reader) | staging / Search | manual-supported | Activate the guarded staging search reader and verify its boundary. | [guide](../docs/staging-search-reader.md) |
 | [staging-search](#staging-search) | staging / Search | recurring | Prepare isolated search data for staging qualification and renew its lease; the scheduler Worker dispatches the renewal every 6 h. | [guide](../docs/staging-search.md) |
@@ -1915,6 +1916,34 @@ Checkout declarations (not a claim of approval or checkout success):
 | [places / Checkout reviewed producer and consumer with no retained Git credentials](../.github/workflows/staging-places.yml#L95) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.atmos_sha }}</code> |
 
 Variable references (declared names only; values and activation unknown): [STAGING_DATA_ISOLATION_APPROVED](../.github/workflows/staging-places.yml#L66), [STAGING_PLACES_APPROVED_ATMOS_SHA](../.github/workflows/staging-places.yml#L69), [STAGING_PLACES_APPROVED_COMPLETION_SHA256](../.github/workflows/staging-places.yml#L74), [STAGING_PLACES_APPROVED_FAMILY](../.github/workflows/staging-places.yml#L70), [STAGING_PLACES_APPROVED_MANIFEST_SHA256](../.github/workflows/staging-places.yml#L73), [STAGING_PLACES_APPROVED_PLAINTEXT_SHA256](../.github/workflows/staging-places.yml#L72), [STAGING_PLACES_APPROVED_POINTER_SHA256](../.github/workflows/staging-places.yml#L75), [STAGING_PLACES_APPROVED_QUALIFIER_SHA256](../.github/workflows/staging-places.yml#L76), [STAGING_PLACES_APPROVED_SEED_SHA256](../.github/workflows/staging-places.yml#L71), [STAGING_PLACES_APPROVED_WORKFLOW_SHA](../.github/workflows/staging-places.yml#L68), [STAGING_PLACES_ENABLED](../.github/workflows/staging-places.yml#L65), [STAGING_R2_ACCOUNT_ID](../.github/workflows/staging-places.yml#L67).
+
+
+## staging-recovery-check
+
+[.github/workflows/staging-recovery-check.yml](../.github/workflows/staging-recovery-check.yml#L1) · <code>Synthetic staging storage recovery</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/staging-recovery-check.yml#L3).
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [compare](../.github/workflows/staging-recovery-check.yml#L8) ← no needs | <code>ubuntu-latest</code> | <code>staging</code> | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [restore](../.github/workflows/staging-recovery-check.yml#L34) ← <code>compare</code> | <code>ubuntu-latest</code> | <code>staging</code> | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [compare](../.github/workflows/staging-recovery-check.yml#L8): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+- [restore](../.github/workflows/staging-recovery-check.yml#L35): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [compare / step 1](../.github/workflows/staging-recovery-check.yml#L15) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [restore / step 1](../.github/workflows/staging-recovery-check.yml#L40) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+
+Variable references (declared names only; values and activation unknown): none detected.
 
 
 ## staging-release-upload-rehearsal
