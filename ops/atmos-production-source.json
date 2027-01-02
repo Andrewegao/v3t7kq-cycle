@@ -209,7 +209,7 @@
         ".github/workflows/production-wind100-point-reader-release.yml",
         "tools/production-wind100-point-reader-release.mjs"
       ],
-      "ffa41a70d3d83c570c1eccc72f402f8e9f1a2ea1": [
+      "2f06800aa0f06237d7a9ae9fdc2d22ee8a66745a": [
         ".github/workflows/staging-packed-recovery.yml"
       ]
     }

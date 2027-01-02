@@ -10,7 +10,7 @@ jobs:
     environment: staging
     timeout-minutes: 10
     env:
-      ATMOS_REVISION: 'ffa41a70d3d83c570c1eccc72f402f8e9f1a2ea1'
+      ATMOS_REVISION: '2f06800aa0f06237d7a9ae9fdc2d22ee8a66745a'
     outputs:
       digest: ${{ steps.capture.outputs.digest }}
     steps:
@@ -123,7 +123,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ATMOS_REVISION: 'ffa41a70d3d83c570c1eccc72f402f8e9f1a2ea1'
+      ATMOS_REVISION: '2f06800aa0f06237d7a9ae9fdc2d22ee8a66745a'
     steps:
       - name: Require a reviewed revision
         run: |
