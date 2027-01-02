@@ -6,7 +6,7 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `aefe0376d6a0a69d6647644554e1cd2f89bc1a0c17c113586d5161456172e5dc`.
+Source digest (registry and workflow bytes): `da8deb9b8edfbd88a70898a696b63dd417cc44957bbfe8981eed63a79b602af6`.
 
 87 workflows. Ordering and output are deterministic; no API request or clock is used.
 
@@ -1908,12 +1908,12 @@ Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: no
 | Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
 | --- | --- | --- | --- | --- | --- | --- |
 | [create](../.github/workflows/staging-packed-recovery.yml#L8) ← no needs | <code>ubuntu-latest</code> | <code>staging</code> | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
-| [restore](../.github/workflows/staging-packed-recovery.yml#L118) ← <code>create</code> | <code>ubuntu-latest</code> | not declared | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [restore](../.github/workflows/staging-packed-recovery.yml#L121) ← <code>create</code> | <code>ubuntu-latest</code> | not declared | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
 
 Declared job conditions (additional step/helper checks may apply):
 
 - [create](../.github/workflows/staging-packed-recovery.yml#L8): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
-- [restore](../.github/workflows/staging-packed-recovery.yml#L119): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+- [restore](../.github/workflows/staging-packed-recovery.yml#L122): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
 
 Checkout declarations (not a claim of approval or checkout success):
 
@@ -1921,7 +1921,7 @@ Checkout declarations (not a claim of approval or checkout success):
 | --- | --- | --- |
 | [create / step 2](../.github/workflows/staging-packed-recovery.yml#L20) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [create / step 5](../.github/workflows/staging-packed-recovery.yml#L28) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
-| [restore / step 3](../.github/workflows/staging-packed-recovery.yml#L130) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
+| [restore / step 3](../.github/workflows/staging-packed-recovery.yml#L133) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
 
