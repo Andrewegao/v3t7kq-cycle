@@ -10,7 +10,7 @@ jobs:
     environment: staging
     timeout-minutes: 10
     env:
-      ATMOS_REVISION: '2fc0bc259413b08c7b6660b2f50c934c221c1d38'
+      ATMOS_REVISION: 'fdf1aa28531467360758727cd2d5cfb42e831c0b'
     outputs:
       digest: ${{ steps.capture.outputs.digest }}
     steps:
@@ -39,6 +39,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ATMOS_REVISION"
           git diff --quiet HEAD
           test -f ops/platform/verify-packed-recovery.mjs && test ! -L ops/platform/verify-packed-recovery.mjs
+      - name: Test synthetic publisher checks without storage credentials
+        working-directory: atmos
+        run: node --test ops/platform/test-qualified-promotion.mjs >/dev/null 2>&1
       - name: Measure synthetic staging operations and verify the local recovery fixture
         id: capture
         working-directory: atmos
@@ -93,7 +96,7 @@ jobs:
             const limits = {
               writes:500,bytesWritten:40000000,reads:3500,heads:200,
               directP95:120000,coldP95:120000,warmP95:120000,burstP95:120000,directBurstP95:120000,
-              restored:2,installedBytes:40000000,installMs:120000,installedP95:120000,installedBurstP95:120000
+              restored:2,installedBytes:40000000,installMs:120000,installedP95:120000,installedBurstP95:120000,routeP95:120000,routeBurstP95:120000
             };
             if (Object.keys(result).length !== Object.keys(limits).length || result.restored !== 2) process.exit(1);
             const summary = {};
@@ -120,7 +123,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ATMOS_REVISION: '2fc0bc259413b08c7b6660b2f50c934c221c1d38'
+      ATMOS_REVISION: 'fdf1aa28531467360758727cd2d5cfb42e831c0b'
     steps:
       - name: Require a reviewed revision
         run: |
