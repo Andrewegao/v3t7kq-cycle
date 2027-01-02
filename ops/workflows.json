@@ -65,6 +65,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "staging-packed-probe",
+      "path": ".github/workflows/staging-packed-probe.yml",
+      "family": "models",
+      "purpose": "Measure cold, warm and concurrent reads and verify recovery of synthetic packed releases on staging.",
+      "subsystem": "Storage boundaries",
+      "lifecycle": "diagnostic",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
+    },
+    {
       "id": "release-claims-write-check",
       "path": ".github/workflows/release-claims-write-check.yml",
       "family": "maintenance",
