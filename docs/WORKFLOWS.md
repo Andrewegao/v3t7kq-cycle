@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `8861799b946906b6555eb6f4ef7320fd4b26923b6bc67f4893f20783ff7dd027`.
+Source digest (registry and workflow bytes): `d874d716b31bba8f8aa3e806e1297026e8b5eb2f2c711498d5bc7f1c849c1e30`.
 
-85 workflows. Ordering and output are deterministic; no API request or clock is used.
+86 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -79,6 +79,7 @@ Source digest (registry and workflow bytes): `8861799b946906b6555eb6f4ef7320fd4b
 | [staging-follow-master](#staging-follow-master) | staging / Staging selection | recurring | Follow qualified master changes through the staging controller. | [guide](../docs/staging-latency-controller.md) |
 | [staging-model-components](#staging-model-components) | staging / Experimental models | manual-supported | Prepare isolated model components for staging qualification. | [guide](../docs/STAGING_MODEL_COMPONENTS.md) |
 | [staging-model-selection](#staging-model-selection) | staging / Experimental models | manual-supported | Select the reviewed model components for a staging candidate. | [guide](../docs/STAGING_MODEL_COMPONENTS.md) |
+| [staging-packed-probe](#staging-packed-probe) | models / Storage boundaries | diagnostic | Measure cold, warm and concurrent reads and verify recovery of synthetic packed releases on staging. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-place-renewal](#staging-place-renewal) | staging / Places | recurring | Renew the reviewed staging place data through the existing controller; dispatched by the scheduler Worker on the policy slots. | [guide](../docs/staging-place-renewal-plan.md) |
 | [staging-places](#staging-places) | staging / Places | manual-supported | Prepare and qualify the isolated staging place data. | [guide](../docs/staging-places.md) |
 | [staging-release-upload-rehearsal](#staging-release-upload-rehearsal) | staging / Publication rehearsal | diagnostic | Rehearse the reviewed whole-release publisher with a made-up release in the staging data bucket; nothing is promoted or deleted. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
@@ -1867,6 +1868,32 @@ Checkout declarations (not a claim of approval or checkout success):
 | [assemble / step 1](../.github/workflows/staging-model-selection.yml#L61) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 
 Variable references (declared names only; values and activation unknown): [STAGING_DATA_ISOLATION_APPROVED](../.github/workflows/staging-model-selection.yml#L47), [STAGING_MODEL_APPROVED_SOURCE_SHA](../.github/workflows/staging-model-selection.yml#L50), [STAGING_MODEL_SELECTION_APPROVED_CATALOGS_JSON](../.github/workflows/staging-model-selection.yml#L49), [STAGING_MODEL_SELECTION_ENABLED](../.github/workflows/staging-model-selection.yml#L48), [STAGING_MODEL_VALIDATOR_SOURCE_SHA](../.github/workflows/staging-model-selection.yml#L51), [STAGING_R2_ACCOUNT_ID](../.github/workflows/staging-model-selection.yml#L52).
+
+
+## staging-packed-probe
+
+[.github/workflows/staging-packed-probe.yml](../.github/workflows/staging-packed-probe.yml#L1) · <code>Synthetic packed release probe</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/staging-packed-probe.yml#L3).
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [probe](../.github/workflows/staging-packed-probe.yml#L8) ← no needs | <code>ubuntu-latest</code> | <code>staging</code> | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [probe](../.github/workflows/staging-packed-probe.yml#L8): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [probe / step 2](../.github/workflows/staging-packed-probe.yml#L18) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [probe / step 5](../.github/workflows/staging-packed-probe.yml#L26) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
+
+Variable references (declared names only; values and activation unknown): none detected.
 
 
 ## staging-place-renewal
