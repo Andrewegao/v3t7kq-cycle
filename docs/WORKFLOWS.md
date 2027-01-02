@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `ff6083f54c3e15912ef9b582263ffe8fb5e6e89da6f4724753168ee0e83574c4`.
+Source digest (registry and workflow bytes): `550262ce7c8470d776927ed28453d8d36a62ee1cc8e7b2ff448f9f98d3a9fbb3`.
 
-86 workflows. Ordering and output are deterministic; no API request or clock is used.
+87 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -80,6 +80,7 @@ Source digest (registry and workflow bytes): `ff6083f54c3e15912ef9b582263ffe8fb5
 | [staging-model-components](#staging-model-components) | staging / Experimental models | manual-supported | Prepare isolated model components for staging qualification. | [guide](../docs/STAGING_MODEL_COMPONENTS.md) |
 | [staging-model-selection](#staging-model-selection) | staging / Experimental models | manual-supported | Select the reviewed model components for a staging candidate. | [guide](../docs/STAGING_MODEL_COMPONENTS.md) |
 | [staging-packed-probe](#staging-packed-probe) | models / Storage boundaries | diagnostic | Measure cold, warm and concurrent reads and verify recovery of synthetic packed releases on staging. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
+| [staging-packed-recovery](#staging-packed-recovery) | models / Storage boundaries | diagnostic | Compare synthetic staging reads and restore two versions from a one-day synthetic fixture on a separate runner. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-place-renewal](#staging-place-renewal) | staging / Places | recurring | Renew the reviewed staging place data through the existing controller; dispatched by the scheduler Worker on the policy slots. | [guide](../docs/staging-place-renewal-plan.md) |
 | [staging-places](#staging-places) | staging / Places | manual-supported | Prepare and qualify the isolated staging place data. | [guide](../docs/staging-places.md) |
 | [staging-release-upload-rehearsal](#staging-release-upload-rehearsal) | staging / Publication rehearsal | diagnostic | Rehearse the reviewed whole-release publisher with a made-up release in the staging data bucket; nothing is promoted or deleted. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
@@ -1892,6 +1893,35 @@ Checkout declarations (not a claim of approval or checkout success):
 | --- | --- | --- |
 | [probe / step 2](../.github/workflows/staging-packed-probe.yml#L18) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
 | [probe / step 5](../.github/workflows/staging-packed-probe.yml#L26) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
+
+Variable references (declared names only; values and activation unknown): none detected.
+
+
+## staging-packed-recovery
+
+[.github/workflows/staging-packed-recovery.yml](../.github/workflows/staging-packed-recovery.yml#L1) · <code>Synthetic packed release recovery</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/staging-packed-recovery.yml#L3).
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [create](../.github/workflows/staging-packed-recovery.yml#L8) ← no needs | <code>ubuntu-latest</code> | <code>staging</code> | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+| [restore](../.github/workflows/staging-packed-recovery.yml#L118) ← <code>create</code> | <code>ubuntu-latest</code> | not declared | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [create](../.github/workflows/staging-packed-recovery.yml#L8): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+- [restore](../.github/workflows/staging-packed-recovery.yml#L119): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [create / step 2](../.github/workflows/staging-packed-recovery.yml#L20) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [create / step 5](../.github/workflows/staging-packed-recovery.yml#L28) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
+| [restore / step 3](../.github/workflows/staging-packed-recovery.yml#L130) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
 
 Variable references (declared names only; values and activation unknown): none detected.
 
