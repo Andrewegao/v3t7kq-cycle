@@ -6,9 +6,9 @@ This is a navigation index of **declared configuration**, not a release or recov
 
 Metadata describes purpose and support intent only. `legacy-needs-review` entries are not recommended recovery paths. Historical runbook narratives do not override the linked executable declarations. See [operation and recovery guidance](WORKFLOW_OPERATIONS.md).
 
-Source digest (registry and workflow bytes): `da9ee519ce1aca2f07bf309329198ac357fdd74ea4fb4adf364a068da66fd84b`.
+Source digest (registry and workflow bytes): `a5e0c9250127c3af62e1300615bd09915f40a77695af3992e66fc3f280c1d103`.
 
-86 workflows. Ordering and output are deterministic; no API request or clock is used.
+87 workflows. Ordering and output are deterministic; no API request or clock is used.
 
 | Workflow | Family / subsystem | Lifecycle | Purpose | Runbook |
 | --- | --- | --- | --- | --- |
@@ -85,6 +85,7 @@ Source digest (registry and workflow bytes): `da9ee519ce1aca2f07bf309329198ac357
 | [staging-release-upload-rehearsal](#staging-release-upload-rehearsal) | staging / Publication rehearsal | diagnostic | Rehearse the reviewed whole-release publisher with a made-up release in the staging data bucket; nothing is promoted or deleted. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-search-reader](#staging-search-reader) | staging / Search | manual-supported | Activate the guarded staging search reader and verify its boundary. | [guide](../docs/staging-search-reader.md) |
 | [staging-search](#staging-search) | staging / Search | recurring | Prepare isolated search data for staging qualification and renew its lease; the scheduler Worker dispatches the renewal every 6 h. | [guide](../docs/staging-search.md) |
+| [staging-shared-probe](#staging-shared-probe) | models / Storage boundaries | diagnostic | Check synthetic recovery and compare cold and warm reads on staging. | [guide](../docs/WORKFLOW_OPERATIONS.md) |
 | [staging-shared-read-pin](#staging-shared-read-pin) | staging / Shared data reading | manual-supported | Pin the reviewed shared-data selection for staging. | [guide](../docs/STAGING_SHARED_READ.md) |
 | [staging-shared-read-probe](#staging-shared-read-probe) | staging / Shared data reading | diagnostic | Probe staging shared-data access without treating the probe as activation. | [guide](../docs/STAGING_SHARED_READ.md) |
 | [staging-tc-guidance](#staging-tc-guidance) | staging / Tropical cyclone guidance | manual-supported | Prepare reviewed tropical cyclone guidance for isolated staging use. | [guide](../docs/STAGING_TC_GUIDANCE.md) |
@@ -2019,6 +2020,32 @@ Checkout declarations (not a claim of approval or checkout success):
 | [search / Checkout the fixed producer or exact reviewed UI source](../.github/workflows/staging-search.yml#L120) | <code>weatherx-hq/atmos</code> | <code>${{ inputs.action == 'prepare' &amp;&amp; 'dfa25e9f473f15d5e2f630fe78c268b73234bd3a' &#124;&#124; vars.STAGING_SEARCH_V4_APPROVED_UI_SOURCE_SHA }}</code> |
 
 Variable references (declared names only; values and activation unknown): [STAGING_DATA_ISOLATION_APPROVED](../.github/workflows/staging-search.yml#L105), [STAGING_R2_ACCOUNT_ID](../.github/workflows/staging-search.yml#L106), [STAGING_SEARCH_APPROVED_CANDIDATE_SHA256](../.github/workflows/staging-search.yml#L102), [STAGING_SEARCH_ENABLED](../.github/workflows/staging-search.yml#L100), [STAGING_SEARCH_RENEWAL_ENABLED](../.github/workflows/staging-search.yml#L101), [STAGING_SEARCH_SCHEDULE_ENABLED](../.github/workflows/staging-search.yml#L89), [STAGING_SEARCH_V4_APPROVED_RELEASE_ID](../.github/workflows/staging-search.yml#L104), [STAGING_SEARCH_V4_APPROVED_UI_SOURCE_SHA](../.github/workflows/staging-search.yml#L103).
+
+
+## staging-shared-probe
+
+[.github/workflows/staging-shared-probe.yml](../.github/workflows/staging-shared-probe.yml#L1) · <code>Synthetic staging storage probe</code>
+
+Declared triggers: [workflow_dispatch](../.github/workflows/staging-shared-probe.yml#L3).
+
+Workflow permissions: <code>{"contents":"read"}</code>. Workflow concurrency: not declared.
+
+| Job / dependency graph | Runner or reusable workflow | Environment | Timeout (minutes) | Concurrency | Matrix / parallelism | Permissions |
+| --- | --- | --- | --- | --- | --- | --- |
+| [probe](../.github/workflows/staging-shared-probe.yml#L8) ← no needs | <code>ubuntu-latest</code> | <code>staging</code> | <code>10</code> | no job group; workflow-wide limit still applies if declared | not declared | inherits workflow/default policy |
+
+Declared job conditions (additional step/helper checks may apply):
+
+- [probe](../.github/workflows/staging-shared-probe.yml#L8): <code>github.repository == 'Andrewegao/v3t7kq-cycle' &amp;&amp; github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.run_attempt == 1</code>
+
+Checkout declarations (not a claim of approval or checkout success):
+
+| Job / checkout step | Repository | Ref |
+| --- | --- | --- |
+| [probe / step 2](../.github/workflows/staging-shared-probe.yml#L18) | caller repository (implicit) | implicit event/default ref; no explicit pin here |
+| [probe / step 5](../.github/workflows/staging-shared-probe.yml#L26) | <code>weatherx-hq/atmos</code> | <code>${{ env.ATMOS_REVISION }}</code> |
+
+Variable references (declared names only; values and activation unknown): none detected.
 
 
 ## staging-shared-read-pin

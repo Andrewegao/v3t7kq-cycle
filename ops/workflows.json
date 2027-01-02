@@ -65,6 +65,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "staging-shared-probe",
+      "path": ".github/workflows/staging-shared-probe.yml",
+      "family": "models",
+      "purpose": "Check synthetic recovery and compare cold and warm reads on staging.",
+      "subsystem": "Storage boundaries",
+      "lifecycle": "diagnostic",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
+    },
+    {
       "id": "staging-recovery-check",
       "path": ".github/workflows/staging-recovery-check.yml",
       "family": "models",

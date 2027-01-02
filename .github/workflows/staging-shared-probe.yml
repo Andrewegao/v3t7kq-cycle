@@ -1,0 +1,70 @@
+name: Synthetic staging storage probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'Andrewegao/v3t7kq-cycle' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    env:
+      ATMOS_REVISION: 'f3f8edf090e13203c038e32c4ef84c34b427a642'
+    steps:
+      - name: Require a reviewed revision
+        run: |
+          [[ "$ATMOS_REVISION" =~ ^[0-9a-f]{40}$ && ! "$ATMOS_REVISION" =~ ^0+$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: cycle
+          sparse-checkout: staging-controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22 }
+      - run: npm ci --prefix cycle/staging-controller --ignore-scripts --no-audit --no-fund
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ env.ATMOS_REVISION }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          path: atmos
+          sparse-checkout: ops/platform
+          persist-credentials: false
+      - name: Verify pinned source without storage access
+        working-directory: atmos
+        run: |
+          test "$(git rev-parse HEAD)" = "$ATMOS_REVISION"
+          git diff --quiet HEAD
+          test -f ops/platform/verify-synthetic-shared.mjs
+      - name: Check only weatherx-components-staging under diagnostics/synthetic-shared/<run>/
+        working-directory: atmos
+        env:
+          NODE_PATH: ${{ github.workspace }}/cycle/staging-controller/node_modules
+          STAGING_ACCESS: ${{ secrets.R2_ACCESS_KEY_ID }}
+          STAGING_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { spawnSync } from 'node:child_process';
+          try {
+            const env = {};
+            for (const key of ['NODE_PATH','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_REF','GITHUB_REPOSITORY',
+                'GITHUB_EVENT_NAME','STAGING_ACCESS','STAGING_SECRET']) {
+              if (!process.env[key]) process.exit(1);
+              env[key] = process.env[key];
+            }
+            const r = spawnSync(process.execPath, ['ops/platform/verify-synthetic-shared.mjs'],
+              {env,timeout:420000,killSignal:'SIGKILL',maxBuffer:512,stdio:['ignore','pipe','ignore'],encoding:'utf8'});
+            if (r.error || r.status !== 0 || !/^\{[^\r\n]+\}\n?$/.test(r.stdout)) process.exit(1);
+            const result = JSON.parse(r.stdout);
+            const limits = {writes:100,bytesWritten:5000000,reads:700,heads:30,directP95:120000,coldP95:120000,warmP95:120000,restored:3};
+            if (Object.keys(result).length !== 8 || result.restored !== 3) process.exit(1);
+            const summary = {};
+            for (const [name,cap] of Object.entries(limits)) {
+              const value = result[name];
+              if (!Number.isSafeInteger(value) || value < 1 || value > cap) process.exit(1);
+              summary[name] = value;
+            }
+            console.log(JSON.stringify(summary));
+          } catch { process.exit(1); }
+          NODE
