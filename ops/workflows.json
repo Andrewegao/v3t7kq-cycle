@@ -74,6 +74,15 @@
       "runbook": "docs/WORKFLOW_OPERATIONS.md"
     },
     {
+      "id": "staging-packed-recovery",
+      "path": ".github/workflows/staging-packed-recovery.yml",
+      "family": "models",
+      "purpose": "Compare synthetic staging reads and restore two versions from a one-day synthetic fixture on a separate runner.",
+      "subsystem": "Storage boundaries",
+      "lifecycle": "diagnostic",
+      "runbook": "docs/WORKFLOW_OPERATIONS.md"
+    },
+    {
       "id": "release-claims-write-check",
       "path": ".github/workflows/release-claims-write-check.yml",
       "family": "maintenance",

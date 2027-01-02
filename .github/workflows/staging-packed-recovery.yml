@@ -1,0 +1,191 @@
+name: Synthetic packed release recovery
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  create:
+    if: github.repository == 'Andrewegao/v3t7kq-cycle' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    env:
+      ATMOS_REVISION: '2fc0bc259413b08c7b6660b2f50c934c221c1d38'
+    outputs:
+      digest: ${{ steps.capture.outputs.digest }}
+    steps:
+      - name: Require a reviewed revision
+        run: |
+          [[ "$ATMOS_REVISION" =~ ^[0-9a-f]{40}$ && ! "$ATMOS_REVISION" =~ ^0+$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: cycle
+          sparse-checkout: staging-controller
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22 }
+      - run: npm ci --prefix cycle/staging-controller --ignore-scripts --no-audit --no-fund
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ env.ATMOS_REVISION }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          path: atmos
+          sparse-checkout: ops/platform
+          persist-credentials: false
+      - name: Verify pinned source without storage access
+        working-directory: atmos
+        run: |
+          test "$(git rev-parse HEAD)" = "$ATMOS_REVISION"
+          git diff --quiet HEAD
+          test -f ops/platform/verify-packed-recovery.mjs && test ! -L ops/platform/verify-packed-recovery.mjs
+      - name: Measure synthetic staging operations and verify the local recovery fixture
+        id: capture
+        working-directory: atmos
+        env:
+          NODE_PATH: ${{ github.workspace }}/cycle/staging-controller/node_modules
+          STAGING_ACCESS: ${{ secrets.R2_ACCESS_KEY_ID }}
+          STAGING_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          ARCHIVE_PATH: ${{ runner.temp }}/packed-backup-${{ github.run_id }}.json
+        run: |
+          node --input-type=module <<'NODE'
+          import { spawnSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+          import { isAbsolute } from 'node:path';
+          try {
+            const base = {};
+            for (const key of ['GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_REF','GITHUB_REPOSITORY','GITHUB_EVENT_NAME','ARCHIVE_PATH']) {
+              if (!process.env[key]) process.exit(1);
+              base[key] = process.env[key];
+            }
+            const file = base.ARCHIVE_PATH;
+            if (!isAbsolute(file) || !/^[1-9][0-9]{0,19}$/.test(base.GITHUB_RUN_ID)) process.exit(1);
+            function digest() {
+              const stat = lstatSync(file);
+              if (!stat.isFile() || stat.nlink !== 1 || realpathSync(file) !== file || stat.size < 2 || stat.size > 8000000) process.exit(1);
+              const bytes = readFileSync(file);
+              const archive = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+              if (!archive || Array.isArray(archive) || typeof archive !== 'object') process.exit(1);
+              return createHash('sha256').update(bytes).digest('hex');
+            }
+            function execute(mode,env) {
+              const r = spawnSync(process.execPath,['ops/platform/verify-packed-recovery.mjs',mode],
+                {env,timeout:420000,killSignal:'SIGKILL',maxBuffer:512,stdio:['ignore','pipe','ignore'],encoding:'utf8'});
+              if (r.error || r.status !== 0 || !/^\{[^\r\n]+\}\n?$/.test(r.stdout)) process.exit(1);
+              const value = JSON.parse(r.stdout);
+              if (JSON.stringify(value) !== r.stdout.trimEnd()) process.exit(1);
+              return value;
+            }
+            function restore(expected) {
+              if (!/^[0-9a-f]{64}$/.test(expected) || digest() !== expected) process.exit(1);
+              const value = execute('restore',{...base,EXPECTED_ARCHIVE:expected});
+              if (Object.keys(value).length !== 2 || value.restored !== 2 || value.verified !== 34 || digest() !== expected) process.exit(1);
+              return {restored:value.restored,verified:value.verified};
+            }
+            if (existsSync(file)) process.exit(1);
+            const env = {...base};
+            for (const key of ['NODE_PATH','STAGING_ACCESS','STAGING_SECRET']) {
+              if (!process.env[key]) process.exit(1);
+              env[key] = process.env[key];
+            }
+            const result = execute('create',env);
+            const limits = {
+              writes:500,bytesWritten:40000000,reads:3500,heads:200,
+              directP95:120000,coldP95:120000,warmP95:120000,burstP95:120000,directBurstP95:120000,
+              restored:2,installedBytes:40000000,installMs:120000,installedP95:120000,installedBurstP95:120000
+            };
+            if (Object.keys(result).length !== Object.keys(limits).length || result.restored !== 2) process.exit(1);
+            const summary = {};
+            for (const [key,limit] of Object.entries(limits)) {
+              const value = result[key];
+              if (!Number.isSafeInteger(value) || value < 1 || value > limit) process.exit(1);
+              summary[key] = value;
+            }
+            const expected = digest();
+            restore(expected);
+            appendFileSync(process.env.GITHUB_OUTPUT,'digest='+expected+'\n');
+            console.log(JSON.stringify(summary));
+          } catch { process.exit(1); }
+          NODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: packed-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/packed-backup-${{ github.run_id }}.json
+          if-no-files-found: error
+          retention-days: 1
+  restore:
+    needs: create
+    if: github.repository == 'Andrewegao/v3t7kq-cycle' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ATMOS_REVISION: '2fc0bc259413b08c7b6660b2f50c934c221c1d38'
+    steps:
+      - name: Require a reviewed revision
+        run: |
+          [[ "$ATMOS_REVISION" =~ ^[0-9a-f]{40}$ && ! "$ATMOS_REVISION" =~ ^0+$ ]]
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: 22 }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: weatherx-hq/atmos
+          ref: ${{ env.ATMOS_REVISION }}
+          ssh-key: ${{ secrets.ATMOS_DEPLOY_KEY }}
+          path: atmos
+          sparse-checkout: ops/platform
+          persist-credentials: false
+      - name: Verify pinned source without storage access
+        working-directory: atmos
+        run: |
+          test "$(git rev-parse HEAD)" = "$ATMOS_REVISION"
+          git diff --quiet HEAD
+          test -f ops/platform/verify-packed-recovery.mjs && test ! -L ops/platform/verify-packed-recovery.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: packed-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/packed-restore
+      - name: Verify and restore both synthetic releases without storage access
+        working-directory: atmos
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/packed-restore/packed-backup-${{ github.run_id }}.json
+          EXPECTED_ARCHIVE: ${{ needs.create.outputs.digest }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { spawnSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+          import { isAbsolute } from 'node:path';
+          try {
+            const base = {};
+            for (const key of ['GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_REF','GITHUB_REPOSITORY','GITHUB_EVENT_NAME','ARCHIVE_PATH']) {
+              if (!process.env[key]) process.exit(1);
+              base[key] = process.env[key];
+            }
+            const file = base.ARCHIVE_PATH;
+            if (!isAbsolute(file) || !/^[1-9][0-9]{0,19}$/.test(base.GITHUB_RUN_ID)) process.exit(1);
+            function digest() {
+              const stat = lstatSync(file);
+              if (!stat.isFile() || stat.nlink !== 1 || realpathSync(file) !== file || stat.size < 2 || stat.size > 8000000) process.exit(1);
+              const bytes = readFileSync(file);
+              const archive = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+              if (!archive || Array.isArray(archive) || typeof archive !== 'object') process.exit(1);
+              return createHash('sha256').update(bytes).digest('hex');
+            }
+            function execute(mode,env) {
+              const r = spawnSync(process.execPath,['ops/platform/verify-packed-recovery.mjs',mode],
+                {env,timeout:420000,killSignal:'SIGKILL',maxBuffer:512,stdio:['ignore','pipe','ignore'],encoding:'utf8'});
+              if (r.error || r.status !== 0 || !/^\{[^\r\n]+\}\n?$/.test(r.stdout)) process.exit(1);
+              const value = JSON.parse(r.stdout);
+              if (JSON.stringify(value) !== r.stdout.trimEnd()) process.exit(1);
+              return value;
+            }
+            function restore(expected) {
+              if (!/^[0-9a-f]{64}$/.test(expected) || digest() !== expected) process.exit(1);
+              const value = execute('restore',{...base,EXPECTED_ARCHIVE:expected});
+              if (Object.keys(value).length !== 2 || value.restored !== 2 || value.verified !== 34 || digest() !== expected) process.exit(1);
+              return {restored:value.restored,verified:value.verified};
+            }
+            console.log(JSON.stringify(restore(process.env.EXPECTED_ARCHIVE)));
+          } catch { process.exit(1); }
+          NODE
